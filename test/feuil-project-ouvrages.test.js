@@ -167,6 +167,7 @@ function createSourceWarpiFixture() {
       WARPI: {
         name: "WARPI",
         type: "fiction",
+        outlineColumnOrder: ["date", "words", "title"],
         composition: {
           summary: true,
           tables: false,
@@ -177,6 +178,7 @@ function createSourceWarpiFixture() {
         folderWorkspaces: {
           NEFES: {
             wordGoal: 45000,
+            outlineColumnOrder: ["words", "title", "date"],
             ouvrage: {
               version: 1,
               composition: nefesLocalComposition,
@@ -313,8 +315,12 @@ test("Aller-retour .feuil complet : transport fidèle des ouvrages, compositions
   assert.deepEqual(autreTomeImportedComp, warpiEffectiveComposition);
 
   // AUTRE_TOME reste hérité : aucune ouvrage.composition ne lui est ajoutée
-  const autreTomeConfig = destSettings.projectMeta["Imports/WARPI"].folderWorkspaces["AUTRE_TOME"];
+  const importedMeta = destSettings.projectMeta["Imports/WARPI"];
+  assert.deepEqual(importedMeta.outlineColumnOrder, ["date", "words", "title"]);
+  assert.deepEqual(importedMeta.folderWorkspaces.NEFES.outlineColumnOrder, ["words", "title", "date"]);
+  const autreTomeConfig = importedMeta.folderWorkspaces.AUTRE_TOME;
   assert.equal(autreTomeConfig.ouvrage.composition, undefined);
+  assert.equal(autreTomeConfig.outlineColumnOrder, undefined);
 
   // Les réglages préexistants de destination restent strictement inchangés
   const afterDestSettingsSnapshot = JSON.stringify({

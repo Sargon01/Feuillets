@@ -1417,6 +1417,25 @@
   white-space: nowrap;
 }
 
+/* This marker occupies no grid space and appears only during a column drag. */
+.feuillets-col-head-cell:is(.feuillets-column-insert-before, .feuillets-column-insert-after)::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  width: 2px;
+  border-radius: 1px;
+  background-color: var(--interactive-accent);
+  pointer-events: none;
+}
+
+.feuillets-column-insert-before::after {
+  left: 0;
+}
+
+.feuillets-column-insert-after::after {
+  right: 0;
+}
+
 .feuillets-col-resizer {
   position: absolute;
   top: 0;

@@ -4,6 +4,8 @@ import type { ProjectPlanningField } from "../services/project-settings.js";
 import {
   workspaceCardContent,
   ensureExactFolderWorkspaceConfig,
+  folderPathToWorkspaceScope,
+  resolveFolderWorkspaceValue,
   workspaceHiddenBoardModes,
   workspaceOutlineColumns,
   workspacePlanningField,
@@ -11,7 +13,7 @@ import {
 } from "../services/folder-workspaces.js";
 import { BaseFeuilletsView } from "./base-feuillets-view.js";
 import { openFileActivating, openFileAndSelectRange } from "../utils/dom.js";
-import { parseStoryDate, stripMarkdown } from "../utils/core.js";
+import { stripMarkdown } from "../utils/core.js";
 import {
   PROJECT_MODES,
   resolveType,
@@ -41,21 +43,10 @@ import { resolveWorkspaceResearchFolder } from "../services/workspace-research.j
 import { buildBoardTimelineOptionsMenu, renderBoardTimeline } from "./board-timeline.js";
 import { resolveBoardFolderScope } from "./board-scope.js";
 import { renderBoardOutline, type OutlineRenderContext } from "./board-outline.js";
+import { OUTLINE_DEFAULT_WIDTH, OUTLINE_MIN_WIDTH } from "../utils/outline-columns.js";
 
 type ProjectNode = TFile | TFolder;
 export type BoardModeKey = "board" | "outline" | "arcs" | "timeline";
-
-/** Entrée d'une collecte GLOBALE de feuillets du Plan pour le tri : conserve
- * le contexte Binder RÉEL de chaque feuillet (jamais dérivé de la position
- * visuelle triée) — menu contextuel, multi-sélection et toute action
- * structurelle lisent ces valeurs, pas la liste plate. */
-interface OutlineFileEntry {
-  file: TFile;
-  parentFolder: TFolder;
-  binderIndex: number;
-  siblings: ProjectNode[];
-  binderFlatIndex: number;
-}
 
 /** Sous-vue de l'espace narratif (Chemin de fer) : Trame = le Chemin de fer
  * actuel, Couloirs = la vue narrative par lignes. État de SESSION de
@@ -911,7 +902,10 @@ export class BoardView extends BaseFeuilletsView {
       this.renderBoard(scrollArea, scope.manuscriptRoot, scope.currentFolder, numbering, bumpTotal);
     } else if (activeMode === "outline") {
       if (activeMode === "outline" && !wholeManuscript) this.renderBreadcrumbs(scrollArea, scope.manuscriptRoot, scope.currentFolder);
-      await this.renderOutline(scrollArea, displayedFolder, numbering, bumpTotal, gen);
+      await this.renderOutline(scrollArea, displayedFolder, bumpTotal, gen, {
+        project: scope.manuscriptRoot,
+        workspace: focusedFolder,
+      });
       scrollArea.scrollTop = this._outlineViewport.top;
     } else if (activeMode === "arcs") {
       /* §2/§4 : l'espace narratif (arcs) se subdivise en deux sous-vues —
@@ -2380,39 +2374,6 @@ export class BoardView extends BaseFeuilletsView {
     });
   }
 
-  visibleCols(): { id: string; label: string }[] {
-    /* §18 : grammaire finale du Plan — Titre toujours présent, puis
-       synopsis+POV en Fiction OU résumé long en Non-fiction/Libre, jamais
-       les deux familles ensemble. Notes/nom du fichier/progression/compiler
-       ne sont plus jamais rendus, même si un vieux projet les a encore à
-       `true` en donnée (voir resolveBoardOutlineColumns). */
-    const cols = this.outlineColumns || this.plugin.settings.outlineCols;
-    const res = [{ id: "title", label: t("board.col.title") }];
-    if (cols.synopsis) res.push({ id: "synopsis", label: t("board.col.synopsis") });
-    if (cols.pov) res.push({ id: "pov", label: t("board.col.pov") });
-    if (cols.characters) res.push({ id: "characters", label: t("board.col.characters") });
-    if (cols.thread) res.push({ id: "thread", label: t("board.col.thread") });
-    if (cols.summary) res.push({ id: "summary", label: t("board.col.summary") });
-    if (cols.label) res.push({ id: "label", label: t("board.col.label") });
-    if (cols.status) res.push({ id: "status", label: t("board.col.status") });
-    if (cols.tags) res.push({ id: "tags", label: t("board.col.tags") });
-    if (cols.date) res.push({ id: "date", label: t("board.col.date") });
-    if (cols.words) res.push({ id: "words", label: t("board.col.words") });
-    if (cols.goal) res.push({ id: "goal", label: t("board.col.goal") });
-    return res;
-  }
-
-  colsTemplate(overrideWidths?: Record<string, number>): string {
-    const widths = overrideWidths || this.plugin.settings.outlineWidths;
-    return "22px " + this.visibleCols().map((c) => `${Math.max(60, widths[c.id] || 120)}px`).join(" ");
-  }
-
-  /** Un tri visuel est-il actif ? null/null = ordre Binder réel (aucune
-   * flèche, drag de réorganisation réactivé). */
-  private outlineSortActive(): boolean {
-    return this.outlineSortColumn !== null && this.outlineSortDirection !== null;
-  }
-
   /* Cycle exact d'un en-tête de colonne : 1er clic ascendant, 2e descendant,
      3e retour à l'ordre Binder, puis on recommence. Cliquer une AUTRE colonne
      abandonne immédiatement la précédente et active la nouvelle en ascendant.
@@ -2429,86 +2390,6 @@ export class BoardView extends BaseFeuilletsView {
       this.outlineSortDirection = null;
     }
     void this.render(true);
-  }
-
-  /** Valeur de tri d'un feuillet pour une colonne — la MÊME source que la
-   * valeur affichée (shortTitleFor pour le titre, povOf pour le pov, listes
-   * normalisées pour Personnages/Fil, etc.). strings comparées lexicalement
-   * en locale française, words/goal numériquement. Date : moteur temporel
-   * Feuillets (parseStoryDate), jamais la chaîne brute. Goal : valeur
-   * explicite du feuillet, jamais le défaut projet. */
-  private outlineSortValue(file: TFile, colId: string): string | number {
-    const fm = this.fm(file);
-    switch (colId) {
-      case "title": return this.plugin.shortTitleFor(file);
-      case "synopsis": return toValue(fm.synopsis);
-      case "summary": return toValue(fm.summary);
-      case "pov": return povOf(fm);
-      case "characters": return getPersonnagesList(fm).join(", ");
-      case "thread": return getFilsList(fm).join(", ");
-      case "label": return String(this.plugin.labelOf?.(file) || "");
-      case "status": return String(toValue(fm.status) || "");
-      case "tags": return String(this.plugin.tagsOf?.(file).join(", ") || "");
-      case "date": return parseStoryDate(fm.date)?.sort ?? "";
-      case "words": return this.wcMap?.get(file.path) || 0;
-      case "goal": return this.outlineGoalSortValue(file);
-      default: return "";
-    }
-  }
-
-  /** Valeur de tri Objectif : le goal EXPLICITE du feuillet, jamais le défaut
-   * workspace (workspaceWordGoalDefault). Absent, vide ou non numérique → vide,
-   * donc TOUJOURS trié en dernier, dans les deux directions. 0 explicitement
-   * défini est une vraie valeur numérique (>= 0, jamais « vide »). */
-  private outlineGoalSortValue(file: TFile): string | number {
-    const raw = this.fm(file).goal;
-    if (raw === undefined || raw === null || raw === "") return "";
-    if (typeof raw !== "number" && typeof raw !== "string") return "";
-    const n = Number(raw);
-    return Number.isFinite(n) && n >= 0 ? n : "";
-  }
-
-  /** Règle unique des valeurs vides : renseignées d'abord, vides à la fin —
-   * dans les DEUX directions. Les vides ne remontent jamais en tête quand la
-   * direction change. Pour un nombre, seules les valeurs absentes (null/
-   * undefined) comptent comme vides. */
-  private compareOutlineValues(a: TFile, b: TFile, colId: string, dir: "asc" | "desc"): number {
-    const va = this.outlineSortValue(a, colId);
-    const vb = this.outlineSortValue(b, colId);
-    const aEmpty = va === "" || va === null || va === undefined;
-    const bEmpty = vb === "" || vb === null || vb === undefined;
-    if (aEmpty && bEmpty) return 0;
-    if (aEmpty) return 1;
-    if (bEmpty) return -1;
-    if (typeof va === "number" && typeof vb === "number") {
-      return dir === "asc" ? va - vb : vb - va;
-    }
-    const cmp = String(va).localeCompare(String(vb), getLocale());
-    return dir === "asc" ? cmp : -cmp;
-  }
-
-  /* Collecte récursive de TOUS les feuillets du périmètre Plan, dans l'ordre
-     Binder réel de parcours (getOrderedChildren à chaque niveau, frontmatter
-     exclu). Chaque entrée garde son parent, son indice réel dans CE parent,
-     ses siblings Binder réels et un indice plat global — le tiebreak stable du
-     tri. Ne mute JAMAIS les tableaux retournés par le plugin (le .filter crée
-     un nouveau tableau). */
-  private collectOutlineFiles(root: TFolder): OutlineFileEntry[] {
-    const out: OutlineFileEntry[] = [];
-    const walk = (folder: TFolder, flat: { n: number }) => {
-      const children = this.plugin.getOrderedChildren(folder).filter((c: ProjectNode) => !this.plugin.isFrontMatter(c));
-      for (let i = 0; i < children.length; i++) {
-        const child = children[i];
-        if (child instanceof TFolder) {
-          walk(child, flat);
-        } else {
-          out.push({ file: child, parentFolder: folder, binderIndex: i, siblings: children, binderFlatIndex: flat.n });
-          flat.n++;
-        }
-      }
-    };
-    walk(root, { n: 0 });
-    return out;
   }
 
   /* Cible d'un clic droit située dans un champ textuel éditable (input,
@@ -2528,14 +2409,41 @@ export class BoardView extends BaseFeuilletsView {
     return false;
   }
 
-  async renderOutline(container: HTMLElement, root: TFolder, numbering: Map<string, string>, bumpTotal: (n?: number) => void, gen: number): Promise<void> {
+  async renderOutline(
+    container: HTMLElement,
+    root: TFolder,
+    bumpTotal: (n?: number) => void,
+    gen: number,
+    preferences?: { project: TFolder; workspace: TFolder | null },
+  ): Promise<void> {
+    const settings = this.plugin.settings;
+    const project = preferences?.project;
+    const workspace = preferences?.workspace;
+    const meta = project ? settings.projectMeta[project.path] : undefined;
+    const local = project && workspace && folderPathToWorkspaceScope(project.path, workspace.path)
+      ? workspace
+      : null;
+    const outlineColumnOrder = project && local
+      ? resolveFolderWorkspaceValue(meta, project.path, local.path, "outlineColumnOrder", meta?.outlineColumnOrder).value
+      : meta?.outlineColumnOrder;
+
     const ctx: OutlineRenderContext = {
-      settings: this.plugin.settings,
-      outlineColumns: this.outlineColumns || this.plugin.settings.outlineCols,
+      settings,
+      outlineColumns: this.outlineColumns || settings.outlineCols,
+      outlineColumnOrder,
+      saveColumnOrder: (order) => {
+        if (!project || this._renderGen !== gen) return;
+        const target = local
+          ? ensureExactFolderWorkspaceConfig(this.app, settings, local)
+          : settings.projectMeta[project.path] ??= {};
+        if (!target) return;
+        target.outlineColumnOrder = order;
+        void this.plugin.saveSettings();
+        void this.render(true);
+      },
       outlineSortColumn: this.outlineSortColumn,
       outlineSortDirection: this.outlineSortDirection,
       outlineDblClickDelayMs: this.outlineDblClickDelayMs,
-      numbering,
       wcMap: this.wcMap || new Map<string, number>(),
       generation: gen,
       isCurrentGeneration: (generation) => this._renderGen === generation,
@@ -2550,7 +2458,7 @@ export class BoardView extends BaseFeuilletsView {
       rerender: () => { void this.render(true); },
       onFocusFolder: (folder) => this.focusBoardFolder(folder),
       cycleSort: (column) => this.cycleOutlineSort(column),
-      attachColumnResize: (resizer, column, outline) => this.attachColumnResize(resizer, column, outline),
+      attachColumnResize: (resizer, column, updateGrid) => this.attachColumnResize(resizer, column, updateGrid),
       isMultiSelected: (file) => !!this.plugin._binderMultiSelect?.has(file.path),
       isEditableContextTarget: (event) => this.isEditableContextTarget(event),
       showFileContextMenu: (event, file, parent, index, siblings) => this.showFileContextMenu(event, file, parent, index, siblings),
@@ -2565,24 +2473,22 @@ export class BoardView extends BaseFeuilletsView {
       makeLabelSelect: (parent, file) => this.makeLabelSelect(parent, file),
       makeStatusSelect: (parent, file) => this.makeStatusSelect(parent, file),
       makeGoalInput: (parent, file) => this.makeGoalInput(parent, file),
-      fillRing: (parent, words, goal) => this.fillRing(parent, words, goal),
     };
     await renderBoardOutline(container, root, ctx, bumpTotal);
   }
 
-  /** Glisser le bord droit d'un en-tête de colonne pour la redimensionner
-   * (poignée .feuillets-col-resizer, CSS déjà prévu mais jamais câblé). La
-   * largeur courante suit la souris en direct via la variable CSS
-   * --feuillets-cols (aucun re-rendu pendant le glissement — juste un
-   * recalcul de grid-template-columns, comme colsTemplate() le ferait),
-   * et n'est écrite dans les réglages (donc persistée) qu'au relâchement. */
-  attachColumnResize(resizer: HTMLElement, colId: string, outline: HTMLElement): void {
+  private attachColumnResize(
+    resizer: HTMLElement,
+    colId: string,
+    updateGrid: (widths: Record<string, number>) => void,
+  ): void {
     resizer.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
       const widths = this.plugin.settings.outlineWidths;
       const startX = e.clientX;
-      const startWidth = Math.max(60, widths[colId] || 120);
+      const startWidth = Math.max(OUTLINE_MIN_WIDTH, widths[colId] || OUTLINE_DEFAULT_WIDTH);
       let liveWidth = startWidth;
 
       /* is-resizing plutôt que compter sur :hover pendant le glissement :
@@ -2593,11 +2499,8 @@ export class BoardView extends BaseFeuilletsView {
       document.body.addClass("feuillets-col-resizing");
 
       const onMouseMove = (moveEvent: MouseEvent) => {
-        liveWidth = Math.max(60, startWidth + (moveEvent.clientX - startX));
-        outline.style.setProperty(
-          "--feuillets-cols",
-          this.colsTemplate({ ...widths, [colId]: liveWidth })
-        );
+        liveWidth = Math.max(OUTLINE_MIN_WIDTH, startWidth + (moveEvent.clientX - startX));
+        updateGrid({ ...widths, [colId]: liveWidth });
       };
       const onMouseUpAsync = async () => {
         resizer.removeClass("is-resizing");
@@ -2612,159 +2515,6 @@ export class BoardView extends BaseFeuilletsView {
       };
       document.addEventListener("mousemove", onMouseMove);
       document.addEventListener("mouseup", onMouseUp);
-    });
-  }
-
-  emptyCells(row: HTMLElement, cols: { id: string; label: string }[], handlers?: Record<string, (cell: HTMLElement) => void>): void {
-    for (const c of cols) {
-      if (handlers && handlers[c.id]) {
-        handlers[c.id](row.createDiv({ cls: `feuillets-cell feuillets-cell-${c.id}` }));
-      } else if (c.id !== "title") {
-        row.createDiv({ cls: `feuillets-cell feuillets-cell-${c.id}` });
-      }
-    }
-  }
-
-  async renderOutlineLevel(table: HTMLElement, parentFolder: TFolder, depth: number, numbering: Map<string, string>, bumpTotal: (n?: number) => void, cols: { id: string; label: string }[], progress: { count: number }, gen: number): Promise<void> {
-    const S = this.plugin.settings;
-    const children = this.plugin.getOrderedChildren(parentFolder).filter((c: ProjectNode) => !this.plugin.isFrontMatter(c));
-    /* Ici l'ordre est TOUJOURS l'ordre Binder réel : le tri global est traité
-       en amont dans renderOutline (liste plate). Les dossiers restent donc
-       ancrés à leur emplacement Binder exact et le drag de réorganisation
-       est actif à chaque niveau. */
-    for (let i = 0; i < children.length; i++) {
-      if (this._renderGen !== gen) return;
-      const child = children[i];
-      if (child instanceof TFolder) {
-        /* Même clé que le repli du Binder (S.collapsed[folder.path]) — un
-           dossier replié dans un panneau reste replié dans l'autre. */
-        const isCollapsed = !!S.collapsed[child.path];
-        const row = table.createDiv({ cls: "feuillets-row feuillets-row-folder" });
-        const handle = row.createDiv({ cls: "feuillets-col-handle", text: "⋮⋮" });
-        const titleCell = row.createDiv({ cls: "feuillets-cell feuillets-cell-title" });
-        titleCell.style.paddingLeft = `${depth * 16}px`;
-        titleCell.addClass("feuillets-clickable");
-        titleCell.createSpan({ cls: "feuillets-chevron" }).setText(isCollapsed ? "▸" : "▾");
-        titleCell.createSpan({ cls: "feuillets-folder-name", text: child.name });
-        titleCell.addEventListener("click", () => {
-          void (async () => {
-            if (isCollapsed) delete S.collapsed[child.path];
-            else S.collapsed[child.path] = true;
-            await this.plugin.saveSettings();
-            void this.render(true);
-          })();
-        });
-        /* Menu contextuel partagé du dossier (Nouveau → Nouveau feuillet ici /
-           Nouveau sous-dossier, renommage, note de dossier, …) — le MÊME menu
-           que Cartes/Binder. `i`/`children` = indice et siblings Binder réels.
-           La garde éditeur s'applique aussi ici : jamais de menu Feuillets
-           sur un clic droit dans un champ textuel. */
-        row.addEventListener("contextmenu", (e) => {
-          if (this.isEditableContextTarget(e)) return;
-          e.preventDefault();
-          this.showFolderContextMenu(e, child, parentFolder, i, children);
-        });
-        /* Sans ça, une ligne de dossier n'avait aucun écouteur de
-           glisser-déposer (seules les scènes en avaient, plus bas) : les
-           dossiers étaient donc impossibles à réorganiser dans la vue
-           Plan. */
-        this.attachDragHandlers(handle, row, parentFolder, i, children, table);
-
-        if (!isCollapsed) {
-          await this.renderOutlineLevel(table, child, depth + 1, numbering, bumpTotal, cols, progress, gen);
-        }
-        continue;
-      }
-
-      if (!this.passesFilter(child)) continue;
-      this.renderOutlineFileRow(table, child, parentFolder, i, children, depth, bumpTotal, cols);
-    }
-  }
-
-  /* Ligne feuillet du Plan — partagée entre le rendu hiérarchique (ordre
-     Binder) et la liste plate du tri global. `binderIndex`/`siblings` sont
-     TOUJOURS les valeurs Binder réelles, jamais la position visuelle triée.
-     Le drag de réorganisation n'est branché que hors tri (pendant un tri,
-     l'ordre affiché n'est plus l'ordre Binder : aucune écriture d'ordre
-     possible). */
-  private renderOutlineFileRow(table: HTMLElement, file: TFile, parentFolder: TFolder, binderIndex: number, siblings: ProjectNode[], depth: number, bumpTotal: (n?: number) => void, cols: { id: string; label: string }[]): void {
-    const row = table.createDiv({ cls: "feuillets-row feuillets-row-scene" });
-    row.setAttr("data-path", file.path);
-    if (this.plugin._binderMultiSelect && this.plugin._binderMultiSelect.has(file.path)) {
-      row.addClass("feuillets-multiselected");
-    }
-    /* Menu contextuel partagé du feuillet (même menu que Cartes/Binder) —
-       jamais un menu parallèle. Un clic droit DANS un champ textuel éditable
-       (input/textarea/select/contenteditable) n'ouvre pas le menu de ligne :
-       le navigateur/Obsidian garde le menu natif du champ. La garde précède
-       tout preventDefault. `binderIndex`/`siblings` restent Binder réels,
-       même en tri global. */
-    row.addEventListener("contextmenu", (e) => {
-      if (this.isEditableContextTarget(e)) return;
-      e.preventDefault();
-      this.showFileContextMenu(e, file, parentFolder, binderIndex, siblings);
-    });
-
-    const handle = row.createDiv({ cls: "feuillets-col-handle", text: "⋮⋮" });
-    if (!this.outlineSortActive()) this.attachDragHandlers(handle, row, parentFolder, binderIndex, siblings, table);
-    const titleCell = row.createDiv({ cls: "feuillets-cell feuillets-cell-title" });
-    titleCell.style.paddingLeft = `${depth * 16}px`;
-    /* §17-18 : le titre affiché reste shortTitleFor (distinction intacte).
-       Un clic ouvre le feuillet (légère temporisation pour distinguer le
-       double-clic) ; un double-clic édite le short_title inline (jamais le
-       nom physique du fichier). */
-    const titleSpan = titleCell.createSpan({ cls: "feuillets-title-text", text: this.plugin.shortTitleFor(file) });
-    let singleClickTimer: number | ReturnType<typeof setTimeout> | null = null;
-    titleSpan.addEventListener("click", (e) => {
-      if (this.handleMultiSelectClick(e, file, parentFolder, binderIndex, siblings, table)) return;
-      if (singleClickTimer) window.clearTimeout(singleClickTimer);
-      singleClickTimer = window.setTimeout(() => {
-        void openFileActivating(this.app, this.app.workspace.getLeaf(false), file);
-      }, this.outlineDblClickDelayMs);
-    });
-    titleSpan.addEventListener("dblclick", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (singleClickTimer) {
-        window.clearTimeout(singleClickTimer);
-        singleClickTimer = null;
-      }
-      this.beginInlineShortTitleEdit(titleCell, titleSpan, file);
-    });
-
-    const wc = this.wcMap!.get(file.path) || 0;
-    bumpTotal(wc);
-
-    this.emptyCells(row, cols, {
-      /* §2-3 LOT 4 : dans le Plan, une cellule Synopsis ou pov vide affiche
-         « — » (même grammaire que la date vide), pas un placeholder texte.
-         Le « — » reste cliquable et ouvre le vrai textarea vide. */
-      synopsis: (cell) => this.makeClickToEditFmArea(cell, file, "synopsis", "—", 1),
-      pov: (cell) => this.makeClickToEditFmArea(cell, file, "pov", "—", 1),
-      /* Personnages + Fil du Plan : le MÊME mécanisme liste que le Chemin
-         de fer (makeClickToEditFmList) — saisie CSV, normalisation existante,
-         écriture vers la clé logique characters/thread (setFm, mappable),
-         ordre conservé, valeur vide affichée « — ». */
-      characters: (cell) => this.makeClickToEditFmList(cell, file, "characters", getPersonnagesList(this.fm(file)), () => this.render(true)),
-      thread: (cell) => this.makeClickToEditFmList(cell, file, "thread", getFilsList(this.fm(file)), () => this.render(true)),
-      summary: (cell) => this.makeClickToEditFmArea(cell, file, "summary", t("board.card.summaryPlaceholder"), 1),
-      notes: (cell) => this.makeClickToEditFmArea(cell, file, "notes", t("board.outline.notesPlaceholder"), 1),
-      tags: (cell) => this.makeTagsEditor(cell, file),
-      label: (cell) => this.makeLabelSelect(cell, file),
-      status: (cell) => this.makeStatusSelect(cell, file),
-      date: (cell) => this.makeClickToEditFmArea(cell, file, "date", "—", 1),
-      compile: (cell) => cell.setText(this.fm(file).compile !== false ? t("shared.yes") : t("shared.no")),
-      filename: (cell) => cell.setText(file.basename),
-      words: (cell) => cell.setText(String(wc)),
-      /* Objectif : le MÊME helper que les autres éditeurs d'objectif du
-         plugin (makeGoalInput) — input numérique min=0, placeholder =
-         objectif projet par défaut, lecture de fm.goal, écriture via
-         setFm(file, "goal", …). La cellule n'est plus un texte statique. */
-      goal: (cell) => this.makeGoalInput(cell, file),
-      progress: (cell) => {
-        const ring = cell.createDiv({ cls: "feuillets-ring" });
-        this.fillRing(ring, wc, this.goalFor(file), file.parent);
-      }
     });
   }
 

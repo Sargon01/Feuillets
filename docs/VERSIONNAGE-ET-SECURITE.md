@@ -20,6 +20,8 @@ Les sauvegardes ZIP protègent les fichiers du projet. Un dossier utilisé tel q
 
 Les sauvegardes ZIP récentes emportent aussi les critères actifs et les filtres enregistrés. Après avoir récupéré les fichiers du projet, ouvrez ce projet, rendez le ZIP accessible dans le coffre et lancez **Restaurer les filtres du projet depuis une sauvegarde ZIP**. Choisissez l’archive puis confirmez le remplacement. Les ZIP créés avant cette fonction restent utilisables pour récupérer les fichiers.
 
+Les sauvegardes ZIP incluent aussi l’ordre des colonnes du Plan pour le projet et ses espaces de travail. Pour le récupérer, ouvrez le projet et lancez **Restaurer l’ordre des colonnes depuis une sauvegarde ZIP**. Choisissez un ZIP dans le coffre, puis confirmez.
+
 ## Instantanés
 
 Un instantané marque un état précis d’un feuillet ou du projet avant une réécriture risquée. Il sert de point de comparaison et de restauration.

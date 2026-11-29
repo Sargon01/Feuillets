@@ -38,6 +38,7 @@ The archive manifest also keeps the information needed to rebuild the supported 
 - effective composition of the project at export time;
 - supported project-scoped metadata, including nested works and their local folder settings;
 - active and saved Binder, Board and Story Arc filters;
+- the Outline column order for the project and its workspaces;
 - recorded folder and sheet order;
 - recorded folder positions and goals;
 - narrative-thread state used by the project;

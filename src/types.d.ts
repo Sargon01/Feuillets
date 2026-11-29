@@ -184,6 +184,7 @@ declare type FolderWorkspaceConfig = {
   cardContent?: string;
   hiddenBoardModes?: string[];
   outlineCols?: Record<string, boolean>;
+  outlineColumnOrder?: string[];
   indentParagraphs?: boolean;
   liveJustify?: boolean;
   liveEmptyLines?: "normal" | "reduit" | "invisible";
@@ -277,6 +278,7 @@ declare type ProjectMeta = {
   hiddenBoardModes?: string[];
   /** Colonnes du Plan propres au projet. Absentes sur les projets legacy. */
   outlineCols?: Record<string, boolean>;
+  outlineColumnOrder?: string[];
 
   /* Réglages globaux surchargeables par projet. Repli sur le réglage global
    * du même nom quand absent — voir services/project-settings.ts, seul

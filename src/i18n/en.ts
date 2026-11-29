@@ -632,6 +632,15 @@ export const en = {
   "board.card.synopsisPlaceholder": "Synopsis…",
   "board.card.summaryPlaceholder": "Summary…",
 
+  "board.outline.moveColumnLeft": "Move left",
+  "board.outline.moveColumnRight": "Move right",
+  "board.outline.resetColumnOrder": "Reset column order",
+  "board.outline.restoreColumnsCommand": "Restore column order from a ZIP backup",
+  "board.outline.noBackupColumns": "This backup contains no Feuillets column order.",
+  "board.outline.restoreColumnsMessage": "This will replace the column order for “{project}” and its workspaces with the order from the backup.",
+  "board.outline.restoreColumns": "Restore",
+  "board.outline.columnsRestored": "Column order restored.",
+  "board.outline.backupColumnsUnreadable": "Could not read the column order from this backup.",
   "board.outline.notesPlaceholder": "Notes…",
   "board.outline.povPlaceholder": "Pov…",
 

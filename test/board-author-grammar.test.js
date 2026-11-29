@@ -1,3 +1,4 @@
+import { outlineColumnsTemplate, visibleOutlineColumns } from "../src/utils/outline-columns.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -341,7 +342,7 @@ test("G2 — les menus Cartes et Plan suivent le planningField, sans ouvrir les 
   assert.equal(freeTitles.includes("Fil"), true);
 });
 
-/* ===================== PLAN — colonnes (visibleCols) ===================== */
+/* ===================== PLAN — colonnes visibles ===================== */
 
 test("Plan Fiction — Titre, Synopsis, POV, Label, Statut, Tags, Date, Mots, Objectif", () => {
   const { view } = buildOptionsHarness();
@@ -350,7 +351,7 @@ test("Plan Fiction — Titre, Synopsis, POV, Label, Statut, Tags, Date, Mots, Ob
     tags: true, date: true, words: true, goal: true,
     notes: true, filename: true, progress: true, compile: true, compiler: true,
   };
-  const ids = view.visibleCols().map((c) => c.id);
+  const ids = visibleOutlineColumns(view.outlineColumns, undefined).map((c) => c.id);
   assert.deepEqual(ids, ["title", "synopsis", "pov", "label", "status", "tags", "date", "words", "goal"]);
 });
 
@@ -361,7 +362,7 @@ test("Plan Non-fiction/Libre — Titre, Résumé long, Label, Statut, Tags, Date
     tags: true, date: true, words: true, goal: true,
     notes: true, filename: true, progress: true, compile: true, compiler: true,
   };
-  const ids = view.visibleCols().map((c) => c.id);
+  const ids = visibleOutlineColumns(view.outlineColumns, undefined).map((c) => c.id);
   assert.deepEqual(ids, ["title", "summary", "label", "status", "tags", "date", "words", "goal"]);
 });
 
@@ -371,7 +372,7 @@ test("Plan — Notes/Nom du fichier/Progression/Compiler jamais rendus, même st
     synopsis: true, pov: true, label: false, status: false, tags: false, date: false,
     words: false, goal: false, notes: true, filename: true, progress: true, compile: true, compiler: true,
   };
-  const ids = view.visibleCols().map((c) => c.id);
+  const ids = visibleOutlineColumns(view.outlineColumns, undefined).map((c) => c.id);
   assert.ok(!ids.includes("notes"));
   assert.ok(!ids.includes("filename"));
   assert.ok(!ids.includes("progress"));
@@ -415,7 +416,7 @@ test("Menu Plan — les mêmes colonnes narratives sont proposées quel que soit
   );
 });
 
-/* ===================== PLAN — cellules (renderOutlineLevel) ===================== */
+/* ===================== PLAN — cellules (renderOutline) ===================== */
 
 function buildOutlineHarness({ children, statuses = [] } = {}) {
   const root = new TFolder("Projet/Manuscrit");
@@ -424,7 +425,7 @@ function buildOutlineHarness({ children, statuses = [] } = {}) {
 
   const app = { workspace: {} };
   const plugin = {
-    settings: { collapsed: {}, statuses, wordGoal: 0 },
+    settings: { collapsed: {}, statuses, wordGoal: 0, outlineWidths: {} },
     getOrderedChildren: (folder) => folder.children,
     isFrontMatter: () => false,
     fmOf: (file) => file.__fm || {},
@@ -435,8 +436,8 @@ function buildOutlineHarness({ children, statuses = [] } = {}) {
   view.passesFilter = () => true;
   view.attachDragHandlers = () => {};
   view.handleMultiSelectClick = () => false;
-  view._renderGen = 1; // renderOutlineLevel court-circuite si gen ne matche pas ce compteur
-  view.wcMap = new Map(); // toujours défini : renderOutlineLevel lit wcMap.get() pour chaque ligne
+  view._renderGen = 1; // renderOutline court-circuite si gen ne matche pas ce compteur
+  view.wcMap = new Map(); // toujours défini : renderOutline lit wcMap.get() pour chaque ligne
   return { view, root, app, plugin };
 }
 
@@ -447,7 +448,7 @@ test("Plan — édition inline du pov (cellule pov, valeur brute)", async () => 
   view.outlineColumns = { synopsis: false, pov: true, label: false, status: false, tags: false, date: false, words: false, goal: false };
 
   const table = new FakeElement();
-  await view.renderOutlineLevel(table, root, 0, new Map(), () => {}, view.visibleCols(), { count: 0 }, 1);
+  await view.renderOutline(table, root, () => {}, 1);
 
   const cell = findFirst(table, (el) => el.classes.has("feuillets-cell-pov"));
   assert.ok(cell, "cellule POV attendue");
@@ -462,7 +463,7 @@ test("Plan — édition inline de la date (cellule date, placeholder —)", asyn
   view.outlineColumns = { synopsis: false, pov: false, label: false, status: false, tags: false, date: true, words: false, goal: false };
 
   const table = new FakeElement();
-  await view.renderOutlineLevel(table, root, 0, new Map(), () => {}, view.visibleCols(), { count: 0 }, 1);
+  await view.renderOutline(table, root, () => {}, 1);
 
   const cell = findFirst(table, (el) => el.classes.has("feuillets-cell-date"));
   assert.ok(cell, "cellule date attendue");
@@ -477,7 +478,7 @@ test("Plan — date vide : placeholder « — »", async () => {
   view.outlineColumns = { synopsis: false, pov: false, label: false, status: false, tags: false, date: true, words: false, goal: false };
 
   const table = new FakeElement();
-  await view.renderOutlineLevel(table, root, 0, new Map(), () => {}, view.visibleCols(), { count: 0 }, 1);
+  await view.renderOutline(table, root, () => {}, 1);
 
   const cell = findFirst(table, (el) => el.classes.has("feuillets-cell-date"));
   const editArea = findFirst(cell, (el) => el.classes.has("feuillets-flat-text-cell"));
@@ -491,7 +492,7 @@ test("Plan — pov vide : grammaire « — » (LOT 4)", async () => {
   view.outlineColumns = { synopsis: false, pov: true, label: false, status: false, tags: false, date: false, words: false, goal: false };
 
   const table = new FakeElement();
-  await view.renderOutlineLevel(table, root, 0, new Map(), () => {}, view.visibleCols(), { count: 0 }, 1);
+  await view.renderOutline(table, root, () => {}, 1);
 
   const cell = findFirst(table, (el) => el.classes.has("feuillets-cell-pov"));
   const editArea = findFirst(cell, (el) => el.classes.has("feuillets-flat-text-cell"));
@@ -506,7 +507,7 @@ test("Plan — Mots seul : la cellule mots fonctionne indépendamment de l'objec
   view.outlineColumns = { synopsis: false, pov: false, label: false, status: false, tags: false, date: false, words: true, goal: false };
 
   const table = new FakeElement();
-  await view.renderOutlineLevel(table, root, 0, new Map(), () => {}, view.visibleCols(), { count: 0 }, 1);
+  await view.renderOutline(table, root, () => {}, 1);
 
   const wordsCell = findFirst(table, (el) => el.classes.has("feuillets-cell-words"));
   assert.equal(wordsCell.text, "314");
@@ -521,7 +522,7 @@ test("Plan — Objectif : la cellule est un input numérique (jamais un texte st
   view.outlineColumns = { synopsis: false, pov: false, label: false, status: false, tags: false, date: false, words: false, goal: true };
 
   const table = new FakeElement();
-  await view.renderOutlineLevel(table, root, 0, new Map(), () => {}, view.visibleCols(), { count: 0 }, 1);
+  await view.renderOutline(table, root, () => {}, 1);
 
   const goalCell = findFirst(table, (el) => el.classes.has("feuillets-cell-goal"));
   const goalInput = findFirst(goalCell, (el) => el.tag === "input" && el.classes.has("feuillets-goal-input"));
@@ -539,7 +540,7 @@ test("Plan — Objectif absent : input vide, placeholder = objectif projet par d
   view.outlineColumns = { synopsis: false, pov: false, label: false, status: false, tags: false, date: false, words: false, goal: true };
 
   const table = new FakeElement();
-  await view.renderOutlineLevel(table, root, 0, new Map(), () => {}, view.visibleCols(), { count: 0 }, 1);
+  await view.renderOutline(table, root, () => {}, 1);
 
   const goalInput = findFirst(table, (el) => el.classes.has("feuillets-goal-input"));
   assert.ok(goalInput, "input Objectif présent même sans goal");
@@ -558,7 +559,7 @@ test("Plan — Objectif : modification → setFm(file, 'goal', nombre)", async (
   view.render = async () => {};
 
   const table = new FakeElement();
-  await view.renderOutlineLevel(table, root, 0, new Map(), () => {}, view.visibleCols(), { count: 0 }, 1);
+  await view.renderOutline(table, root, () => {}, 1);
   const goalInput = findFirst(table, (el) => el.classes.has("feuillets-goal-input"));
   goalInput.value = "2500";
   await goalInput.trigger("change");
@@ -578,7 +579,7 @@ test("Plan — Objectif vidé : setFm(file, 'goal', '') pour supprimer la clé",
   view.render = async () => {};
 
   const table = new FakeElement();
-  await view.renderOutlineLevel(table, root, 0, new Map(), () => {}, view.visibleCols(), { count: 0 }, 1);
+  await view.renderOutline(table, root, () => {}, 1);
   const goalInput = findFirst(table, (el) => el.classes.has("feuillets-goal-input"));
   goalInput.value = "";
   await goalInput.trigger("change");
@@ -598,7 +599,7 @@ test("Plan — Objectif non numérique : aucune écriture NaN, setFm('goal', '')
   view.render = async () => {};
 
   const table = new FakeElement();
-  await view.renderOutlineLevel(table, root, 0, new Map(), () => {}, view.visibleCols(), { count: 0 }, 1);
+  await view.renderOutline(table, root, () => {}, 1);
   const goalInput = findFirst(table, (el) => el.classes.has("feuillets-goal-input"));
   goalInput.value = "abc";
   await goalInput.trigger("change");
@@ -618,7 +619,7 @@ test("Plan — Objectif négatif : jamais écrit (setFm('goal', ''))", async () 
   view.render = async () => {};
 
   const table = new FakeElement();
-  await view.renderOutlineLevel(table, root, 0, new Map(), () => {}, view.visibleCols(), { count: 0 }, 1);
+  await view.renderOutline(table, root, () => {}, 1);
   const goalInput = findFirst(table, (el) => el.classes.has("feuillets-goal-input"));
   goalInput.value = "-500";
   await goalInput.trigger("change");
@@ -636,7 +637,7 @@ test("Plan — Mots + Objectif ensemble", async () => {
   view.outlineColumns = { synopsis: false, pov: false, label: false, status: false, tags: false, date: false, words: true, goal: true };
 
   const table = new FakeElement();
-  await view.renderOutlineLevel(table, root, 0, new Map(), () => {}, view.visibleCols(), { count: 0 }, 1);
+  await view.renderOutline(table, root, () => {}, 1);
 
   assert.equal(findFirst(table, (el) => el.classes.has("feuillets-cell-words")).text, "987");
   const goalInput = findFirst(table, (el) => el.classes.has("feuillets-goal-input"));
@@ -646,16 +647,16 @@ test("Plan — Mots + Objectif ensemble", async () => {
 
 /* ===================== PLAN — redimensionnement des colonnes (inchangé) ===================== */
 
-test("Plan — colsTemplate() inclut la largeur POV configurée, mécanisme de resize inchangé", () => {
+test("Plan — la grille inclut la largeur POV configurée", () => {
   const { view } = buildOptionsHarness();
   view.plugin.settings.outlineWidths = { ...DEFAULT_SETTINGS.outlineWidths };
   view.outlineColumns = { synopsis: true, pov: true, label: false, status: false, tags: false, date: false, words: false, goal: false };
 
-  const template = view.colsTemplate();
+  const template = outlineColumnsTemplate(visibleOutlineColumns(view.outlineColumns, undefined), view.plugin.settings.outlineWidths);
   // "22px " (poignée) + une largeur par colonne visible (title, synopsis, pov).
   const parts = template.split(" ");
   assert.equal(parts[0], "22px");
-  assert.equal(parts.length, 1 + view.visibleCols().length);
+  assert.equal(parts.length, 1 + visibleOutlineColumns(view.outlineColumns, undefined).length);
   // La largeur par défaut de la colonne POV (§8/§21) est bien prise en compte.
   assert.equal(parts[3], `${DEFAULT_SETTINGS.outlineWidths.pov}px`);
 });
@@ -701,7 +702,7 @@ test("Plan — wrap OFF : le conteneur Plan garde le comportement historique (pa
   const { view, root } = buildOutlineWrapHarness({ children: [file], outlineWrapLongText: false });
 
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
 
   const outline = findFirst(container, (el) => el.classes.has("feuillets-outline"));
   assert.ok(outline, "conteneur Plan attendu");
@@ -717,7 +718,7 @@ test("Plan — wrap ON : la classe/état de wrap est appliqué au conteneur qui 
   const { view, root } = buildOutlineWrapHarness({ children: [file], outlineWrapLongText: true });
 
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
 
   const outline = findFirst(container, (el) => el.classes.has("feuillets-outline"));
   assert.ok(outline.classes.has("feuillets-outline-wrap"), "classe de wrap attendue sur le conteneur Plan");
@@ -734,7 +735,7 @@ test("Plan — Résumé long (Non-fiction/Libre) suit le même contrat que Synop
   };
   const { view: viewOn, root: rootOn } = buildOutlineWrapHarness({ children: [file], outlineWrapLongText: true, outlineColumns });
   const containerOn = new FakeElement();
-  await viewOn.renderOutline(containerOn, rootOn, new Map(), () => {}, 1);
+  await viewOn.renderOutline(containerOn, rootOn, () => {}, 1);
   const outlineOn = findFirst(containerOn, (el) => el.classes.has("feuillets-outline"));
   assert.ok(outlineOn.classes.has("feuillets-outline-wrap"));
   assert.ok(findFirst(containerOn, (el) => el.classes.has("feuillets-cell-summary")), "cellule Résumé long attendue");
@@ -743,7 +744,7 @@ test("Plan — Résumé long (Non-fiction/Libre) suit le même contrat que Synop
   file2.__fm = { summary: "Idem, avec wrap désactivé cette fois." };
   const { view: viewOff, root: rootOff } = buildOutlineWrapHarness({ children: [file2], outlineWrapLongText: false, outlineColumns });
   const containerOff = new FakeElement();
-  await viewOff.renderOutline(containerOff, rootOff, new Map(), () => {}, 1);
+  await viewOff.renderOutline(containerOff, rootOff, () => {}, 1);
   const outlineOff = findFirst(containerOff, (el) => el.classes.has("feuillets-outline"));
   assert.equal(outlineOff.classes.has("feuillets-outline-wrap"), false);
 });
@@ -760,7 +761,7 @@ test("Plan — les colonnes courtes (statut, mots) restent rendues à l'identiqu
     const { view, root } = buildOutlineWrapHarness({ children: [file], outlineWrapLongText, outlineColumns });
     view.wcMap = new Map([[file.path, 42]]);
     const container = new FakeElement();
-    await view.renderOutline(container, root, new Map(), () => {}, 1);
+    await view.renderOutline(container, root, () => {}, 1);
 
     // Les cellules courtes existent et gardent le même contenu — le wrap
     // (option purement CSS, scopée à Synopsis/Résumé) ne les modifie pas.
@@ -783,7 +784,7 @@ test("Plan — basculer wrap ON/OFF ne modifie jamais le front matter (YAML) du 
   for (const outlineWrapLongText of [false, true]) {
     const { view, root } = buildOutlineWrapHarness({ children: [file], outlineWrapLongText });
     const container = new FakeElement();
-    await view.renderOutline(container, root, new Map(), () => {}, 1);
+    await view.renderOutline(container, root, () => {}, 1);
     assert.deepEqual(file.__fm, originalFm, `wrap=${outlineWrapLongText} : YAML inchangé`);
   }
 });
@@ -832,7 +833,7 @@ test("Plan LOT 1 — comportement d'édition de date dans le Plan reste inchang�
   view.outlineColumns = { synopsis: false, pov: false, label: false, status: false, tags: false, date: true, words: false, goal: false };
 
   const table = new FakeElement();
-  await view.renderOutlineLevel(table, root, 0, new Map(), () => {}, view.visibleCols(), { count: 0 }, 1);
+  await view.renderOutline(table, root, () => {}, 1);
 
   const cell = findFirst(table, (el) => el.classes.has("feuillets-cell-date"));
   assert.ok(cell, "cellule date du Plan trouvée");
@@ -1930,7 +1931,7 @@ function outlineEditHarness({ fm = {}, cols = {} } = {}) {
 
 async function renderOutlineTable(view, root) {
   const table = new FakeElement();
-  await view.renderOutlineLevel(table, root, 0, new Map(), () => {}, view.visibleCols(), { count: 0 }, 1);
+  await view.renderOutline(table, root, () => {}, 1);
   return table;
 }
 
@@ -3817,7 +3818,7 @@ test("Plan Fiction — Personnages et Fil disponibles, placés après Pov et ava
     synopsis: true, pov: true, summary: false, characters: true, thread: true,
     label: true, status: true, tags: true, date: true, words: true, goal: true,
   };
-  const ids = view.visibleCols().map((c) => c.id);
+  const ids = visibleOutlineColumns(view.outlineColumns, undefined).map((c) => c.id);
   assert.deepEqual(
     ids,
     ["title", "synopsis", "pov", "characters", "thread", "label", "status", "tags", "date", "words", "goal"]
@@ -3829,7 +3830,7 @@ test("Plan Non-fiction/Libre — Personnages/Fil respectent les valeurs stockée
     const { view } = buildOptionsHarness();
     const stored = { characters: true, thread: true, summary: true, label: true, status: true, tags: true, date: true, words: true, goal: true };
     view.outlineColumns = resolveBoardOutlineColumns(pType, stored);
-    const ids = view.visibleCols().map((c) => c.id);
+    const ids = visibleOutlineColumns(view.outlineColumns, undefined).map((c) => c.id);
     assert.ok(ids.includes("summary"), `${pType} : résumé présent`);
     assert.ok(ids.includes("characters"), `${pType} : Personnages présents`);
     assert.ok(ids.includes("thread"), `${pType} : Fil présent`);
@@ -3860,7 +3861,7 @@ test("Plan — Personnages/Fil présents, mais Compile/Filename/Progress/Notes j
     tags: false, date: false, words: false, goal: false,
     notes: true, filename: true, progress: true, compile: true, compiler: true,
   };
-  const ids = view.visibleCols().map((c) => c.id);
+  const ids = visibleOutlineColumns(view.outlineColumns, undefined).map((c) => c.id);
   assert.ok(ids.includes("characters"));
   assert.ok(ids.includes("thread"));
   assert.ok(!ids.includes("notes"));
@@ -3876,7 +3877,7 @@ test("Plan — Personnages : valeur affichée jointe par virgule", async () => {
   view.outlineColumns = { synopsis: false, summary: false, pov: false, characters: true, thread: true, label: false, status: false, tags: false, date: false, words: false, goal: false };
 
   const table = new FakeElement();
-  await view.renderOutlineLevel(table, root, 0, new Map(), () => {}, view.visibleCols(), { count: 0 }, 1);
+  await view.renderOutline(table, root, () => {}, 1);
 
   const cell = findFirst(table, (el) => el.classes.has("feuillets-cell-characters"));
   assert.ok(cell, "cellule Personnages attendue");
@@ -3891,7 +3892,7 @@ test("Plan — Personnages vides : « — »", async () => {
   view.outlineColumns = { synopsis: false, summary: false, pov: false, characters: true, thread: true, label: false, status: false, tags: false, date: false, words: false, goal: false };
 
   const table = new FakeElement();
-  await view.renderOutlineLevel(table, root, 0, new Map(), () => {}, view.visibleCols(), { count: 0 }, 1);
+  await view.renderOutline(table, root, () => {}, 1);
 
   const cell = findFirst(table, (el) => el.classes.has("feuillets-cell-characters"));
   const editArea = findFirst(cell, (el) => el.classes.has("feuillets-flat-text-cell"));
@@ -3908,7 +3909,7 @@ test("Plan — Personnages : clic → éditeur liste → sauvegarde vers charact
   view.render = async () => {};
 
   const table = new FakeElement();
-  await view.renderOutlineLevel(table, root, 0, new Map(), () => {}, view.visibleCols(), { count: 0 }, 1);
+  await view.renderOutline(table, root, () => {}, 1);
   const cell = findFirst(table, (el) => el.classes.has("feuillets-cell-characters"));
   const editArea = findFirst(cell, (el) => el.classes.has("feuillets-flat-text-cell"));
   await editArea.trigger("click");
@@ -3933,7 +3934,7 @@ test("Plan — Fil : même contrat vers thread", async () => {
   view.render = async () => {};
 
   const table = new FakeElement();
-  await view.renderOutlineLevel(table, root, 0, new Map(), () => {}, view.visibleCols(), { count: 0 }, 1);
+  await view.renderOutline(table, root, () => {}, 1);
 
   const cell = findFirst(table, (el) => el.classes.has("feuillets-cell-thread"));
   assert.ok(cell, "cellule Fil attendue");
@@ -4021,7 +4022,7 @@ test("Plan — tri : état initial = ordre Binder, aucune flèche, drag actif", 
   const { view, root, dragCalls } = buildOutlineSortHarness({ children: [beta, alpha] });
 
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
 
   assert.equal(view.outlineSortColumn, null);
   assert.equal(view.outlineSortDirection, null);
@@ -4036,7 +4037,7 @@ test("Plan — tri : 1er clic Titre = ascendant A→Z, flèche ↑, drag désact
   const { view, root, dragCalls } = buildOutlineSortHarness({ children: [beta, alpha] });
 
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   const titleHead = headCellByLabel(container, "Feuillet");
   assert.ok(titleHead, "en-tête Titre attendu");
   await titleHead.trigger("click");
@@ -4046,7 +4047,7 @@ test("Plan — tri : 1er clic Titre = ascendant A→Z, flèche ↑, drag désact
 
   const container2 = new FakeElement();
   dragCalls.length = 0;
-  await view.renderOutline(container2, root, new Map(), () => {}, 1);
+  await view.renderOutline(container2, root, () => {}, 1);
   assert.deepEqual(outlineSceneTitles(container2), ["Alpha", "Beta"], "A→Z");
   assert.equal(sortIndicatorFor(container2, "Feuillet"), "↑", "flèche ascendante");
   assert.equal(dragCalls.length, 0, "drag désactivé pendant le tri");
@@ -4058,7 +4059,7 @@ test("Plan — tri : 2e clic Titre = descendant Z→A, flèche ↓", async () =>
   const { view, root, dragCalls } = buildOutlineSortHarness({ children: [beta, alpha] });
 
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   const titleHead = headCellByLabel(container, "Feuillet");
   await titleHead.trigger("click"); // asc
   await titleHead.trigger("click"); // desc
@@ -4067,7 +4068,7 @@ test("Plan — tri : 2e clic Titre = descendant Z→A, flèche ↓", async () =>
 
   const container2 = new FakeElement();
   dragCalls.length = 0;
-  await view.renderOutline(container2, root, new Map(), () => {}, 1);
+  await view.renderOutline(container2, root, () => {}, 1);
   assert.deepEqual(outlineSceneTitles(container2), ["Beta", "Alpha"], "Z→A");
   assert.equal(sortIndicatorFor(container2, "Feuillet"), "↓", "flèche descendante");
   assert.equal(dragCalls.length, 0, "drag toujours désactivé");
@@ -4079,7 +4080,7 @@ test("Plan — tri : 3e clic Titre = retour ordre Binder exact, aucune flèche, 
   const { view, root, dragCalls } = buildOutlineSortHarness({ children: [beta, alpha] });
 
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   const titleHead = headCellByLabel(container, "Feuillet");
   await titleHead.trigger("click");
   await titleHead.trigger("click");
@@ -4090,7 +4091,7 @@ test("Plan — tri : 3e clic Titre = retour ordre Binder exact, aucune flèche, 
 
   const container2 = new FakeElement();
   dragCalls.length = 0;
-  await view.renderOutline(container2, root, new Map(), () => {}, 1);
+  await view.renderOutline(container2, root, () => {}, 1);
   assert.deepEqual(outlineSceneTitles(container2), ["Beta", "Alpha"], "ordre Binder exact restauré");
   assert.ok(sortIndicators(container2).every((t) => t === ""), "plus aucune flèche");
   assert.ok(dragCalls.length > 0, "drag immédiatement réactivé");
@@ -4104,7 +4105,7 @@ test("Plan — tri : cliquer une autre colonne abandonne la précédente (Date a
   const { view, root } = buildOutlineSortHarness({ children: [fileA, fileB] });
 
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   await headCellByLabel(container, "Feuillet").trigger("click");
   assert.equal(view.outlineSortColumn, "title");
   await headCellByLabel(container, "Date").trigger("click");
@@ -4113,7 +4114,7 @@ test("Plan — tri : cliquer une autre colonne abandonne la précédente (Date a
   assert.equal(view.outlineSortDirection, "asc");
 
   const container2 = new FakeElement();
-  await view.renderOutline(container2, root, new Map(), () => {}, 1);
+  await view.renderOutline(container2, root, () => {}, 1);
   assert.equal(sortIndicatorFor(container2, "Feuillet"), "", "Titre plus actif");
   assert.equal(sortIndicatorFor(container2, "Date"), "↑");
   assert.deepEqual(outlineSceneTitles(container2), ["B", "A"], "date 1999 avant 2020");
@@ -4129,12 +4130,12 @@ test("Plan — tri Mots : numérique, pas lexical", async () => {
   });
 
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   await headCellByLabel(container, "Mots").trigger("click");
   assert.equal(view.outlineSortColumn, "words");
 
   const container2 = new FakeElement();
-  await view.renderOutline(container2, root, new Map(), () => {}, 1);
+  await view.renderOutline(container2, root, () => {}, 1);
   // numérique : 2, 10, 50 (un tri lexical donnerait « 10 » avant « 2 »)
   assert.deepEqual(outlineSceneTitles(container2), ["B", "C", "A"]);
 });
@@ -4149,17 +4150,17 @@ test("Plan — tri : valeurs vides toujours en dernier, dans les deux directions
   const { view, root } = buildOutlineSortHarness({ children: [empty, older, withDate] });
 
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   const dateHead = headCellByLabel(container, "Date");
 
   await dateHead.trigger("click"); // asc
   const cAsc = new FakeElement();
-  await view.renderOutline(cAsc, root, new Map(), () => {}, 1);
+  await view.renderOutline(cAsc, root, () => {}, 1);
   assert.deepEqual(outlineSceneTitles(cAsc), ["C", "B", "A"], "asc : renseignées d'abord (1999, 2020), vide à la fin");
 
   await dateHead.trigger("click"); // desc
   const cDesc = new FakeElement();
-  await view.renderOutline(cDesc, root, new Map(), () => {}, 1);
+  await view.renderOutline(cDesc, root, () => {}, 1);
   assert.deepEqual(outlineSceneTitles(cDesc), ["B", "C", "A"], "desc : la valeur vide ne remonte jamais en tête");
 });
 
@@ -4174,11 +4175,11 @@ test("Plan — tri : à valeur égale, ordre Binder conservé (stable)", async (
   view.outlineColumns = { ...view.outlineColumns, status: true };
 
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   await headCellByLabel(container, "Statut").trigger("click");
 
   const container2 = new FakeElement();
-  await view.renderOutline(container2, root, new Map(), () => {}, 1);
+  await view.renderOutline(container2, root, () => {}, 1);
   // Brouillon (A, B) puis Final (C) ; A avant B = ordre Binder conservé à égalité
   assert.deepEqual(outlineSceneTitles(container2), ["A", "B", "C"]);
 });
@@ -4210,7 +4211,7 @@ test("Plan — tri GLOBAL : fixture obligatoire §37 (4 feuillets, 2 dossiers) t
 
   // État initial — hiérarchie Binder complète, drag branché partout.
   const initial = new FakeElement();
-  await view.renderOutline(initial, root, new Map(), () => {}, 1);
+  await view.renderOutline(initial, root, () => {}, 1);
   assert.deepEqual(outlineFolderNames(initial), ["Chapitre A", "Chapitre B"], "dossiers rendus initialement");
   assert.deepEqual(outlineSceneTitles(initial), ["Zeta", "Beta", "Alpha", "Gamma"], "ordre Binder initial : Zeta, Beta, Alpha, Gamma");
   assert.equal(dragCalls.length, 6, "drag initial : 2 dossiers + 4 feuillets");
@@ -4222,7 +4223,7 @@ test("Plan — tri GLOBAL : fixture obligatoire §37 (4 feuillets, 2 dossiers) t
   await titleHead.trigger("click");
   const cAsc = new FakeElement();
   dragCalls.length = 0;
-  await view.renderOutline(cAsc, root, new Map(), () => {}, 1);
+  await view.renderOutline(cAsc, root, () => {}, 1);
   assert.deepEqual(outlineFolderNames(cAsc), [], "ASC : aucune ligne dossier (liste plate)");
   assert.deepEqual(outlineSceneTitles(cAsc), ["Alpha", "Beta", "Gamma", "Zeta"], "ASC global : Alpha, Beta, Gamma, Zeta");
   assert.equal(dragCalls.length, 0, "drag désactivé pendant le tri");
@@ -4230,7 +4231,7 @@ test("Plan — tri GLOBAL : fixture obligatoire §37 (4 feuillets, 2 dossiers) t
   // 2e clic → DESC.
   await titleHead.trigger("click");
   const cDesc = new FakeElement();
-  await view.renderOutline(cDesc, root, new Map(), () => {}, 1);
+  await view.renderOutline(cDesc, root, () => {}, 1);
   assert.deepEqual(outlineFolderNames(cDesc), [], "DESC : toujours aucune ligne dossier");
   assert.deepEqual(outlineSceneTitles(cDesc), ["Zeta", "Gamma", "Beta", "Alpha"], "DESC global : Zeta, Gamma, Beta, Alpha");
 
@@ -4238,7 +4239,7 @@ test("Plan — tri GLOBAL : fixture obligatoire §37 (4 feuillets, 2 dossiers) t
   await titleHead.trigger("click");
   const back = new FakeElement();
   dragCalls.length = 0;
-  await view.renderOutline(back, root, new Map(), () => {}, 1);
+  await view.renderOutline(back, root, () => {}, 1);
   assert.equal(view.outlineSortColumn, null, "3e clic : plus de tri actif");
   assert.deepEqual(outlineFolderNames(back), ["Chapitre A", "Chapitre B"], "dossiers réapparus dans l'ordre Binder");
   assert.deepEqual(outlineSceneTitles(back), ["Zeta", "Beta", "Alpha", "Gamma"], "enfants d'origine, ordre Binder préservé");
@@ -4266,20 +4267,20 @@ test("Plan — tri GLOBAL : un dossier replié PARTICIPE au tri, et le repli sur
   const collapsedBefore = { ...view.plugin.settings.collapsed };
 
   const initial = new FakeElement();
-  await view.renderOutline(initial, root, new Map(), () => {}, 1);
+  await view.renderOutline(initial, root, () => {}, 1);
   assert.deepEqual(outlineFolderNames(initial), ["Chapitre A", "Chapitre B"], "Binder : les deux dossiers");
   assert.deepEqual(outlineSceneTitles(initial), ["Mid"], "Binder : Chapitre A replié, seul Mid rendu");
 
   const titleHead = headCellByLabel(initial, "Feuillet");
   await titleHead.trigger("click"); // tri titre ASC
   const cAsc = new FakeElement();
-  await view.renderOutline(cAsc, root, new Map(), () => {}, 1);
+  await view.renderOutline(cAsc, root, () => {}, 1);
   assert.deepEqual(outlineSceneTitles(cAsc), ["Alpha", "Mid", "Zeta"], "repli ≠ filtre : Alpha et Zeta participent au tri");
 
   await titleHead.trigger("click"); // desc
   await titleHead.trigger("click"); // retour Binder
   const back = new FakeElement();
-  await view.renderOutline(back, root, new Map(), () => {}, 1);
+  await view.renderOutline(back, root, () => {}, 1);
   assert.deepEqual(outlineFolderNames(back), ["Chapitre A", "Chapitre B"], "dossiers réapparus");
   assert.deepEqual(outlineSceneTitles(back), ["Mid"], "Chapitre A toujours replié au retour Binder");
   assert.deepEqual(view.plugin.settings.collapsed, collapsedBefore, "l'état replié n'a jamais été muté par le tri");
@@ -4305,18 +4306,18 @@ test("Plan — tri Date via le moteur temporel Feuillets : dates naturelles (§1
   const { view, root } = buildOutlineSortHarness({ children: [vers, janvier, juin, avril] });
 
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   const dateHead = headCellByLabel(container, "Date");
   assert.ok(dateHead, "en-tête Date présent");
 
   await dateHead.trigger("click"); // asc
   const cAsc = new FakeElement();
-  await view.renderOutline(cAsc, root, new Map(), () => {}, 1);
+  await view.renderOutline(cAsc, root, () => {}, 1);
   assert.deepEqual(outlineSceneTitles(cAsc), ["Vers", "Janvier", "Juin", "Avril"], "ASC : 1650, 1787, 1876, 1988");
 
   await dateHead.trigger("click"); // desc
   const cDesc = new FakeElement();
-  await view.renderOutline(cDesc, root, new Map(), () => {}, 1);
+  await view.renderOutline(cDesc, root, () => {}, 1);
   assert.deepEqual(outlineSceneTitles(cDesc), ["Avril", "Juin", "Janvier", "Vers"], "DESC : 1988, 1876, 1787, 1650");
 });
 
@@ -4327,10 +4328,10 @@ test("Plan — tri Date : année avant J.-C. triée avant les dates positives (�
   juin.__fm = { date: "11 juin 1876" };
   const { view, root } = buildOutlineSortHarness({ children: [juin, bce] });
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   await headCellByLabel(container, "Date").trigger("click"); // asc
   const cAsc = new FakeElement();
-  await view.renderOutline(cAsc, root, new Map(), () => {}, 1);
+  await view.renderOutline(cAsc, root, () => {}, 1);
   assert.deepEqual(outlineSceneTitles(cAsc), ["BCE", "Juin"], "-44 avant 1876");
 });
 
@@ -4341,17 +4342,17 @@ test("Plan — tri Date : date non reconnue = vide, toujours en dernier (§12)",
   datée.__fm = { date: "1789-07-14" };
   const { view, root } = buildOutlineSortHarness({ children: [invalide, datée] });
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   const dateHead = headCellByLabel(container, "Date");
 
   await dateHead.trigger("click"); // asc
   const cAsc = new FakeElement();
-  await view.renderOutline(cAsc, root, new Map(), () => {}, 1);
+  await view.renderOutline(cAsc, root, () => {}, 1);
   assert.deepEqual(outlineSceneTitles(cAsc), ["Datée", "Invalide"], "asc : reconnue d'abord, invalide en dernier");
 
   await dateHead.trigger("click"); // desc
   const cDesc = new FakeElement();
-  await view.renderOutline(cDesc, root, new Map(), () => {}, 1);
+  await view.renderOutline(cDesc, root, () => {}, 1);
   assert.deepEqual(outlineSceneTitles(cDesc), ["Datée", "Invalide"], "desc : l'invalide ne remonte jamais en tête");
 });
 
@@ -4369,18 +4370,18 @@ test("Plan — tri Objectif : fm.goal explicite, SANS fallback projet (§13/§14
   view.plugin.settings.wordGoal = 400; // prouve qu'aucun fallback n'est utilisé
 
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   const goalHead = headCellByLabel(container, "Objectif");
   assert.ok(goalHead, "en-tête Objectif présent");
 
   await goalHead.trigger("click"); // asc
   const cAsc = new FakeElement();
-  await view.renderOutline(cAsc, root, new Map(), () => {}, 1);
+  await view.renderOutline(cAsc, root, () => {}, 1);
   assert.deepEqual(outlineSceneTitles(cAsc), ["C", "A", "B"], "asc : 100, 500, sans-goal en dernier (jamais 400)");
 
   await goalHead.trigger("click"); // desc
   const cDesc = new FakeElement();
-  await view.renderOutline(cDesc, root, new Map(), () => {}, 1);
+  await view.renderOutline(cDesc, root, () => {}, 1);
   assert.deepEqual(outlineSceneTitles(cDesc), ["A", "C", "B"], "desc : 500, 100, sans-goal toujours en dernier");
 });
 
@@ -4393,10 +4394,10 @@ test("Plan — tri Objectif : goal 0 est une VRAIE valeur, pas un vide (§14)", 
   vide.__fm = {};
   const { view, root } = buildOutlineSortHarness({ children: [zero, vide, cinq] });
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   await headCellByLabel(container, "Objectif").trigger("click"); // asc
   const cAsc = new FakeElement();
-  await view.renderOutline(cAsc, root, new Map(), () => {}, 1);
+  await view.renderOutline(cAsc, root, () => {}, 1);
   assert.deepEqual(outlineSceneTitles(cAsc), ["Zero", "Cinq", "Vide"], "0 puis 5, vide en dernier");
 });
 
@@ -4415,12 +4416,12 @@ test("Plan — Objectif modifié pendant un tri Objectif : re-render immédiat (
   view.render = async () => { rendered.push("render"); };
 
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   await headCellByLabel(container, "Objectif").trigger("click"); // tri goal asc
   rendered.length = 0;
 
   const sorted = new FakeElement();
-  await view.renderOutline(sorted, root, new Map(), () => {}, 1);
+  await view.renderOutline(sorted, root, () => {}, 1);
   const goalInputs = findAll(sorted, (el) => el.classes.has("feuillets-goal-input"));
   const lastInput = goalInputs[goalInputs.length - 1]; // B, sans goal, est dernier
   assert.ok(lastInput, "un input goal rendu par ligne");
@@ -4478,7 +4479,7 @@ function buildRenameHarness({ children } = {}) {
 
 async function openInlineRename(view, root, titleText) {
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   const titleSpan = findAll(container, (el) => el.classes.has("feuillets-title-text")).find((s) => s.text === titleText);
   assert.ok(titleSpan, `titre « ${titleText} » attendu`);
   await titleSpan.trigger("dblclick");
@@ -4492,7 +4493,7 @@ test("Plan — double-clic : le titre affiché est shortTitleFor (short_title pr
   const { view, root } = buildRenameHarness({ children: [file] });
 
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   const titleSpan = findFirst(container, (el) => el.classes.has("feuillets-title-text"));
   assert.equal(titleSpan.text, "Titre court", "le Plan affiche le short_title, pas le basename du fichier");
 });
@@ -4514,7 +4515,7 @@ test("Plan — double-clic : n'ouvre PAS le feuillet (aucun clic parasite)", asy
   view.app.workspace.getLeaf = () => ({ openFile: async (f) => { opened = f.path; } });
 
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   const titleSpan = findFirst(container, (el) => el.classes.has("feuillets-title-text"));
   await titleSpan.trigger("click");   // un clic pose la temporisation d'ouverture
   await titleSpan.trigger("dblclick"); // le double-clic l'annule
@@ -4614,7 +4615,7 @@ test("Plan — simple clic ouvre le feuillet, ne déclenche pas l'éditeur inlin
   view.app.workspace.getLeaf = () => ({ openFile: async (f) => { opened = f.path; } });
 
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   const titleSpan = findFirst(container, (el) => el.classes.has("feuillets-title-text"));
   await titleSpan.trigger("click");
 
@@ -4894,7 +4895,7 @@ test("Plan — clic-droit sur une ligne feuillet : showFileContextMenu(parentFol
   const file = new TFile("Projet/Manuscrit/Scène.md");
   const { view, root, fileMenuCalls, folderMenuCalls } = buildContextMenuHarness({ children: [file] });
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   const row = findFirst(container, (el) => el.classes.has("feuillets-row-scene"));
   assert.ok(row, "ligne feuillet rendue");
   await row.trigger("contextmenu");
@@ -4911,7 +4912,7 @@ test("Plan — clic-droit sur une ligne dossier : showFolderContextMenu(parentFo
   const folder = new TFolder("Projet/Manuscrit/Chapitre 1");
   const { view, root, fileMenuCalls, folderMenuCalls } = buildContextMenuHarness({ children: [folder] });
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   const row = findFirst(container, (el) => el.classes.has("feuillets-row-folder"));
   assert.ok(row, "ligne dossier rendue");
   await row.trigger("contextmenu");
@@ -4931,7 +4932,7 @@ test("Plan — tri actif : le clic-droit garde l'indice et les siblings Binder, 
   const alpha = new TFile("Projet/Manuscrit/Alpha.md");
   const { view, root, fileMenuCalls } = buildContextMenuHarness({ children: [beta, alpha], sort: { column: "title", direction: "asc" } });
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   const rows = findAll(container, (el) => el.classes.has("feuillets-row-scene"));
   assert.deepEqual(
     rows.map((r) => findFirst(r, (el) => el.classes.has("feuillets-title-text"))?.text),
@@ -4969,7 +4970,7 @@ test("Plan — tri GLOBAL : le clic-droit rapporte parent/indice/siblings Binder
     sort: { column: "title", direction: "asc" },
   });
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   const rows = findAll(container, (el) => el.classes.has("feuillets-row-scene"));
   assert.deepEqual(
     rows.map((r) => findFirst(r, (el) => el.classes.has("feuillets-title-text"))?.text),
@@ -4996,7 +4997,7 @@ test("Plan — clic-droit dans un champ éditable : le menu de ligne ne s'ouvre 
   const file = new TFile("Projet/Manuscrit/Scène.md");
   const { view, root, fileMenuCalls } = buildContextMenuHarness({ children: [file] });
   const container = new FakeElement();
-  await view.renderOutline(container, root, new Map(), () => {}, 1);
+  await view.renderOutline(container, root, () => {}, 1);
   const row = findFirst(container, (el) => el.classes.has("feuillets-row-scene"));
   assert.ok(row, "ligne feuillet rendue");
 
@@ -5029,7 +5030,7 @@ test("Plan — clic-droit dans un champ éditable : le menu de ligne ne s'ouvre 
   const folder = new TFolder("Projet/Manuscrit/Chapitre 1");
   const { view: v2, root: r2, folderMenuCalls } = buildContextMenuHarness({ children: [folder] });
   const c2 = new FakeElement();
-  await v2.renderOutline(c2, r2, new Map(), () => {}, 1);
+  await v2.renderOutline(c2, r2, () => {}, 1);
   const folderRow = findFirst(c2, (el) => el.classes.has("feuillets-row-folder"));
   await folderRow.trigger("contextmenu", { target: { tagName: "INPUT" } });
   assert.equal(folderMenuCalls.length, 0, "dossier INPUT : aucun menu dossier");

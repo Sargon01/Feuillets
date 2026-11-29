@@ -93,6 +93,10 @@ Voir [Le Carnet — des idées au manuscrit](HOW-TO-CARNET.md).
 - lorsqu’un fil apparaît pour la première fois, un marqueur de résolution en attente peut être maintenu vers la fin du projet, puis retiré lorsqu’une nouvelle occurrence réelle du même fil apparaît ; aucun rôle narratif nommé n’est attribué automatiquement ;
 - Chronologie narrative/chronologique.
 
+Dans le mode Plan, glissez l’en-tête d’une colonne, y compris **Feuillet** ou **Date**, jusqu’au repère d’insertion. Cliquez sur l’intitulé pour trier les feuillets et tirez le bord droit de l’en-tête pour ajuster la largeur. Le menu contextuel, accessible par clic droit ou appui prolongé, propose **Déplacer vers la gauche**, **Déplacer vers la droite** et **Réinitialiser l’ordre des colonnes**.
+
+L’ordre est mémorisé par projet, même si vous masquez puis réaffichez une colonne. Un espace de travail hérite de son parent ou du projet jusqu’à sa première personnalisation. La réinitialisation rétablit l’ordre par défaut dans la portée active.
+
 Le Classeur reste la structure de travail ; le Tableau en propose plusieurs lectures des mêmes fichiers. Les fils peuvent suivre un objet, une promesse, un conflit ou un motif à travers plusieurs feuillets, sans imposer une interprétation unique des couloirs.
 
 ## Espaces et portées

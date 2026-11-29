@@ -630,6 +630,15 @@ export const fr = {
   "board.card.synopsisPlaceholder": "Synopsis…",
   "board.card.summaryPlaceholder": "Résumé…",
 
+  "board.outline.moveColumnLeft": "Déplacer vers la gauche",
+  "board.outline.moveColumnRight": "Déplacer vers la droite",
+  "board.outline.resetColumnOrder": "Réinitialiser l’ordre des colonnes",
+  "board.outline.restoreColumnsCommand": "Restaurer l’ordre des colonnes depuis une sauvegarde ZIP",
+  "board.outline.noBackupColumns": "Cette sauvegarde ne contient aucun ordre de colonnes Feuillets.",
+  "board.outline.restoreColumnsMessage": "L’ordre des colonnes de « {project} » et de ses espaces de travail sera remplacé par celui de la sauvegarde.",
+  "board.outline.restoreColumns": "Restaurer",
+  "board.outline.columnsRestored": "Ordre des colonnes restauré.",
+  "board.outline.backupColumnsUnreadable": "Impossible de lire l’ordre des colonnes dans cette sauvegarde.",
   "board.outline.notesPlaceholder": "Notes…",
   "board.outline.povPlaceholder": "Pov…",
 

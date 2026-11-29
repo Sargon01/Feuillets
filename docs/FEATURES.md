@@ -93,6 +93,10 @@ See [Notebook — from ideas to manuscript](HOW-TO-NOTEBOOK.md).
 - when a thread appears for the first time, a pending resolution marker may be maintained toward the end of the project, then removed when a new real occurrence of the same thread appears; no named narrative role is assigned automatically;
 - narrative/chronological Timeline.
 
+In Outline, drag a column header, including **Sheet** or **Date**, to the insertion marker. Click the heading to sort sheets, or drag its right edge to resize the column. Right-click or touch and hold a header to open **Move left**, **Move right**, and **Reset column order**.
+
+Each project remembers its column order, including when you hide and show columns. A workspace inherits its parent’s or project’s order until you customize it. Reset restores the default order for the current scope.
+
 The Binder remains the working structure; the Board offers several readings of the same files. Threads can follow an object, promise, conflict or motif across several sheets without imposing one interpretation of the lanes.
 
 ## Workspaces and scopes

@@ -189,7 +189,12 @@ import { CanvasChapterModal } from "./ui/canvas-chapter-modal.js";
 import type { BridgeMode } from "./services/canvas-bridge.js";
 import { registerAdvancedCanvasIntegration, runMindmapBranchAction } from "./integrations/advanced-canvas.js";
 import { ensureFolder, snapshotFile, listSnapshotFiles, initProjectStructure, newFolder, newSheet, createSheetFile, duplicateProjectFolder, getVersionsRoot, sheetFrontmatter, type NewSheetOptions } from "./services/project-files.js";
-import { createProjectBackup, readBackupSheetFilters } from "./services/project-backup.js";
+import {
+  applyBackupOutlineColumnOrder,
+  createProjectBackup,
+  readBackupOutlineColumnOrder,
+  readBackupSheetFilters,
+} from "./services/project-backup.js";
 import { BackupFilterModal } from "./ui/backup-filter-modal.js";
 import { exportBuiltInTemplates } from "./services/export-templates-custom.js";
 import { activePresetConfig, getOutputFolder, compile, projectMetaFor, listCompiledFilePaths } from "./services/compile-export.js";
@@ -1485,6 +1490,16 @@ class FeuilletsPlugin extends Plugin {
         const root = this.getProjectFolder();
         if (!root) return false;
         if (!checking) new BackupFilterModal(this.app, (file) => this.restoreSheetFilters(file, root)).open();
+        return true;
+      },
+    });
+    this.addCommand({
+      id: "restore-outline-columns-from-backup",
+      name: t("board.outline.restoreColumnsCommand"),
+      checkCallback: (checking) => {
+        const root = this.getProjectFolder();
+        if (!root) return false;
+        if (!checking) new BackupFilterModal(this.app, (file) => this.restoreOutlineColumnOrder(file, root)).open();
         return true;
       },
     });
@@ -7132,6 +7147,28 @@ class FeuilletsPlugin extends Plugin {
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       new Notice(t("main.notice.backupFailed", { error: message.slice(0, 200) }));
+    }
+  }
+
+  async restoreOutlineColumnOrder(file: TFile, project: TFolder): Promise<void> {
+    try {
+      const order = await readBackupOutlineColumnOrder(await this.app.vault.readBinary(file));
+      if (!order) {
+        new Notice(t("board.outline.noBackupColumns"));
+        return;
+      }
+      new ConfirmModal(this.app, t("board.outline.restoreColumnsCommand"),
+        t("board.outline.restoreColumnsMessage", { project: this.projectDisplayName(project.path) }),
+        t("board.outline.restoreColumns"), async () => {
+          if (this.app.vault.getAbstractFileByPath(project.path) !== project) return;
+          const meta = this.settings.projectMeta[project.path] ??= {};
+          applyBackupOutlineColumnOrder(this.app, project, meta, order);
+          await this.saveSettings();
+          this.renderAllViews(true);
+          new Notice(t("board.outline.columnsRestored"));
+        }).open();
+    } catch {
+      new Notice(t("board.outline.backupColumnsUnreadable"));
     }
   }
 

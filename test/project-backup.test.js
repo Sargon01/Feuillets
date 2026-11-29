@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { TFile, TFolder } from "obsidian";
 import JSZip from "jszip";
 import { createFakeVault } from "./helpers/fake-vault.js";
-import { createProjectBackup, getBackupsRoot, readBackupSheetFilters } from "../src/services/project-backup.js";
+import { applyBackupOutlineColumnOrder, createProjectBackup, getBackupsRoot, readBackupOutlineColumnOrder, readBackupSheetFilters } from "../src/services/project-backup.js";
 import { normalizeSheetFilters } from "../src/services/sheet-filters.js";
 
 async function archiveEntries(vault, path) {
@@ -81,7 +81,9 @@ test("project backup : un dossier de premier niveau utilisé tel quel ne sauvega
   assert.equal(getBackupsRoot(app, article)?.path, "Article/_Feuillets/Backups");
   assert.ok(path.startsWith("Article/_Feuillets/Backups/Article "));
   assert.deepEqual(await archiveEntries(vault, path), ["Article/", "Article/Texte.md"]);
-  assert.equal(await readBackupSheetFilters(await vault.readBinary(vault.getAbstractFileByPath(path))), null);
+  const bytes = await vault.readBinary(vault.getAbstractFileByPath(path));
+  assert.equal(await readBackupSheetFilters(bytes), null);
+  assert.equal(await readBackupOutlineColumnOrder(bytes), null);
 });
 
 test("le ZIP restitue uniquement les filtres actifs et enregistrés du projet sauvegardé", async () => {
@@ -101,4 +103,38 @@ test("le ZIP restitue uniquement les filtres actifs et enregistrés du projet sa
   assert.deepEqual(filters.board, board);
   assert.deepEqual(filters.arcs, arcs);
   assert.deepEqual(filters.binder.saved, []);
+});
+
+test("ZIP restores root and relative workspace column orders under a different project name", async () => {
+  const source = new TFolder("Source");
+  const target = new TFolder("Nouveau projet");
+  const local = new TFolder("Nouveau projet/Partie");
+  const { vault, fileManager } = createFakeVault([source, target, local]);
+  const app = { vault, fileManager };
+  const archivePath = await createProjectBackup(app, source, {
+    projectMeta: {
+      Source: {
+        outlineColumnOrder: ["date", "title", "future"],
+        folderWorkspaces: {
+          Partie: { version: 1, outlineColumnOrder: [] },
+          Absente: { version: 1, outlineColumnOrder: ["title"] },
+        },
+      },
+    },
+  });
+  const archive = await vault.readBinary(vault.getAbstractFileByPath(archivePath));
+  const order = await readBackupOutlineColumnOrder(archive);
+  const sheetFilters = { board: { active: normalizeSheetFilters("board", { label: "blue" }), saved: [] } };
+  const meta = {
+    sheetFilters,
+    outlineColumnOrder: ["words", "title"],
+    folderWorkspaces: {
+      Partie: { version: 1, wordGoal: 4500 },
+      Ancienne: { version: 1, outlineColumnOrder: ["words"] },
+    },
+  };
+  applyBackupOutlineColumnOrder(app, target, meta, order);
+  assert.deepEqual(meta.outlineColumnOrder, ["date", "title", "future"]);
+  assert.deepEqual(meta.folderWorkspaces, { Partie: { version: 1, wordGoal: 4500, outlineColumnOrder: [] } });
+  assert.equal(meta.sheetFilters, sheetFilters);
 });

@@ -4,12 +4,56 @@ import JSZip from "jszip";
 import { ensureFolder } from "./project-files.js";
 import { feuilletsAuxiliaryPath, isStructuredManuscriptRoot } from "./folder-structure.js";
 import { readSheetFilterState } from "./sheet-filters.js";
+import { isFolderWorkspaceConfigEmpty, workspaceScopeToFolderPath } from "./folder-workspaces.js";
 
 /** Dossier des sauvegardes .zip automatiques d'un projet — même convention
  * que _Recherche/_Versions/_Snapshots (voisin du dossier manuscrit s'il y
  * en a un, sinon enfant du dossier projet). */
 type BackupSettings = { backupKeepCount?: number; projectMeta?: Record<string, ProjectMeta> };
 const FILTERS_ENTRY = "feuillets-project-filters.json";
+const OUTLINE_ENTRY = "feuillets-outline-columns.json";
+
+type BackupOutlineColumnOrder = {
+  project: string[];
+  workspaces: Record<string, string[]>;
+};
+
+function isColumnOrder(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((id) => typeof id === "string");
+}
+
+export async function readBackupOutlineColumnOrder(data: ArrayBuffer): Promise<BackupOutlineColumnOrder | null> {
+  const zip = await JSZip.loadAsync(data);
+  const json = await zip.file(OUTLINE_ENTRY)?.async("text");
+  if (!json) return null;
+  const payload = JSON.parse(json) as { version?: unknown; project?: unknown; workspaces?: unknown } | null;
+  if (payload?.version !== 1 || !isColumnOrder(payload.project)) return null;
+  const { workspaces } = payload;
+  if (!workspaces || typeof workspaces !== "object" || Array.isArray(workspaces)) return null;
+  return {
+    project: payload.project,
+    workspaces: Object.fromEntries(Object.entries(workspaces).filter(([, order]) => isColumnOrder(order))),
+  };
+}
+
+export function applyBackupOutlineColumnOrder(app: App, root: TFolder, meta: ProjectMeta, order: BackupOutlineColumnOrder): void {
+  meta.outlineColumnOrder = [...order.project];
+  const workspaces = new Map(Object.entries(meta.folderWorkspaces ?? {}));
+  for (const [scope, config] of workspaces) {
+    if (config?.outlineColumnOrder === undefined) continue;
+    delete config.outlineColumnOrder;
+    if (isFolderWorkspaceConfigEmpty(config)) workspaces.delete(scope);
+  }
+  for (const [scope, localOrder] of Object.entries(order.workspaces)) {
+    const path = workspaceScopeToFolderPath(root.path, scope);
+    if (!path || !(app.vault.getAbstractFileByPath(path) instanceof TFolder)) continue;
+    const config = workspaces.get(scope) ?? { version: 1 };
+    config.outlineColumnOrder = [...localOrder];
+    workspaces.set(scope, config);
+  }
+  if (workspaces.size) meta.folderWorkspaces = Object.fromEntries(workspaces);
+  else delete meta.folderWorkspaces;
+}
 
 /** Filter metadata is carried by the existing ZIP independently of its
  * internal vault paths so the restored project can have a different name. */
@@ -74,8 +118,13 @@ export async function createProjectBackup(app: App, root: TFolder, settings: Bac
   const zip = new JSZip();
   await addFolderToZip(app, zip, base, backupsPath);
   if (settings.projectMeta) {
-    const filters = settings.projectMeta[root.path]?.sheetFilters ?? {};
+    const meta = settings.projectMeta[root.path];
+    const filters = meta?.sheetFilters ?? {};
     zip.file(FILTERS_ENTRY, JSON.stringify({ version: 1, filters }));
+    const workspaces = Object.fromEntries(Object.entries(meta?.folderWorkspaces ?? {}).flatMap(([scope, config]) =>
+      isColumnOrder(config?.outlineColumnOrder) ? [[scope, config.outlineColumnOrder]] : []));
+    const project = isColumnOrder(meta?.outlineColumnOrder) ? meta.outlineColumnOrder : [];
+    zip.file(OUTLINE_ENTRY, JSON.stringify({ version: 1, project, workspaces }));
   }
   const data = await zip.generateAsync({ type: "arraybuffer" });
 

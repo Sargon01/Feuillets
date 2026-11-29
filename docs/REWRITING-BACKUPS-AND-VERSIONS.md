@@ -20,6 +20,8 @@ ZIP backups protect project files. An as-is folder is backed up within its own s
 
 New ZIP backups also include active criteria and saved filters. After recovering the project files, open that project, make the ZIP available in the vault and run **Restore project filters from a ZIP backup**. Choose the archive and confirm replacement. Older ZIPs can still be used to recover files.
 
+ZIP backups also include the Outline column order for the project and its workspaces. To recover it, open the project and run **Restore column order from a ZIP backup**. Select a ZIP in the vault, then confirm.
+
 ## Snapshots
 
 A snapshot marks a precise state of one sheet or the project before risky rewriting. It is a comparison/restoration point.
