@@ -14,6 +14,11 @@
 
 export type DatePrecision = "year" | "month" | "day";
 export type DateEra = "BC" | "AD" | null;
+export type DateDisplayFormat = "long" | "short" | "iso";
+
+export function normalizeDateDisplayFormat(value: unknown): DateDisplayFormat {
+  return value === "short" || value === "iso" ? value : "long";
+}
 
 export interface NaturalDate {
   /** Année interne signée — voir la convention naïve ci-dessus. Jamais 0. */
@@ -385,6 +390,65 @@ export function formatNaturalDate(parsed: NaturalDate | null | undefined, locale
     if (french) out += minute ? ` à ${hour} h ${minutes}` : ` à ${hour} h`;
     else if (american) out += ` at ${hour % 12 || 12}:${minutes} ${hour < 12 ? "AM" : "PM"}`;
     else out += ` at ${String(hour).padStart(2, "0")}:${minutes}`;
+  }
+  return out;
+}
+
+/**
+ * Formate une date documentaire pour l'affichage visuel selon le format choisi
+ * (`long`, `short`, `iso`) et la locale active (`fr-FR`, `en-GB`, `en-US`…).
+ *
+ * - `long` : représentation naturelle complète (comportement historique).
+ * - `short` : forme numérique compacte (`28/08/26` en FR/EN-GB, `08/28/26` en EN-US),
+ *   sans jamais raccourcir les années historiques (hors 1950–2049 ou avec ère) ni
+ *   altérer la précision des dates partielles (`2026`, `08/2026`).
+ * - `iso` : représentation ISO canonique (`2026-08-28`, `2026-08`, `2026`, `-0044`),
+ *   avec heure facultative et marqueur d'approximation `~` le cas échéant.
+ */
+export function formatDocumentDate(
+  parsed: NaturalDate | null | undefined,
+  locale = "fr",
+  format: DateDisplayFormat = "long",
+): string | null {
+  if (!parsed || !Number.isFinite(parsed.year) || parsed.year === 0) return null;
+  const normalized = normalizeDateDisplayFormat(format);
+  if (normalized === "long") return formatNaturalDate(parsed, locale);
+
+  const { year, month, day, precision, era, approx, hour, minute } = parsed;
+  if (precision !== "year" && (month < 1 || month > 12)) return null;
+  if (precision === "day" && (day < 1 || day > 31)) return null;
+
+  if (normalized === "iso") {
+    let out = formatIsoDate(parsed);
+    if (precision !== "day" && hour !== undefined && Number.isFinite(hour)) {
+      out += ` ${String(hour).padStart(2, "0")}:${String(minute ?? 0).padStart(2, "0")}`;
+    }
+    return approx ? `~${out}` : out;
+  }
+
+  const french = locale.startsWith("fr");
+  const american = /^en-(?:US|PH)(?:-|$)/i.test(locale);
+  const displayYear = Math.abs(year);
+  const canShortenYear = era === null && year >= 1950 && year <= 2049;
+
+  let out = String(displayYear);
+  if (precision === "month") {
+    out = `${String(month).padStart(2, "0")}/${displayYear}`;
+  } else if (precision === "day") {
+    const dd = String(day).padStart(2, "0");
+    const mm = String(month).padStart(2, "0");
+    const yy = canShortenYear ? String(displayYear % 100).padStart(2, "0") : String(displayYear);
+    out = american ? `${mm}/${dd}/${yy}` : `${dd}/${mm}/${yy}`;
+  }
+
+  if (approx) out = `${french ? "vers" : "c."} ${out}`;
+  if (era === "BC" || year < 0) out += french ? " av. J.-C." : " BC";
+  else if (era === "AD") out += french ? " apr. J.-C." : " AD";
+
+  if (hour !== undefined && Number.isFinite(hour)) {
+    const minutes = String(minute ?? 0).padStart(2, "0");
+    if (american) out += ` ${hour % 12 || 12}:${minutes} ${hour < 12 ? "AM" : "PM"}`;
+    else out += ` ${String(hour).padStart(2, "0")}:${minutes}`;
   }
   return out;
 }

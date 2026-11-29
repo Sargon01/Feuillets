@@ -3,6 +3,8 @@ import { VIEW_BOARD, BOARD_MODES } from "../constants.js";
 import type { ProjectPlanningField } from "../services/project-settings.js";
 import {
   workspaceCardContent,
+  workspaceDateDisplayFormat,
+  writeDateDisplayFormat,
   ensureExactFolderWorkspaceConfig,
   folderPathToWorkspaceScope,
   resolveFolderWorkspaceValue,
@@ -39,6 +41,8 @@ import {
 } from "../services/project-taxonomy.js";
 import { activeSheetFilters, bindProjectSheetFilters, createSheetMetadataMatcher, normalizeSheetFilters, projectSheetStatusValue } from "../services/sheet-filters.js";
 import { addDateFilterMenu, addFilterCategory, addFilterValues, addSheetFilterActions, addSheetFilterMenu, filterValues, progressFilterValues } from "../ui/sheet-filter-menu.js";
+import { addDateDisplayFormatSubmenu } from "../ui/date-format-menu.js";
+import { normalizeDateDisplayFormat } from "../utils/document-date.js";
 import {
   closeDocumentDatePopoversIn,
   createDocumentDateEditor,
@@ -178,12 +182,14 @@ function characterLaneColor(name: string): string {
 type ModeOptionsCtx = {
   S: FeuilletsSettings;
   meta: ProjectMeta;
-  manuscriptRoot: TFolder;
-  displayedFolder: TFolder;
+  manuscriptRoot?: TFolder;
+  displayedFolder?: TFolder;
   wholeManuscript: boolean;
   planningField: ProjectPlanningField;
   workspaceFolder: TFolder | null;
-  filterActive: boolean;
+  filterActive?: boolean;
+  dateDisplayFormat?: DateDisplayFormat;
+  origin?: MouseEvent;
   timelineResearchFolders?: readonly TFolder[];
 };
 
@@ -262,6 +268,7 @@ export class BoardView extends BaseFeuilletsView {
      la précédente. Le cycle d'une colonne : asc → desc → ordre Binder. */
   outlineSortColumn: string | null = null;
   outlineSortDirection: "asc" | "desc" | null = null;
+  currentDateDisplayFormat: DateDisplayFormat = "long";
   /** Viewport de session du Plan : `key` identifie le périmètre réellement
    * affiché et `top` mémorise son scroll vertical. Il est restauré à chaque
    * rendu du même scope, notamment après les rerenders multiples/différés du
@@ -491,6 +498,12 @@ export class BoardView extends BaseFeuilletsView {
       ? workspaceOutlineColumns(this.app, S, workflowFolder, planningField)
       : resolveBoardOutlineColumns(projectType, outlineColumns, planningField);
     this.outlineColumns = effectiveOutlineColumns;
+    this.currentDateDisplayFormat = workspaceDateDisplayFormat(
+      this.app,
+      S,
+      localWorkspaceActive ? focusedFolder : null,
+      scope.manuscriptRoot,
+    );
     if (initializedProjectPrefs && typeof this.plugin.saveSettings === "function") void this.plugin.saveSettings();
     const wholeManuscript = meta.boardWholeManuscript !== undefined ? !!meta.boardWholeManuscript : !!S.boardWholeManuscript;
     const displayedFolder = wholeManuscript ? scope.manuscriptRoot : scope.currentFolder;
@@ -711,6 +724,8 @@ export class BoardView extends BaseFeuilletsView {
         planningField,
         workspaceFolder: localWorkspaceActive ? focusedFolder : null,
         filterActive,
+        dateDisplayFormat: this.currentDateDisplayFormat,
+        origin: e,
         timelineResearchFolders,
       });
       menu.showAtMouseEvent(e);
@@ -977,7 +992,27 @@ export class BoardView extends BaseFeuilletsView {
   }
 
   buildModeOptionsMenu(menu: Menu, activeMode: BoardModeKey, ctx: ModeOptionsCtx & { outlineColumns: Record<string, boolean> }): void {
-    const { S, meta, manuscriptRoot, displayedFolder, wholeManuscript, planningField, outlineColumns, workspaceFolder, filterActive } = ctx;
+    const { S, meta, manuscriptRoot, displayedFolder, wholeManuscript, planningField, outlineColumns, workspaceFolder, filterActive, origin } = ctx;
+    const activeDateFormat = ctx.dateDisplayFormat ?? normalizeDateDisplayFormat(
+      workspaceFolder && manuscriptRoot
+        ? resolveFolderWorkspaceValue(meta, manuscriptRoot.path, workspaceFolder.path, "dateDisplayFormat", meta?.dateDisplayFormat).value
+        : meta?.dateDisplayFormat,
+    );
+    const setDateDisplayFormat = async (format: DateDisplayFormat): Promise<void> => {
+      const normalized = normalizeDateDisplayFormat(format);
+      if (manuscriptRoot) {
+        writeDateDisplayFormat(S, manuscriptRoot, workspaceFolder, normalized);
+      } else if (workspaceFolder) {
+        const config = ensureExactFolderWorkspaceConfig(this.app, S, workspaceFolder);
+        if (config) config.dateDisplayFormat = normalized;
+      } else if (meta) {
+        if (normalized === "long") delete meta.dateDisplayFormat;
+        else meta.dateDisplayFormat = normalized;
+      }
+      this.currentDateDisplayFormat = normalized;
+      await this.plugin.saveSettings();
+      void this.render(true);
+    };
 
     const addScopeOptions = (): void => {
       for (const [val, label] of [[false, t("board.options.folderByFolder")], [true, t("board.options.wholeManuscript")]] as [boolean, string][]) {
@@ -1033,17 +1068,21 @@ export class BoardView extends BaseFeuilletsView {
           })
         );
       }
+      menu.addSeparator();
+      addDateDisplayFormatSubmenu(menu, activeDateFormat, setDateDisplayFormat, origin);
     } else if (activeMode === "outline") {
       menu.addItem((item) => item.setTitle(t("board.options.outlineHeader")).setDisabled(true));
-      menu.addItem((item) =>
-        item
-          .setTitle(t(filterActive ? "scrivenings.openFilteredFromPlan" : "scrivenings.openFromPlan"))
-          .setIcon("layers")
-          .onClick(() => {
-            const criteria = activeSheetFilters(S, manuscriptRoot.path, "board");
-            void this.openPlanInContinu(manuscriptRoot, displayedFolder, wholeManuscript, criteria);
-          }),
-      );
+      if (manuscriptRoot && displayedFolder) {
+        menu.addItem((item) =>
+          item
+            .setTitle(t(filterActive ? "scrivenings.openFilteredFromPlan" : "scrivenings.openFromPlan"))
+            .setIcon("layers")
+            .onClick(() => {
+              const criteria = activeSheetFilters(S, manuscriptRoot.path, "board");
+              void this.openPlanInContinu(manuscriptRoot, displayedFolder, wholeManuscript, criteria);
+            }),
+        );
+      }
       menu.addItem((item) =>
         item.setTitle(t("board.options.resetColumnWidths")).onClick(async () => {
           S.outlineWidths = Object.assign({}, DEFAULT_SETTINGS.outlineWidths);
@@ -1061,6 +1100,7 @@ export class BoardView extends BaseFeuilletsView {
           void this.render();
         })
       );
+      addDateDisplayFormatSubmenu(menu, activeDateFormat, setDateDisplayFormat, origin);
       menu.addSeparator();
       menu.addItem((item) => item.setTitle(t("board.options.visibleColumnsHeader")).setDisabled(true));
       /* Les defaults narratifs viennent du preset ; le menu expose toutes
@@ -1135,6 +1175,9 @@ export class BoardView extends BaseFeuilletsView {
     } else if (activeMode === "timeline") {
       buildBoardTimelineOptionsMenu(menu, {
         settings: S,
+        dateDisplayFormat: activeDateFormat,
+        setDateDisplayFormat,
+        origin,
         getChronoFolders: () => ctx.timelineResearchFolders || [],
         tagsOf: (file) => this.plugin.tagsOf(file),
         saveSettings: () => this.plugin.saveSettings(),
@@ -1385,6 +1428,7 @@ export class BoardView extends BaseFeuilletsView {
         placeholder,
         maxLines,
         showTrigger: false,
+        format: this.currentDateDisplayFormat,
         onAfterValidate: async () => {
           await afterSave?.();
           if (this.needsRenderAfterDateEdit()) await this.render(true);
@@ -2440,6 +2484,7 @@ export class BoardView extends BaseFeuilletsView {
     const resolvedResearchFolders = researchFolders || [];
     await renderBoardTimeline(container, folder, {
       settings: this.plugin.settings,
+      dateDisplayFormat: this.currentDateDisplayFormat,
       flattenFiles: (currentFolder) => this.plugin.flattenFiles(currentFolder),
       passesFilter: (file) => this.passesFilter(file),
       isFrontMatter: (file) => this.plugin.isFrontMatter(file),
@@ -2509,6 +2554,10 @@ export class BoardView extends BaseFeuilletsView {
     const outlineColumnOrder = project && local
       ? resolveFolderWorkspaceValue(meta, project.path, local.path, "outlineColumnOrder", meta?.outlineColumnOrder).value
       : meta?.outlineColumnOrder;
+    const dateDisplayFormat = project
+      ? workspaceDateDisplayFormat(this.app, settings, local, project)
+      : this.currentDateDisplayFormat;
+    this.currentDateDisplayFormat = dateDisplayFormat;
 
     if (project) {
       const sort = normalizeOutlineSort(local
@@ -2530,6 +2579,21 @@ export class BoardView extends BaseFeuilletsView {
       settings,
       outlineColumns,
       outlineColumnOrder,
+      dateDisplayFormat,
+      saveDateDisplayFormat: async (format) => {
+        if (project) {
+          writeDateDisplayFormat(settings, project, local, format);
+        } else {
+          const target = targetPreferences();
+          if (target) {
+            if (format === "long") delete target.dateDisplayFormat;
+            else target.dateDisplayFormat = format;
+          }
+        }
+        this.currentDateDisplayFormat = normalizeDateDisplayFormat(format);
+        await this.plugin.saveSettings();
+        void this.render(true);
+      },
       saveColumnOrder: (order) => {
         const target = targetPreferences();
         if (!target) return;

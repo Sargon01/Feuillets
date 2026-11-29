@@ -21,6 +21,8 @@ export type OutlineRenderContext = {
   outlineColumns: Record<string, boolean>;
   outlineColumnOrder?: string[];
   saveColumnOrder: (order: OutlineColumnKey[]) => void;
+  dateDisplayFormat?: DateDisplayFormat;
+  saveDateDisplayFormat?: (format: DateDisplayFormat) => void | Promise<void>;
   outlineSortColumn: string | null;
   outlineSortDirection: "asc" | "desc" | null;
   outlineDblClickDelayMs: number;
@@ -243,6 +245,8 @@ export async function renderBoardOutline(container: HTMLElement, scopeFolder: TF
     sort: ctx.cycleSort,
     resize: (resizer, column) => ctx.attachColumnResize(resizer, column, updateGrid),
     saveOrder: ctx.saveColumnOrder,
+    dateDisplayFormat: ctx.dateDisplayFormat,
+    saveDateDisplayFormat: ctx.saveDateDisplayFormat,
   });
   const sortColumn = ctx.outlineSortColumn;
   const sortDirection = ctx.outlineSortDirection;

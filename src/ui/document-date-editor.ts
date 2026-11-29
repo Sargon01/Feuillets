@@ -1,7 +1,7 @@
 import { setIcon } from "obsidian";
 import { getLocale, t } from "../i18n/index.js";
 import {
-  displayDocumentDate, localCalendarDate, normalizeDocumentDateInput, readDocumentDate, type DocumentDate,
+  displayDocumentDate, localCalendarDate, normalizeDocumentDateInput, readDocumentDate, type DateDisplayFormat, type DocumentDate,
 } from "../utils/document-date.js";
 import { dateLocale } from "../utils/natural-date.js";
 
@@ -28,6 +28,8 @@ export interface DocumentDateEditorOptions {
   placeholder: string;
   maxLines?: number;
   showTrigger?: boolean;
+  /** Visual display format for resting dates (`"long"` by default). Never alters YAML or editing. */
+  format?: DateDisplayFormat;
   /** Called once when an editing session validates with a changed value,
    * AFTER the serialized YAML save has completed and the popover is closed. */
   onAfterValidate?: () => void | Promise<void>;
@@ -72,8 +74,8 @@ export function resolveDatePopoverPosition(
 
 let activePopover: { field: HTMLElement; close: (commitOnClose: boolean) => void } | null = null;
 
-function formatDisplayValue(date: DocumentDate): string {
-  const formatted = displayDocumentDate(date, getLocale());
+function formatDisplayValue(date: DocumentDate, format: DateDisplayFormat = "long"): string {
+  const formatted = displayDocumentDate(date, getLocale(), format);
   return formatted || (date.kind === "invalid" ? t("sheetFilters.date.invalid") : "");
 }
 
@@ -192,8 +194,9 @@ export function createDocumentDateEditor(
     else el.classList?.toggle(cls, active);
   };
 
+  const displayFormat = options.format ?? "long";
   const applyPresentation = (doc: DocumentDate, showRaw: boolean): void => {
-    const nextText = showRaw ? draftRaw : formatDisplayValue(doc);
+    const nextText = showRaw ? draftRaw : formatDisplayValue(doc, displayFormat);
     if (input.value !== nextText) input.value = nextText;
     setClass(field, "is-empty", !showRaw && !doc.raw);
     if (doc.kind === "invalid") {
@@ -201,7 +204,7 @@ export function createDocumentDateEditor(
       input.title = t("sheetFilters.date.invalid");
     } else {
       setClass(field, "is-invalid", false);
-      input.title = formatDisplayValue(doc);
+      input.title = formatDisplayValue(doc, displayFormat);
     }
   };
 

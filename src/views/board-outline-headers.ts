@@ -1,6 +1,7 @@
 import { Menu } from "obsidian";
 import { t } from "../i18n/index.js";
 import { reorderOutlineColumns, type OutlineColumn, type OutlineColumnKey } from "../utils/outline-columns.js";
+import { addDateDisplayFormatItems } from "../ui/date-format-menu.js";
 
 type HeaderActions = {
   order: unknown;
@@ -9,6 +10,8 @@ type HeaderActions = {
   sort: (column: OutlineColumnKey) => void;
   resize: (resizer: HTMLElement, column: OutlineColumnKey) => void;
   saveOrder: (order: OutlineColumnKey[]) => void;
+  dateDisplayFormat?: DateDisplayFormat;
+  saveDateDisplayFormat?: (format: DateDisplayFormat) => void | Promise<void>;
 };
 
 type HeaderGesture = {
@@ -50,6 +53,12 @@ export function renderOutlineHeaders(outline: HTMLElement, columns: OutlineColum
     menu.addSeparator();
     menu.addItem((item) => item.setTitle(t("board.outline.resetColumnOrder"))
       .onClick(() => actions.saveOrder([])));
+    if (columns[index]?.id === "date" && actions.saveDateDisplayFormat) {
+      const saveFormat = actions.saveDateDisplayFormat;
+      menu.addSeparator();
+      menu.addItem((item) => item.setTitle(t("documentDate.format.menu")).setDisabled(true));
+      addDateDisplayFormatItems(menu, actions.dateDisplayFormat ?? "long", saveFormat);
+    }
     menu.showAtMouseEvent(event);
   };
 

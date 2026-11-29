@@ -23,6 +23,7 @@ import {
 } from "./project-settings.js";
 import type { ProjectPlanningField } from "./project-settings.js";
 import { statusStoredValue, labelStoredValue, builtinLabelColor, isBuiltinLabelId, legacyBuiltinLabelId } from "./project-taxonomy.js";
+import { normalizeDateDisplayFormat } from "../utils/natural-date.js";
 
 export type FolderWorkspaceResolution<T> = {
   value: T | undefined;
@@ -404,4 +405,49 @@ export function workspaceLabelColor(
   const label = workspaceLabels(app, settings, folder).find((entry) =>
     labelStoredValue(entry) === name || legacyBuiltinLabelId(entry) === name);
   return label ? label.color : isBuiltinLabelId(name) ? builtinLabelColor(name) : null;
+}
+
+export function workspaceDateDisplayFormat(
+  app: App,
+  settings: FeuilletsSettings,
+  folder: TFolder | null,
+  projectRoot?: TFolder | null,
+): DateDisplayFormat {
+  const root = projectRoot ?? getProjectFolder(app, settings);
+  if (!root) return "long";
+  const meta = settings.projectMeta?.[root.path];
+  const projectFormat = normalizeDateDisplayFormat(meta?.dateDisplayFormat);
+  if (folder && folderPathToWorkspaceScope(root.path, folder.path)) {
+    const resolved = resolveFolderWorkspaceValue(meta, root.path, folder.path, "dateDisplayFormat", projectFormat).value;
+    return normalizeDateDisplayFormat(resolved);
+  }
+  return projectFormat;
+}
+
+export function writeDateDisplayFormat(
+  settings: FeuilletsSettings,
+  projectRoot: TFolder,
+  workspaceFolder: TFolder | null,
+  format: DateDisplayFormat,
+): void {
+  const normalized = normalizeDateDisplayFormat(format);
+  settings.projectMeta ??= {};
+  const meta = settings.projectMeta[projectRoot.path] ??= {};
+  const scopeKey = workspaceFolder ? folderPathToWorkspaceScope(projectRoot.path, workspaceFolder.path) : null;
+  if (scopeKey) {
+    const workspaces = meta.folderWorkspaces ??= {};
+    const config = workspaces[scopeKey] ??= { version: 1 };
+    if (normalized === normalizeDateDisplayFormat(meta.dateDisplayFormat)) {
+      delete config.dateDisplayFormat;
+      if (isFolderWorkspaceConfigEmpty(config)) {
+        delete workspaces[scopeKey];
+        if (Object.keys(workspaces).length === 0) delete meta.folderWorkspaces;
+      }
+    } else {
+      config.dateDisplayFormat = normalized;
+    }
+    return;
+  }
+  if (normalized === "long") delete meta.dateDisplayFormat;
+  else meta.dateDisplayFormat = normalized;
 }

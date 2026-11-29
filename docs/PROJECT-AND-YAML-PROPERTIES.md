@@ -45,3 +45,13 @@ Feuillets writes to the mapped or canonical property through Obsidian's frontmat
 ## Scope
 
 Mappings belong to the active project and are not meant to leak onto unrelated files from another project in the same vault.
+
+## Date display format
+
+In the **Board**, **Outline** (view options or right-click on the **Date** column header), and **Timeline**, you can choose how dates are displayed:
+
+- **Long** (default): `28 August 2026` / `August 28, 2026` (following the active locale);
+- **Short**: `28/08/26` (French and UK English) or `08/28/26` (US English), with optional times;
+- **ISO**: `2026-08-28` (with optional times and a `~` marker for approximate dates).
+
+Partial dates (`2026`, `08/2026`), historical dates (years outside `1950–2049` or with explicit `BC`/`AD` eras, never shortened to two digits), and approximate dates preserve their precision. This setting is purely visual: it never alters YAML properties, chronological sorting, or date filters, is stored per project and per workspace, and is preserved in `.zip` backups and `.feuil` packages.

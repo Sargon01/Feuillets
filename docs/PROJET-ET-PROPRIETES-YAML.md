@@ -52,3 +52,13 @@ Lorsqu’un champ est modifié, Feuillets écrit dans la propriété mappée ou 
 ## Portée
 
 Le mapping appartient au projet actif. Il ne doit pas être appliqué aux fichiers d’un autre projet simplement parce qu’ils sont ouverts dans le même coffre.
+
+## Format d’affichage des dates
+
+Dans le **Tableau**, le **Plan** (options de la vue ou clic droit sur l’en-tête **Date**) et la **Chronologie**, vous pouvez choisir le format d’affichage visuel des dates :
+
+- **Long** (par défaut) : `28 août 2026` (ou selon la locale active) ;
+- **Court** : `28/08/26` (en français et anglais britannique) ou `08/28/26` (en anglais américain), avec heures facultatives ;
+- **ISO** : `2026-08-28` (avec heure facultative et marqueur `~` pour les dates approximatives).
+
+Les dates partielles (`2026`, `08/2026`), historiques (années hors `1950–2049` ou avec ère `av. J.-C.` / `apr. J.-C.`, jamais raccourcies sur deux chiffres) et approximatives conservent leur précision. Ce réglage est exclusivement visuel : il ne modifie ni le YAML, ni le tri chronologique, ni les filtres temporels, est mémorisé par projet et par espace de travail, et est conservé dans les sauvegardes `.zip` ainsi que dans les paquets `.feuil`.

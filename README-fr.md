@@ -130,7 +130,7 @@ Voir [Mode Continu](docs/MODE-CONTINU.md).
 | Lire le document composé | Aperçu |
 | Explorer librement ou réfléchir autour d’un dossier | Carnet |
 
-Ces vues ne créent pas de base parallèle : elles montrent les mêmes fichiers sous des angles différents. Le **Carnet** reste un Canvas libre ; il peut être global ou attaché à un dossier et accueillir un **Plan du Binder** ou des **mindmaps** sans modifier le Markdown tant qu’aucune action explicite n’est appliquée au Binder.
+Ces vues ne créent pas de base parallèle : elles montrent les mêmes fichiers sous des angles différents. Dans le **Tableau**, le **Plan** (y compris depuis le menu contextuel de l’en-tête **Date**) et la **Chronologie**, les dates peuvent s’afficher au format **Long** (`28 août 2026`, par défaut), **Court** (`28/08/26`) ou **ISO** (`2026-08-28`), avec heures facultatives et préservation des dates partielles, historiques et approximatives ; ce choix est purement visuel, mémorisé par projet et espace de travail, et conservé dans les sauvegardes `.zip` et les exports `.feuil`. Le **Carnet** reste un Canvas libre ; il peut être global ou attaché à un dossier et accueillir un **Plan du Binder** ou des **mindmaps** sans modifier le Markdown tant qu’aucune action explicite n’est appliquée au Binder.
 
 Voir [Le Carnet — des idées au manuscrit](docs/HOW-TO-CARNET.md).
 

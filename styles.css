@@ -13193,12 +13193,21 @@ body.feuillets-writing-colors .workspace-leaf-content[data-type="feuillets-scriv
   padding-right: 2px;
 }
 
+.feuillets-timeline-date .feuillets-document-date-field {
+  gap: 0;
+}
+
 .feuillets-timeline-date .feuillets-document-date-input {
   text-align: right;
   font-size: inherit;
   color: inherit;
   font-variant-numeric: tabular-nums;
   height: 20px;
+  padding: 1px var(--size-4-1);
+  cursor: pointer;
+}
+
+.feuillets-timeline-date > .feuillets-timeline-date-display {
   padding: 1px var(--size-4-1);
 }
 
@@ -13224,10 +13233,6 @@ body.feuillets-writing-colors .workspace-leaf-content[data-type="feuillets-scriv
 .feuillets-document-date-trigger svg {
   width: 13px;
   height: 13px;
-}
-
-.feuillets-timeline-date .feuillets-document-date-trigger {
-  opacity: 0.45;
 }
 
 .feuillets-document-date-field:hover .feuillets-document-date-trigger,

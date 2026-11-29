@@ -2,6 +2,7 @@ import { Menu, TFile, TFolder } from "obsidian";
 import { stripMarkdown } from "../utils/core.js";
 import { compareDocumentDates, datePrecisionKey, displayDocumentDate, readDocumentDate, type DocumentDate } from "../utils/document-date.js";
 import { createDocumentDateEditor } from "../ui/document-date-editor.js";
+import { addDateDisplayFormatSubmenu } from "../ui/date-format-menu.js";
 import { parseChronologyProjection } from "../services/chronology-import.js";
 import { getLocale, t } from "../i18n/index.js";
 
@@ -19,6 +20,7 @@ export type TimelineItem = {
 
 export type TimelineRenderContext = {
   settings: Pick<FeuilletsSettings, "timelineOrder" | "timelineTagFilter" | "timelineScale">;
+  dateDisplayFormat?: DateDisplayFormat;
   flattenFiles: (folder: TFolder) => TFile[];
   passesFilter: (file: TFile) => boolean;
   isFrontMatter: (file: TFile) => boolean;
@@ -36,6 +38,9 @@ export type TimelineRenderContext = {
 
 export type TimelineOptionsContext = {
   settings: Pick<FeuilletsSettings, "timelineOrder" | "timelineTagFilter" | "timelineScale">;
+  dateDisplayFormat?: DateDisplayFormat;
+  setDateDisplayFormat?: (format: DateDisplayFormat) => Promise<void>;
+  origin?: MouseEvent;
   getChronoFolders: () => readonly TFolder[];
   tagsOf: (file: TFile) => string[];
   saveSettings: () => Promise<void>;
@@ -201,13 +206,15 @@ export async function renderBoardTimeline(container: HTMLElement, folder: TFolde
     const dateContainer = row.createDiv({ cls: "feuillets-timeline-date" });
     const cls = "feuillets-timeline-date-display";
     if (item.virtualEntry) {
-      dateContainer.createDiv({ cls, text: displayDocumentDate(item.date, getLocale()) });
+      dateContainer.createDiv({ cls, text: displayDocumentDate(item.date, getLocale(), ctx.dateDisplayFormat) });
     } else {
       createDocumentDateEditor(dateContainer, ctx.fm(item.file).date, async (raw) => {
         await ctx.setFm(item.file, "date", raw);
       }, {
         cls,
         placeholder: t("sheetFilters.date.missing"),
+        showTrigger: false,
+        format: ctx.dateDisplayFormat,
         onAfterValidate: () => ctx.rerenderAfterDateEdit(),
       });
     }
@@ -276,5 +283,9 @@ export function buildBoardTimelineOptionsMenu(menu: Menu, ctx: TimelineOptionsCo
       await ctx.saveSettings();
       ctx.rerender();
     }));
+  }
+  if (ctx.setDateDisplayFormat) {
+    menu.addSeparator();
+    addDateDisplayFormatSubmenu(menu, ctx.dateDisplayFormat ?? "long", ctx.setDateDisplayFormat, ctx.origin);
   }
 }

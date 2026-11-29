@@ -1,9 +1,9 @@
 import {
-  dateLocale, daysInMonth, formatNaturalDate, normalizeDateInput, normalizeDocumentDateInput, parseFlexibleDate,
-  type NaturalDate,
+  dateLocale, daysInMonth, formatDocumentDate, normalizeDateDisplayFormat, normalizeDateInput, normalizeDocumentDateInput, parseFlexibleDate,
+  type DateDisplayFormat, type NaturalDate,
 } from "./natural-date.js";
 
-export { normalizeDocumentDateInput };
+export { normalizeDateDisplayFormat, normalizeDocumentDateInput, type DateDisplayFormat };
 
 export type DocumentDate =
   | { kind: "valid"; value: NaturalDate; raw: string }
@@ -23,8 +23,14 @@ export function readDocumentDate(input: unknown, locale?: string): DocumentDate 
   }
 }
 
-export function displayDocumentDate(date: DocumentDate, language: string): string {
-  return date.kind === "valid" ? formatNaturalDate(date.value, dateLocale(language)) ?? date.raw : date.raw;
+export function displayDocumentDate(
+  date: DocumentDate,
+  language: string,
+  format: DateDisplayFormat = "long",
+): string {
+  return date.kind === "valid"
+    ? formatDocumentDate(date.value, dateLocale(language), normalizeDateDisplayFormat(format)) ?? date.raw
+    : date.raw;
 }
 
 export function calendarDayKey(year: number, month: number, day: number): number {
