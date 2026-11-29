@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { TFile } from "obsidian";
+import { TFile, TFolder } from "obsidian";
 import FeuilletsPlugin from "../src/main.js";
 import { DEFAULT_SETTINGS } from "../src/default-settings.js";
 import { BoardView } from "../src/views/board-view.js";
 import { remapFeuilletsPathReferences } from "../src/carnet/core/path-reference-maintenance.js";
-import { builtinLabelDefaults, builtinLabelKey, canonicalLabelValue, labelFilterOptions } from "../src/services/project-taxonomy.js";
+import { builtinLabelDefaults, builtinLabelKey, canonicalLabelValue, labelFilterOptions, builtinStatusDefaults, canonicalStatusValue, statusFilterOptions } from "../src/services/project-taxonomy.js";
 import { translate } from "../src/i18n/index.js";
 import {
   bindProjectSheetFilters, filterNameKey, migrateLegacySheetFilters, missingSheetFilterValues,
@@ -99,4 +99,54 @@ test("l’égalité des critères, les noms et les valeurs manquantes suivent le
   const arcs = normalizeSheetFilters("arcs", { arcThread: "Fuite" });
   assert.deepEqual(missingSheetFilterValues(arcs, { arcThread: new Map() }), ["Fuite"]);
   assert.equal(criteria.pov, "Deli");
+});
+
+test("les graphies historiques du statut restent filtrables avec le même critère, sans modifier le YAML", async () => {
+  const folder = new TFolder("Roman");
+  const local = new TFolder("Roman/Partie");
+  const files = ["draft", "Brouillon", "Draft", "brouillon", "Brouillon", "À corriger", ""].map((_, index) => {
+    const parent = index >= 4 ? local : folder;
+    const file = new TFile(`${parent.path}/${index}.md`);
+    file.parent = parent;
+    return file;
+  });
+  const statuses = ["draft", "Brouillon", "Draft", "brouillon", "Brouillon", "À corriger", ""];
+  const metadata = new Map(files.map((file, index) => [file, { status: statuses[index], date: "15 September 2026" }]));
+  const plugin = Object.create(FeuilletsPlugin.prototype);
+  plugin.settings = structuredClone(DEFAULT_SETTINGS);
+  plugin.settings.projectFolder = folder.path;
+  plugin.settings.projectMeta[folder.path] = { folderWorkspaces: {
+    Partie: { version: 1, statuses: [...builtinStatusDefaults(), { name: "Brouillon", color: "#123456" }] },
+  } };
+  const folders = new Map([[folder.path, folder], [local.path, local]]);
+  const app = {
+    vault: { getAbstractFileByPath: (path) => folders.get(path) ?? null },
+    metadataCache: { getFileCache: (file) => ({ frontmatter: metadata.get(file) }) },
+  };
+  plugin.app = app;
+  const board = new BoardView({ app }, plugin);
+  const filters = bindProjectSheetFilters(plugin.settings, () => folder.path, "board", async () => {});
+  await filters.update({ status: "Draft", date: { kind: "custom", from: "15 septembre 2026", to: "2026-09-15" } });
+  assert.deepEqual(files.filter(file => board.passesFilter(file)), files.slice(0, 4));
+  await filters.update({ status: "Brouillon" });
+  assert.deepEqual(files.filter(file => board.passesFilter(file)), [files[4]]);
+  await filters.update({ status: "none" });
+  assert.deepEqual(files.filter(file => board.passesFilter(file)), [files[6]]);
+  assert.deepEqual([...metadata.values()].map(value => value.status), statuses);
+});
+
+test("le menu des statuts fusionne les alias français et anglais et distingue un homonyme personnalisé", () => {
+  const palette = builtinStatusDefaults();
+  const metadata = ["draft", "Brouillon", "Draft", "brouillon", "idea", "Idée", "Complete", "Terminé"];
+  const observed = metadata.map(value => canonicalStatusValue(value, palette));
+  const options = statusFilterOptions(palette, observed, "fr");
+  assert.equal(options.size, 5);
+  assert.equal(options.get("draft"), "Brouillon");
+  assert.deepEqual(missingSheetFilterValues(normalizeSheetFilters("board", { status: "Draft" }), { status: options }), []);
+  const custom = { name: "Brouillon", color: "#123456" };
+  assert.equal(canonicalStatusValue("Brouillon", [...palette, custom]), "Brouillon");
+  assert.equal(canonicalStatusValue("Draft", [...palette, custom]), "draft");
+  const withCustom = statusFilterOptions([...palette, custom], observed, "fr");
+  assert.equal(withCustom.get("Brouillon"), "Brouillon (personnalisé)");
+  assert.equal(withCustom.get("draft"), "Brouillon");
 });

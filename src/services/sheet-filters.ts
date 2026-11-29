@@ -1,5 +1,5 @@
 import { normalizeSheetDateFilter } from "./sheet-date-filter.js";
-import { canonicalLabelValue, normalizeFilterSentinel, type TaxonomyEntry } from "./project-taxonomy.js";
+import { canonicalLabelValue, canonicalStatusValue, normalizeFilterSentinel, type TaxonomyEntry } from "./project-taxonomy.js";
 
 function text(value: unknown): string {
   return typeof value === "string" ? value : "";
@@ -90,6 +90,22 @@ export function sameSheetFilters(scope: SheetFilterScope, a: SheetFilterCriteria
   return JSON.stringify(comparisonFilters(scope, a)) === JSON.stringify(comparisonFilters(scope, b));
 }
 
+/** A configured custom status keeps its literal filter value across workspaces. */
+export function projectSheetStatusValue(settings: FeuilletsSettings, path: string, value: string): string {
+  const builtin = canonicalStatusValue(value, []);
+  if (builtin === value) return value;
+  const meta = settings.projectMeta?.[path];
+  if (canonicalStatusValue(value, meta?.statuses ?? settings.statuses ?? []) === value) return value;
+  for (const workspace of Object.values(meta?.folderWorkspaces ?? {})) {
+    if (workspace?.statuses && canonicalStatusValue(value, workspace.statuses) === value) return value;
+  }
+  return builtin;
+}
+
+export function matchesSheetStatus(raw: string, status: string, palette: readonly TaxonomyEntry[]): boolean {
+  return status === "all" || (status === "none" ? !raw : canonicalStatusValue(raw, palette) === status);
+}
+
 export function matchesSheetLabel(values: readonly string[], label: string): boolean {
   return label === "all" || (label === "none" ? values.length === 0 : values.includes(label));
 }
@@ -102,7 +118,8 @@ export function missingSheetFilterValues(criteria: SheetFilterCriteria, options:
     const value = criteria[field as keyof SheetFilterCriteria];
     if (typeof value !== "string" || !value) continue;
     if (["status", "label", "pov", "progress"].includes(field) && (value === "all" || value === "none")) continue;
-    const available = field === "tag" ? Array.from(values.keys()).some((tag) => tag.includes(value)) : values.has(value);
+    const available = field === "tag" ? Array.from(values.keys()).some((tag) => tag.includes(value))
+      : values.has(value) || (field === "status" && values.has(canonicalStatusValue(value, [])));
     if (!available) {
       missing.add(value);
     }

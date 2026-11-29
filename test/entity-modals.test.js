@@ -256,7 +256,9 @@ test("BoardView : le menu de labels liste chaque label multiple une seule fois",
     assert.equal(error, stopAfterFilterButton);
   }
   filterAction({});
-  const titles = Menu.lastShown.items.map((item) => item.title);
+  assert.ok(!Menu.lastShown.items.some((item) => item.title === "Intrigue"));
+  const category = Menu.lastShown.items.find((item) => item.title === "Label");
+  const titles = category.submenu.items.map((item) => item.title);
 
   assert.equal(titles.filter((title) => title === "Intrigue").length, 1);
   assert.equal(titles.filter((title) => title === "Sophie").length, 1);

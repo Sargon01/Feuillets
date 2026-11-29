@@ -21,13 +21,15 @@ import { BaseFeuilletsView } from "./base-feuillets-view.js";
 import type { BoardModeKey } from "./board-view.js";
 import { t, getLocale } from "../i18n/index.js";
 import {
-  normalizeFilterSentinel,
   statusStoredValue,
+  canonicalStatusValue,
+  statusFilterOptions,
+  displayStatusValue,
   statusDisplayLabel,
   labelFilterOptions,
 } from "../services/project-taxonomy.js";
-import { bindProjectSheetFilters, matchesSheetLabel, normalizeSheetFilters } from "../services/sheet-filters.js";
-import { addDateFilterMenu, addSheetFilterMenu } from "../ui/sheet-filter-menu.js";
+import { bindProjectSheetFilters, matchesSheetLabel, matchesSheetStatus, normalizeSheetFilters, projectSheetStatusValue } from "../services/sheet-filters.js";
+import { addDateFilterMenu, addFilterValues, addSheetFilterActions, addSheetFilterMenu, filterValues, progressFilterValues } from "../ui/sheet-filter-menu.js";
 import { sheetDateMatcher } from "../services/sheet-date-filter.js";
 import { openScopeInContinu, openScopeInContinuOnLeaf } from "./scrivenings-view.js";
 import { createProjectScope, createFileScope, createFolderScope, createSelectionScope, resolveCompileScopeFiles, type CompileScope } from "../services/compile-scope.js";
@@ -1713,35 +1715,16 @@ export class FeuilletsView extends BaseFeuilletsView {
       t("binder.filter.tooltip")
     );
     if (binderFilterIsActive) filterBtn.addClass("feuillets-mode-active");
-    /* Accepts a legacy French sentinel, its legacy English equivalent, or
-       an already-stable id (services/project-taxonomy.ts normalizeFilter-
-       Sentinel) — a real status/label/progress value passes through
-       unchanged. `noneKey` disambiguates the shared "none" id between
-       status ("no status") and label ("no label") — see board-view.ts's
-       own filterSentinelLabel for the identical pattern. */
-    const filterSentinelLabel = (v: string, noneKey?: string) => {
-      const normalized = normalizeFilterSentinel(v);
-      if (normalized === "all") return t("binder.filter.all");
-      if (normalized === "none") return noneKey ? t(noneKey) : v;
-      if (normalized === "hit") return t("binder.filter.progressHit");
-      if (normalized === "under") return t("binder.filter.progressUnder");
-      if (normalized === "over") return t("binder.filter.progressOver");
-      return v;
-    };
     filterBtn.addEventListener("click", (e: MouseEvent) => {
       if (!projectPath) return;
       const draftFiles = draftsFolder ? this.plugin.flattenFiles(draftsFolder) : [];
       const menu = new Menu();
 
       const activeLabels = new Set<string>();
-      const statusOptions = new Map<string, string>();
-      for (const status of workspaceStatuses(this.app, S, folder)) {
-        const value = statusStoredValue(status).trim();
-        if (value && value !== "all" && value !== "none") statusOptions.set(value, statusDisplayLabel(status));
-      }
+      const statuses = new Set<string>();
       const collect = (file: TFile) => {
         const status = toValue(this.fm(file).status).trim();
-        if (status && status !== "all" && status !== "none" && !statusOptions.has(status)) statusOptions.set(status, status);
+        if (status) statuses.add(canonicalStatusValue(status, workspaceStatuses(this.app, S, file.parent)));
         for (const label of this.plugin.labelsOf(file)) activeLabels.add(label);
       };
       const walk = (parent: TFolder) => {
@@ -1753,46 +1736,27 @@ export class FeuilletsView extends BaseFeuilletsView {
       if (folder) walk(folder);
       for (const file of draftFiles) collect(file);
 
-      menu.addItem((item) => item.setTitle(t("binder.filter.statusHeader")).setDisabled(true));
-      for (const status of ["all", ...statusOptions.keys(), "none"]) {
-        menu.addItem((item) => item
-          .setTitle(statusOptions.get(status) ?? filterSentinelLabel(status, "binder.filter.noStatus"))
-          .setChecked(active.status === status)
-          .onClick(() => applyFilters({ status })));
-      }
+      const statusOptions = statusFilterOptions(workspaceStatuses(this.app, S, folder), statuses);
+      const labelOptions = labelFilterOptions(workspaceLabels(this.app, S, folder), activeLabels);
+      const progress = progressFilterValues();
+      const statusValue = (value: string) => projectSheetStatusValue(S, projectPath, value);
+      const context = {
+        app: this.app, scope: "binder" as const, read: filters.read, save: filters.save,
+        apply: (criteria: SheetFilterCriteria) => applyFilters({ ...criteria, date: criteria.date }),
+        options: { status: statusOptions, label: labelOptions, progress },
+        statusValue,
+      };
+      addSheetFilterMenu(menu, e, context);
       menu.addSeparator();
-
-      const labelDisplayByValue = labelFilterOptions(workspaceLabels(this.app, S, folder), activeLabels);
-      const labelList = [...labelDisplayByValue.keys()].filter((value) => value !== "all" && value !== "none");
-      menu.addItem((item) => item.setTitle(t("binder.filter.labelHeader")).setDisabled(true));
-      for (const lb of ["all", ...labelList, "none"]) {
-        menu.addItem((item) =>
-          item
-            .setTitle(lb === "all" || lb === "none" ? filterSentinelLabel(lb, "binder.filter.noLabel") : labelDisplayByValue.get(lb) ?? lb)
-            .setChecked(active.label === lb)
-            .onClick(() => applyFilters({ label: lb }))
-        );
-      }
-      menu.addSeparator();
-
-      menu.addItem((item) => item.setTitle(t("binder.filter.progressHeader")).setDisabled(true));
-      const progress = ["all", "hit", "under", "over"] as const;
-      for (const pr of progress) {
-        menu.addItem((item) =>
-          item
-            .setTitle(filterSentinelLabel(pr))
-            .setChecked(active.progress === pr)
-            .onClick(() => applyFilters({ progress: pr }))
-        );
-      }
-
+      const selectedStatus = statusValue(active.status);
+      const statusChoices = filterValues(statusOptions, "binder.filter.noStatus");
+      if (!statusChoices.has(selectedStatus)) statusChoices.set(selectedStatus, displayStatusValue(selectedStatus));
+      addFilterValues(menu, e, t("board.col.status"), statusChoices, selectedStatus, (status) => applyFilters({ status }));
+      addFilterValues(menu, e, t("board.col.label"), filterValues(labelOptions, "binder.filter.noLabel"), active.label, (label) => applyFilters({ label }));
+      addFilterValues(menu, e, t("sheetFilters.progress"), progress, active.progress, (progress) => applyFilters({ progress }));
       addDateFilterMenu(menu, this.app, e, active.date, (date) => applyFilters({ date }));
-      addSheetFilterMenu(menu, {
-        app: this.app, scope: "binder", read: filters.read, save: filters.save,
-        apply: (criteria) => applyFilters({ ...criteria, date: criteria.date }),
-        options: { status: statusOptions, label: labelDisplayByValue, progress: new Map(progress.map((value) => [value, value])) },
-      });
       menu.addSeparator();
+      addSheetFilterActions(menu, context);
       menu.addItem((item) => item.setTitle(t("binder.filter.reset")).setIcon("filter-x")
         .setDisabled(!binderFilterIsActive)
         .onClick(() => applyFilters({ status: "all", label: "all", progress: "all", date: undefined })));
@@ -1889,6 +1853,7 @@ export class FeuilletsView extends BaseFeuilletsView {
     }
 
     const matchesDate = sheetDateMatcher(active.date, getLocale());
+    const selectedStatus = projectSheetStatusValue(S, projectPath, active.status);
     const passesBinderFilter = (file: TFile): boolean => {
       if (active.date && !matchesDate(this.fm(file).date)) return false;
       const search = searchTerm;
@@ -1903,9 +1868,9 @@ export class FeuilletsView extends BaseFeuilletsView {
         }
         if (!found) return false;
       }
-      if (active.status !== "all") {
+      if (selectedStatus !== "all") {
         const status = toValue(this.fm(file).status).trim();
-        if (active.status === "none" ? status !== "" : status !== active.status) return false;
+        if (!matchesSheetStatus(status, selectedStatus, workspaceStatuses(this.app, S, file.parent))) return false;
       }
       if (active.label !== "all" && !matchesSheetLabel(this.plugin.labelsOf(file), active.label)) return false;
       const pf = active.progress;

@@ -27,16 +27,18 @@ import { TagsModal } from "../ui/entity-modals.js";
 import { listSnapshotFiles, type NewSheetOptions } from "../services/project-files.js";
 import { t, getLocale } from "../i18n/index.js";
 import {
-  normalizeFilterSentinel,
   statusStoredValue,
+  canonicalStatusValue,
+  statusFilterOptions,
+  displayStatusValue,
   statusDisplayLabel,
   labelStoredValue,
   labelDisplayLabel,
   displayLabelValue,
   labelFilterOptions,
 } from "../services/project-taxonomy.js";
-import { activeSheetFilters, bindProjectSheetFilters, matchesSheetLabel, normalizeSheetFilters } from "../services/sheet-filters.js";
-import { addDateFilterMenu, addSheetFilterMenu } from "../ui/sheet-filter-menu.js";
+import { activeSheetFilters, bindProjectSheetFilters, matchesSheetLabel, matchesSheetStatus, normalizeSheetFilters, projectSheetStatusValue } from "../services/sheet-filters.js";
+import { addDateFilterMenu, addFilterCategory, addFilterValues, addSheetFilterActions, addSheetFilterMenu, filterValues, progressFilterValues } from "../ui/sheet-filter-menu.js";
 import { createDocumentDateEditor } from "../ui/document-date-editor.js";
 import { sheetDateMatcher } from "../services/sheet-date-filter.js";
 import { toValue } from "../utils/scene-fields.js";
@@ -298,24 +300,6 @@ export class BoardView extends BaseFeuilletsView {
     return t(`board.mode.${k}`);
   }
 
-  /** Translates an internal filter sentinel value for display — a legacy
-   * historical value (French or English), a stable id ("all"/"none"/
-   * "hit"/"under"/"over", see services/project-taxonomy.ts
-   * normalizeFilterSentinel), or the stable id already: all three forms
-   * display identically. A real status/label/POV value chosen by the user
-   * passes through unchanged. `noneKey`: the translation of the "none"
-   * sentinel depends on which filter it's for (status/label/pov) — never
-   * guessable from the normalized value alone, which is shared between them. */
-  filterSentinelLabel(v: string, noneKey?: string): string {
-    const normalized = normalizeFilterSentinel(v);
-    if (normalized === "all") return t("binder.filter.all");
-    if (normalized === "none") return noneKey ? t(noneKey) : v;
-    if (normalized === "hit") return t("binder.filter.progressHit");
-    if (normalized === "under") return t("binder.filter.progressUnder");
-    if (normalized === "over") return t("binder.filter.progressOver");
-    return v;
-  }
-
   /** Reverse lookup for a RAW stored status value (frontmatter's own
    * `status:` field, or a filter's stored value) back to its display text:
    * a built-in id shows its translated name (statusDisplayLabel), a
@@ -381,11 +365,14 @@ export class BoardView extends BaseFeuilletsView {
   }
 
   passesFilter(file: TFile): boolean {
-    const active = activeSheetFilters(this.plugin.settings, this.plugin.settings.projectFolder ?? "", "board");
+    const settings = this.plugin.settings;
+    const path = settings.projectFolder ?? "";
+    const active = activeSheetFilters(settings, path, "board");
     if (active.date && !sheetDateMatcher(active.date, getLocale())(this.fm(file).date)) return false;
     if (active.status !== "all") {
       const status = toValue(this.fm(file).status).trim();
-      if (active.status === "none" ? status !== "" : status !== active.status) return false;
+      if (!matchesSheetStatus(status, projectSheetStatusValue(settings, path, active.status),
+        workspaceStatuses(this.app, settings, file.parent))) return false;
     }
     if (active.label !== "all" && !matchesSheetLabel(this.plugin.labelsOf(file), active.label)) return false;
     if (active.pov !== "all") {
@@ -545,7 +532,7 @@ export class BoardView extends BaseFeuilletsView {
     const bar = container.createDiv({ cls: "feuillets-board-bar" }).createDiv({ cls: "feuillets-board-bar-right" });
     const filters = bindProjectSheetFilters(S, () => manuscriptRoot.path, "board", () => this.plugin.saveSettings());
     const trame = mode === "arcs" && this.narrativeSubview === "trame";
-    const presetsScope = trame ? "arcs" : "board";
+    const presetsScope: SheetFilterScope = trame ? "arcs" : "board";
     const presets = trame ? bindProjectSheetFilters(S, () => manuscriptRoot.path, "arcs", () => this.plugin.saveSettings()) : filters;
     const applyPreset = async (criteria: SheetFilterCriteria) => {
       await presets.update({ ...criteria, date: criteria.date });
@@ -555,78 +542,93 @@ export class BoardView extends BaseFeuilletsView {
       await filters.update(criteria);
       if (this.getProjectFolder()?.path === manuscriptRoot.path) await this.render(true);
     };
-    const { arcLabel, arcCharacter, arcThread, arcPov, date: arcDate } = presets.read().active;
-    const filterActive = trame ? Boolean(arcLabel || arcCharacter || arcThread || arcPov || arcDate) : this.filterActive();
+    const arcFilters = presets.read().active;
+    const filterActive = trame
+      ? Boolean(arcFilters.arcLabel || arcFilters.arcCharacter || arcFilters.arcThread || arcFilters.arcPov || arcFilters.date)
+      : this.filterActive();
     this.iconBtn(bar, filterActive ? "filter" : "list-filter", t("board.filter.tooltip"), (e: MouseEvent) => {
       const menu = new Menu();
-      const { active } = filters.read();
-      const statusOptions = new Map<string, string>();
-      for (const status of workspaceStatuses(this.app, S, workflowFolder)) {
-        const value = statusStoredValue(status).trim();
-        if (value && value !== "all" && value !== "none") statusOptions.set(value, statusDisplayLabel(status));
-      }
-
+      const { active } = presets.read();
+      const statuses = new Set<string>();
       const labels = new Set<string>();
-      const povs = new Map<string, string>();
+      const povs = new Set<string>();
       const tags = new Map<string, string>();
-      const characters = new Map<string, string>();
-      const threads = new Map<string, string>();
+      const characters = new Set<string>();
+      const threads = new Set<string>();
       const collect = (folder: TFolder) => {
         for (const child of this.plugin.getOrderedChildren(folder)) {
           if (child instanceof TFolder) {
             collect(child);
           } else if (child instanceof TFile) {
             const fm = this.fm(child);
-            const status = toValue(fm.status).trim();
-            if (status && status !== "all" && status !== "none" && !statusOptions.has(status)) statusOptions.set(status, status);
             for (const label of this.plugin.labelsOf(child)) labels.add(label);
             const pov = povOf(fm);
-            if (pov) povs.set(pov, pov);
-            for (const tag of this.plugin.tagsOf(child)) tags.set(tag.toLowerCase(), tag);
+            if (pov) povs.add(pov);
             if (trame) {
-              for (const name of getPersonnagesList(fm)) characters.set(name, name);
-              for (const name of filsOf(fm)) threads.set(name, name);
+              for (const name of getPersonnagesList(fm)) characters.add(name);
+              for (const name of filsOf(fm)) threads.add(name);
+            } else {
+              const status = toValue(fm.status).trim();
+              if (status) statuses.add(canonicalStatusValue(status, workspaceStatuses(this.app, S, child.parent)));
+              for (const tag of this.plugin.tagsOf(child)) tags.set(tag.toLowerCase(), tag);
             }
           }
         }
       };
       collect(manuscriptRoot);
-      const labelOptions = labelFilterOptions(workspaceLabels(this.app, S, workflowFolder), labels);
-      const addOptions = (field: "status" | "label" | "pov" | "progress", header: string,
-        values: readonly string[], options?: ReadonlyMap<string, string>, noneKey?: string) => {
-        menu.addItem((item) => item.setTitle(t(header)).setDisabled(true));
-        for (const value of values) {
-          menu.addItem((item) => item
-            .setTitle(value === "all" || value === "none" ? this.filterSentinelLabel(value, noneKey) : options?.get(value) ?? this.filterSentinelLabel(value))
-            .setChecked(active[field] === value)
-            .onClick(() => applyFilters({ [field]: value })));
-        }
-        menu.addSeparator();
+      const sortedOptions = (values: Iterable<string>) => new Map([...values]
+        .sort((a, b) => a.localeCompare(b, getLocale())).map((value) => [value, value]));
+      const labelOptions = labelFilterOptions(trame ? [] : workspaceLabels(this.app, S, workflowFolder), labels);
+      const statusOptions = statusFilterOptions(trame ? [] : workspaceStatuses(this.app, S, workflowFolder), statuses);
+      const progress = progressFilterValues();
+      const povOptions = sortedOptions(povs);
+      const characterOptions = sortedOptions(characters);
+      const threadOptions = sortedOptions(threads);
+      const statusValue = (value: string) => projectSheetStatusValue(S, manuscriptRoot.path, value);
+      const context = {
+        app: this.app, scope: presetsScope, read: presets.read, save: presets.save, apply: applyPreset, statusValue,
+        options: trame
+          ? { arcLabel: labelOptions, arcCharacter: characterOptions, arcThread: threadOptions, arcPov: povOptions }
+          : { status: statusOptions, label: labelOptions, pov: povOptions, tag: tags, progress },
       };
-      addOptions("status", "binder.filter.statusHeader", ["all", ...statusOptions.keys(), "none"], statusOptions, "binder.filter.noStatus");
-      const labelValues = [...labelOptions.keys()].filter((value) => value !== "all" && value !== "none");
-      addOptions("label", "binder.filter.labelHeader", ["all", ...labelValues, "none"], labelOptions, "binder.filter.noLabel");
-      if (povs.size || active.pov !== "all") {
-        const sorted = [...povs.keys()].filter((pov) => pov !== "all" && pov !== "none").sort((a, b) => a.localeCompare(b, getLocale()));
-        addOptions("pov", "board.filter.povHeader", ["all", ...sorted, "none"], undefined, "board.filter.noPov");
-      }
-      const progress = ["all", "hit", "under", "over"] as const;
-      addOptions("progress", "binder.filter.progressHeader", progress);
-      menu.addItem((item) => item.setTitle(t("board.filter.tagPrompt")).setIcon("tag").onClick(() => {
-        new TagFilterModal(this.app, active.tag, (tag) => applyFilters({ tag })).open();
-      }));
-      addDateFilterMenu(menu, this.app, e, trame ? arcDate : active.date, (date) =>
-        trame ? presets.update({ date }).then(() => this.render(true)) : applyFilters({ date }));
-      addSheetFilterMenu(menu, {
-        app: this.app, scope: presetsScope, read: presets.read, save: presets.save, apply: applyPreset,
-        options: trame ? {
-          arcLabel: new Map([...labels].map((value) => [value, value])), arcCharacter: characters, arcThread: threads, arcPov: povs,
-        } : {
-          status: statusOptions, label: labelOptions, pov: povs, tag: tags,
-          progress: new Map(progress.map((value) => [value, value])),
-        },
-      });
+      const applyCriterion = trame
+        ? async (criteria: Partial<SheetFilterCriteria>) => {
+          await presets.update(criteria);
+          if (this.getProjectFolder()?.path === manuscriptRoot.path) await this.render(true);
+        }
+        : applyFilters;
+
+      addSheetFilterMenu(menu, e, context);
       menu.addSeparator();
+      if (trame) {
+        const addArc = (field: "arcLabel" | "arcCharacter" | "arcThread" | "arcPov", title: string, options: ReadonlyMap<string, string>) => {
+          if (options.size || active[field]) addFilterValues(menu, e, t(title), filterValues(options, undefined, ""), active[field],
+            (value) => applyCriterion({ [field]: value }), "");
+        };
+        addArc("arcLabel", "board.arcs.labelFilterName", labelOptions);
+        addArc("arcCharacter", "board.arcs.characterFilterName", characterOptions);
+        addArc("arcThread", "board.arcs.threadFilterName", threadOptions);
+        addArc("arcPov", "board.arcs.povFilterName", povOptions);
+      } else {
+        const selectedStatus = statusValue(active.status);
+        const statusChoices = filterValues(statusOptions, "binder.filter.noStatus");
+        if (!statusChoices.has(selectedStatus)) statusChoices.set(selectedStatus, displayStatusValue(selectedStatus));
+        addFilterValues(menu, e, t("board.col.status"), statusChoices, selectedStatus, (status) => applyCriterion({ status }));
+        addFilterValues(menu, e, t("board.col.label"), filterValues(labelOptions, "binder.filter.noLabel"), active.label, (label) => applyCriterion({ label }));
+        addFilterValues(menu, e, t("board.col.pov"), filterValues(povOptions, "board.filter.noPov"), active.pov, (pov) => applyCriterion({ pov }));
+        addFilterValues(menu, e, t("sheetFilters.progress"), progress, active.progress, (progress) => applyCriterion({ progress }));
+        addFilterCategory(menu, e, t("board.col.tags"), active.tag ? `#${active.tag}` : undefined, (choices) => {
+          choices.addItem((item) => item.setTitle(t("sheetFilters.allTags")).setChecked(!active.tag).onClick(() => applyCriterion({ tag: "" })));
+          for (const [tag, label] of [...tags].sort(([, a], [, b]) => a.localeCompare(b, getLocale()))) {
+            choices.addItem((item) => item.setTitle(`#${label}`).setChecked(active.tag === tag).onClick(() => applyCriterion({ tag })));
+          }
+          choices.addItem((item) => item.setTitle(t("board.filter.tagPrompt")).onClick(() =>
+            new TagFilterModal(this.app, active.tag, (tag) => applyCriterion({ tag })).open()));
+        });
+      }
+      addDateFilterMenu(menu, this.app, e, active.date, (date) => applyCriterion({ date }));
+      menu.addSeparator();
+      addSheetFilterActions(menu, context);
       menu.addItem((item) => item.setTitle(t("binder.filter.reset")).setIcon("filter-x")
         .setDisabled(!filterActive)
         .onClick(() => applyPreset(normalizeSheetFilters(presetsScope))));

@@ -255,6 +255,39 @@ export function canonicalLabelValue(value: string, palette: readonly TaxonomyEnt
   return custom ? value : historical.id;
 }
 
+const STATUS_ALIASES = new Map(Array.from(LEGACY_STATUS_NAME_MAP, ([name, entry]) => [statusAliasKey(name), entry.id]));
+
+function statusAliasKey(value: string): string {
+  return value.trim().normalize("NFC").toLowerCase();
+}
+
+/** Match a historical spelling only when the palette does not own it as an exact custom value. */
+export function canonicalStatusValue(value: string, palette: readonly TaxonomyEntry[]): string {
+  const historical = STATUS_ALIASES.get(statusAliasKey(value));
+  if (!historical || isBuiltinStatusId(value)) return value;
+  const custom = palette.some((entry) => !entry.id && entry.name?.trim() === value && !legacyBuiltinStatusId(entry));
+  return custom ? value : historical;
+}
+
+export function displayStatusValue(value: string, locale: Locale = getLocale()): string {
+  return isBuiltinStatusId(value) ? translate(locale, builtinStatusKey(value)) : value;
+}
+
+/** Observed values are already resolved against the effective palette of each file. */
+export function statusFilterOptions(palette: readonly TaxonomyEntry[], observed: Iterable<string>, locale: Locale = getLocale()): Map<string, string> {
+  const values = new Set([...palette.map((entry) => legacyBuiltinStatusId(entry) ?? statusStoredValue(entry).trim()), ...observed]);
+  const builtinNames = new Set([...values].filter(isBuiltinStatusId).map((id) => displayStatusValue(id, locale)));
+  const options = new Map<string, string>();
+  for (const value of values) {
+    if (!value || value === "all" || value === "none") continue;
+    const name = displayStatusValue(value, locale);
+    options.set(value, !isBuiltinStatusId(value) && builtinNames.has(name)
+      ? translate(locale, "sheetFilters.customStatus", { status: name })
+      : name);
+  }
+  return options;
+}
+
 export function displayLabelValue(value: string, locale: Locale = getLocale()): string {
   return isBuiltinLabelId(value) ? translate(locale, builtinLabelKey(value)) : value;
 }

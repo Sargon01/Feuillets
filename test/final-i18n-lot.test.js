@@ -604,7 +604,7 @@ test("final i18n blocker 5: board-view POV filter migration and normalization", 
   const boardSource = readFileSync(join(process.cwd(), "src/views/board-view.ts"), "utf-8");
   assert.doesNotMatch(boardSource, /\[\s*["']Tous["']\s*,\s*\.\.\.sortedPovs/);
   assert.doesNotMatch(boardSource, /,\s*["']Sans POV["']\s*\]/);
-  assert.match(boardSource, /addOptions\("pov",.*\["all", \.\.\.sorted, "none"\]/);
+  assert.match(boardSource, /filterValues\(povOptions, "board.filter.noPov"\)/);
   assert.match(boardSource, /active.pov !== "all"/);
   assert.match(boardSource, /active.pov === "none"/);
 

@@ -1,5 +1,5 @@
 import { SHEET_DATE_PRESETS, normalizeSheetDateFilter, type SheetDateFilter } from "../services/sheet-date-filter.js";
-import { Modal, Notice, Setting, Menu, type App } from "obsidian";
+import { Modal, Notice, Setting, Menu, Platform, type App, type MenuItem } from "obsidian";
 import { t } from "../i18n/index.js";
 import {
   filterNameKey, missingSheetFilterValues, sameSheetFilters, type SheetFilterOptions,
@@ -13,6 +13,7 @@ type FilterMenuContext = {
   read: () => SheetFilterState;
   save: (saved: SavedSheetFilter[]) => Promise<void>;
   apply: (criteria: SheetFilterCriteria) => Promise<void>;
+  statusValue?: (value: string) => string;
 };
 
 function unavailable(filter: SavedSheetFilter, options: SheetFilterOptions): string {
@@ -103,17 +104,68 @@ class ManageSheetFiltersModal extends Modal {
   }
 }
 
-export function addSheetFilterMenu(menu: Menu, context: FilterMenuContext): void {
+export function addFilterCategory(
+  menu: Menu, origin: MouseEvent, title: string, current: string | undefined, populate: (choices: Menu) => void,
+): void {
+  menu.addItem((item) => {
+    item.setTitle(current ? `${title} · ${current}` : title);
+    // Desktop Obsidian exposes native submenus. Touch uses a separate menu
+    // opened by a tap, with the same actions and checkmarks.
+    const submenu = item as MenuItem & { setSubmenu?: () => Menu };
+    if (!Platform.isMobile && typeof submenu.setSubmenu === "function") {
+      populate(submenu.setSubmenu());
+      return;
+    }
+    item.onClick(() => {
+      const choices = new Menu();
+      populate(choices);
+      choices.showAtMouseEvent(origin);
+    });
+  });
+}
+
+export function addFilterValues(
+  menu: Menu, origin: MouseEvent, title: string, values: ReadonlyMap<string, string>, active: string,
+  apply: (value: string) => Promise<void>, defaultValue = "all",
+): void {
+  addFilterCategory(menu, origin, title, active === defaultValue ? undefined : values.get(active) ?? active, (choices) => {
+    for (const [value, label] of values) {
+      choices.addItem((item) => item.setTitle(label).setChecked(active === value).onClick(() => apply(value)));
+    }
+  });
+}
+
+export function filterValues(values: ReadonlyMap<string, string>, noneKey?: string, all = "all"): Map<string, string> {
+  const choices = new Map([[all, t("binder.filter.all")]]);
+  for (const [value, name] of values) if (value !== all && (!noneKey || value !== "none")) choices.set(value, name);
+  if (noneKey) choices.set("none", t(noneKey));
+  return choices;
+}
+
+export function progressFilterValues(): Map<string, string> {
+  return filterValues(new Map([
+    ["hit", t("binder.filter.progressHit")], ["under", t("binder.filter.progressUnder")], ["over", t("binder.filter.progressOver")],
+  ]));
+}
+
+export function addSheetFilterMenu(menu: Menu, origin: MouseEvent, context: FilterMenuContext): void {
   const { saved, active } = context.read();
-  menu.addSeparator();
-  menu.addItem((item) => item.setTitle(t("sheetFilters.header")).setDisabled(true));
-  for (const filter of saved) {
-    const warning = unavailable(filter, context.options);
-    menu.addItem((item) => item
-      .setTitle(warning ? t("sheetFilters.warnedName", { name: filter.name, warning }) : filter.name)
-      .setChecked(sameSheetFilters(context.scope, filter.criteria, active))
-      .onClick(() => context.apply(filter.criteria)));
-  }
+  const comparable = (criteria: SheetFilterCriteria) =>
+    context.statusValue ? { ...criteria, status: context.statusValue(criteria.status) } : criteria;
+  const selected = (filter: SavedSheetFilter) => sameSheetFilters(context.scope, comparable(filter.criteria), comparable(active));
+  addFilterCategory(menu, origin, t("sheetFilters.header"), saved.find(selected)?.name, (choices) => {
+    if (!saved.length) choices.addItem((item) => item.setTitle(t("sheetFilters.empty")).setDisabled(true));
+    for (const filter of saved) {
+      const warning = unavailable(filter, context.options);
+      choices.addItem((item) => item
+        .setTitle(warning ? t("sheetFilters.warnedName", { name: filter.name, warning }) : filter.name)
+        .setChecked(selected(filter))
+        .onClick(() => context.apply(filter.criteria)));
+    }
+  });
+}
+
+export function addSheetFilterActions(menu: Menu, context: FilterMenuContext): void {
   menu.addItem((item) => item.setTitle(t("sheetFilters.save")).setIcon("bookmark-plus").onClick(() => saveCurrentFilters(context)));
   menu.addItem((item) => item.setTitle(t("sheetFilters.manage")).setIcon("settings-2").onClick(() => new ManageSheetFiltersModal(context).open()));
 }
@@ -171,14 +223,5 @@ export function addDateFilterMenu(
     choices.addItem((item) => item.setTitle(t("sheetFilters.date.custom")).setChecked(current?.kind === "custom")
       .onClick(() => new CustomSheetDateModal(app, current, apply).open()));
   };
-  menu.addSeparator();
-  menu.addItem((item) => {
-    const label = t("board.col.date");
-    item.setIcon("calendar").setTitle(current ? `${label} · ${t(`sheetFilters.date.${current.kind}`)}` : label);
-    item.onClick(() => {
-      const choices = new Menu();
-      populate(choices);
-      choices.showAtMouseEvent(origin);
-    });
-  });
+  addFilterCategory(menu, origin, t("board.col.date"), current && t(`sheetFilters.date.${current.kind}`), populate);
 }

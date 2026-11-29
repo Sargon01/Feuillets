@@ -4,20 +4,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { translate } from "../src/i18n/index.js";
 
-/* Confirms board-view.ts, feuillets-view.ts, and base-feuillets-view.ts
- * actually route every status/label/progress filter comparison, menu
- * construction, and assignment path through statusStoredValue/
- * labelStoredValue/statusDisplayLabel/labelDisplayLabel/
- * normalizeFilterSentinel (src/services/project-taxonomy.ts) — a source-
- * level check, the same technique already used by this repo for this kind
- * of wiring (see test/project-config-focus.test.js).
- *
- * No French literal (not even inside a regex denylist pattern) is
- * hardcoded in this file: every legacy sentinel string used to build a
- * detection pattern is derived from translate("fr"/"en", key), never typed
- * out. POV filtering is out of scope for this batch and is not covered by
- * this file's checks.
- */
+/* Confirms that the views use the shared filters and taxonomy. Assignment
+ * paths still use stable catalog values and translated menu labels. */
 
 function readSource(relativePath) {
   return readFileSync(join(process.cwd(), relativePath), "utf8");
@@ -30,12 +18,6 @@ function escapeForRegex(value) {
 const FR_ALL = translate("fr", "binder.filter.all");
 
 for (const file of ["src/views/board-view.ts", "src/views/feuillets-view.ts"]) {
-  test(`${file} imports normalizeFilterSentinel from project-taxonomy.ts`, () => {
-    const source = readSource(file);
-    assert.match(source, /normalizeFilterSentinel/);
-    assert.match(source, /from\s+["']\.\.\/services\/project-taxonomy\.js["']/);
-  });
-
   test(`${file} defaults status/label/progress filters to the stable "all" id, never the legacy French sentinel`, () => {
     const source = readSource(file);
     const legacyAssignment = new RegExp(`=\\s*"${escapeForRegex(FR_ALL)}"`);
@@ -47,17 +29,13 @@ for (const file of ["src/views/board-view.ts", "src/views/feuillets-view.ts"]) {
     assert.doesNotMatch(source, new RegExp(`S\\.binderProgressFilter\\s*${legacyAssignment.source}`));
   });
 
-  test(`${file} builds its status/label/progress menu loops over the stable "all"/"none" ids`, () => {
+  test(`${file} groups canonical status, label and progress choices`, () => {
     const source = readSource(file);
-    assert.match(source, /\[\s*"all"[\s\S]{0,80}"none"/, "the status/label loops must iterate from \"all\" through to \"none\"");
-    assert.match(source, /\[\s*"all",\s*"hit",\s*"under",\s*"over"\]/, "the progress loop must iterate the four stable ids exactly");
-  });
-
-  test(`${file} builds its status/label loop values through statusStoredValue/labelStoredValue, never raw .name`, () => {
-    const source = readSource(file);
-    assert.match(source, /statusStoredValue\(status\)/);
+    assert.match(source, /statusFilterOptions\(/);
     assert.match(source, /labelFilterOptions\(/);
-    assert.doesNotMatch(source, /status\.name\?\.trim\(\)/, "no remaining raw .name-based status value");
+    assert.match(source, /progressFilterValues\(/);
+    assert.match(source, /addFilterValues\(/);
+    assert.doesNotMatch(source, /status\.name\?\.trim\(\)/, "no raw .name-based status value");
   });
 }
 
@@ -67,7 +45,11 @@ test("les deux surfaces comparent les valeurs via l’état de filtrage du proje
   const service = readSource("src/services/sheet-filters.ts");
   assert.match(board, /activeSheetFilters/);
   assert.match(binder, /bindProjectSheetFilters/);
-  for (const source of [board, binder]) assert.match(source, /matchesSheetLabel/);
+  for (const source of [board, binder]) {
+    assert.match(source, /matchesSheetLabel/);
+    assert.match(source, /matchesSheetStatus/);
+    assert.match(source, /projectSheetStatusValue/);
+  }
   assert.match(service, /normalizeFilterSentinel/);
 });
 

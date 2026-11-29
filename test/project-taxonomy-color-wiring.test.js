@@ -156,9 +156,3 @@ test("no French literal or French comment was introduced in the color/label-look
   assert.doesNotMatch(docCommentBefore(typesSource, "declare type Label = {"), FRENCH_ACCENT_PATTERN);
   assert.doesNotMatch(docCommentBefore(typesSource, "declare type ProjectStatusEntry = {"), FRENCH_ACCENT_PATTERN);
 });
-
-test("board-view.ts's filterSentinelLabel doc comment is English", () => {
-  const source = readSource("src/views/board-view.ts");
-  const doc = docCommentBefore(source, "filterSentinelLabel(v: string, noneKey?: string): string {");
-  assert.doesNotMatch(doc, /[éèêëàâäîïôöùûüçœÉÈÊËÀÂÄÎÏÔÖÙÛÜÇŒ]/);
-});
