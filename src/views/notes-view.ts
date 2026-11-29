@@ -1,4 +1,4 @@
-import { createDocumentDateEditor } from "../ui/document-date-editor.js";
+import { closeDocumentDatePopoversIn, createDocumentDateEditor } from "../ui/document-date-editor.js";
 import { mountRewriteHistoryEntries, rewriteHistorySummary } from "../ui/rewrite-history-section.js";
 import { isRewriteHistoryPath } from "../services/rewrite-history-store.js";
 import type { RewriteHistory } from "../services/rewrite-history.js";
@@ -379,8 +379,13 @@ export class NotesView extends BaseFeuilletsView {
       await this.refreshRewriteHistory();
       return;
     }
-    if (!changed && !force && (isEditing(container) || container.contains?.(container.ownerDocument?.activeElement))) return;
+    if (!changed && !force && (
+      isEditing(container)
+      || container.contains?.(container.ownerDocument?.activeElement)
+      || container.querySelector?.(".feuillets-document-date-field.is-popover-open")
+    )) return;
     const scroll = !changed && !force ? container.querySelector?.(".feuillets-notes-container")?.scrollTop : undefined;
+    closeDocumentDatePopoversIn(container);
     container.empty();
     this.historyMount = undefined;
     const wrapper = container.createDiv({ cls: "feuillets-notes-container" });
@@ -1562,7 +1567,9 @@ export class NotesView extends BaseFeuilletsView {
 
     if (key === "date") {
       createDocumentDateEditor(row, value, (raw) => this.setFm(file, "date", raw), {
-        cls: "feuillets-properties-value", placeholder: "—",
+        cls: "feuillets-properties-value",
+        placeholder: "—",
+        onAfterValidate: () => { void this.render(); },
       });
     } else if (type === "checkbox" && typeof value === "boolean") {
       const cb = row.createEl("input", { type: "checkbox" });

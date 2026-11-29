@@ -12986,22 +12986,205 @@ body.feuillets-writing-colors .workspace-leaf-content[data-type="feuillets-scriv
   gap: var(--size-4-2);
 }
 
-.feuillets-document-date-editor {
-  display: grid;
-  justify-items: start;
-  gap: var(--size-4-1);
+.feuillets-document-date-field {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  border-radius: var(--radius-s);
+}
+
+.feuillets-document-date-input {
+  flex: 1 1 0;
+  min-width: 0;
   width: 100%;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  font-family: inherit;
+  text-overflow: ellipsis;
+}
+
+.feuillets-document-date-input::placeholder {
+  color: var(--text-faint);
+}
+
+.feuillets-document-date-input:focus {
+  cursor: text;
+}
+
+.feuillets-document-date-field.is-invalid .feuillets-document-date-input,
+.feuillets-project-container .feuillets-properties-row .feuillets-document-date-field.is-invalid input.feuillets-document-date-input {
+  color: var(--text-error);
+}
+
+.feuillets-properties-row .feuillets-document-date-field:hover,
+.feuillets-properties-row .feuillets-document-date-field:focus-within,
+.feuillets-properties-row .feuillets-document-date-field.is-popover-open,
+.feuillets-timeline-date .feuillets-document-date-field:hover,
+.feuillets-timeline-date .feuillets-document-date-field:focus-within,
+.feuillets-timeline-date .feuillets-document-date-field.is-popover-open {
+  background: var(--background-modifier-hover);
+}
+
+.feuillets-properties-row .feuillets-document-date-input,
+.feuillets-properties-row .feuillets-document-date-input:hover,
+.feuillets-properties-row .feuillets-document-date-input:focus,
+.feuillets-project-container .feuillets-properties-row .feuillets-document-date-field input.feuillets-document-date-input:hover,
+.feuillets-project-container .feuillets-properties-row .feuillets-document-date-field input.feuillets-document-date-input:focus {
+  background: transparent;
+  padding-right: 2px;
+}
+
+.feuillets-timeline-date .feuillets-document-date-input {
+  text-align: right;
+  font-size: inherit;
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+  height: 20px;
+  padding: 1px var(--size-4-1);
+}
+
+.feuillets-document-date-input.feuillets-flat-text-cell {
+  height: auto;
+  padding: var(--size-4-1) var(--size-4-2);
+}
+
+.feuillets-document-date-trigger {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-s);
+  color: var(--text-faint);
+  background: transparent;
+  box-shadow: none;
+}
+
+.feuillets-document-date-trigger svg {
+  width: 13px;
+  height: 13px;
+}
+
+.feuillets-timeline-date .feuillets-document-date-trigger {
+  opacity: 0.45;
+}
+
+.feuillets-document-date-field:hover .feuillets-document-date-trigger,
+.feuillets-document-date-field:focus-within .feuillets-document-date-trigger,
+.feuillets-document-date-field.is-popover-open .feuillets-document-date-trigger,
+.feuillets-document-date-trigger:hover,
+.feuillets-document-date-trigger:focus-visible {
+  color: var(--text-normal);
+  opacity: 1;
+}
+
+.feuillets-document-date-field.is-popover-open .feuillets-document-date-trigger {
+  color: var(--interactive-accent);
+  opacity: 1;
+}
+
+.feuillets-document-date-popover {
+  position: fixed;
+  z-index: var(--layer-popover, 30);
+  width: 234px;
+  max-width: calc(100vw - 16px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-1);
+  padding: var(--size-4-2);
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-s);
+}
+
+.feuillets-document-date-popover-row {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-1);
   min-width: 0;
 }
 
-.feuillets-document-date-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: var(--size-4-1);
+.feuillets-document-date-popover-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--text-muted);
 }
 
-.feuillets-document-date-controls label,
+.feuillets-document-date-popover-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.feuillets-document-date-native-date,
+.feuillets-document-date-native-time {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 26px;
+  padding: 0 var(--size-4-2);
+  font-family: inherit;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-normal);
+  background: var(--background-modifier-form-field);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+}
+
+.feuillets-document-date-native-date:focus,
+.feuillets-document-date-native-time:focus {
+  border-color: var(--interactive-accent);
+  outline: none;
+}
+
+.feuillets-document-date-native-time:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.feuillets-document-date-today {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 var(--size-4-2);
+  font-size: var(--font-ui-smaller);
+  white-space: nowrap;
+}
+
+.feuillets-document-date-time-clear {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  background: transparent;
+  box-shadow: none;
+}
+
+.feuillets-document-date-time-clear svg {
+  width: 13px;
+  height: 13px;
+}
+
+.feuillets-document-date-time-clear:hover {
+  color: var(--text-normal);
+}
+
+.feuillets-document-date-time-clear.is-hidden {
+  display: none;
+}
+
 .feuillets-date-range-bound label {
   display: grid;
   gap: var(--size-4-1);

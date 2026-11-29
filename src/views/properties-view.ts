@@ -5,7 +5,7 @@ import { BaseFeuilletsView } from "./base-feuillets-view.js";
 import { foldAccents } from "../utils/core.js";
 import { openFileActivating } from "../utils/dom.js";
 import { buildTagTree, collectFiles, sortTagNodes } from "../utils/tag-tree.js";
-import { createDocumentDateEditor } from "../ui/document-date-editor.js";
+import { closeDocumentDatePopoversIn, createDocumentDateEditor } from "../ui/document-date-editor.js";
 import { ConfirmModal } from "../ui/basic-modals.js";
 import { t, getLocale } from "../i18n/index.js";
 import { toValue } from "../utils/scene-fields.js";
@@ -132,7 +132,8 @@ export class PropertiesView extends BaseFeuilletsView {
 
   async render(): Promise<void> {
     const container = this.targetContainer || this.contentEl;
-    if (container.querySelector("input:focus")) return; // ne pas couper la saisie en cours
+    if (container.querySelector("input:focus, .feuillets-document-date-field.is-popover-open")) return; // ne pas couper la saisie en cours
+    closeDocumentDatePopoversIn(container);
     container.empty();
     const wrapper = container.createDiv({ cls: "feuillets-project-container" });
 
@@ -207,7 +208,9 @@ export class PropertiesView extends BaseFeuilletsView {
 
     if (key === "date") {
       createDocumentDateEditor(row, value, (raw) => this.setFm(file, "date", raw), {
-        cls: "feuillets-properties-value", placeholder: "—",
+        cls: "feuillets-properties-value",
+        placeholder: "—",
+        onAfterValidate: () => { void this.render(); },
       });
     } else if (type === "checkbox") {
       const cb = row.createEl("input", { type: "checkbox" });

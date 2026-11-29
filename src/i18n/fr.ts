@@ -241,6 +241,7 @@ export const fr = {
   "sheetFilters.date.invalidPeriod": "Saisissez une période valide dont le début précède la fin.",
   "documentDate.pickDate": "Choisir une date",
   "documentDate.optionalTime": "Heure facultative",
+  "documentDate.clearTime": "Effacer l’heure",
   "sheetFilters.progress": "Progression",
   "sheetFilters.allTags": "Tous les tags",
   "sheetFilters.customStatus": "{status} (personnalisé)",

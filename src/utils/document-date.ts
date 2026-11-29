@@ -1,15 +1,18 @@
 import {
-  dateLocale, daysInMonth, formatNaturalDate, normalizeDateInput, parseFlexibleDate, type NaturalDate,
+  dateLocale, daysInMonth, formatNaturalDate, normalizeDateInput, normalizeDocumentDateInput, parseFlexibleDate,
+  type NaturalDate,
 } from "./natural-date.js";
+
+export { normalizeDocumentDateInput };
 
 export type DocumentDate =
   | { kind: "valid"; value: NaturalDate; raw: string }
   | { kind: "missing" | "invalid"; raw: string };
 
-export function readDocumentDate(input: unknown): DocumentDate {
+export function readDocumentDate(input: unknown, locale?: string): DocumentDate {
   const normalized = normalizeDateInput(input);
   if (normalized) {
-    const value = parseFlexibleDate(normalized);
+    const value = parseFlexibleDate(normalized, locale);
     return value ? { kind: "valid", value, raw: normalized } : { kind: "invalid", raw: normalized };
   }
   if (input == null || typeof input === "string") return { kind: "missing", raw: "" };

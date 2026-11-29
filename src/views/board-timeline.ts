@@ -205,8 +205,11 @@ export async function renderBoardTimeline(container: HTMLElement, folder: TFolde
     } else {
       createDocumentDateEditor(dateContainer, ctx.fm(item.file).date, async (raw) => {
         await ctx.setFm(item.file, "date", raw);
-        await ctx.rerenderAfterDateEdit();
-      }, { cls, placeholder: t("sheetFilters.date.missing") });
+      }, {
+        cls,
+        placeholder: t("sheetFilters.date.missing"),
+        onAfterValidate: () => ctx.rerenderAfterDateEdit(),
+      });
     }
 
     row.createDiv({ cls: "feuillets-timeline-dot" });

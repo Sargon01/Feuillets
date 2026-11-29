@@ -254,6 +254,18 @@ test("parseStoryDate", async (t) => {
     assert.equal(parseStoryDate("0"), null);
     assert.equal(parseStoryDate("-0000"), null);
   });
+
+  await t.test("dates numériques courtes partagent le moteur commun (11-11-26 = 11 novembre 2026)", () => {
+    const result = parseStoryDate("11-11-26");
+    assert.equal(result.y, 2026);
+    assert.equal(result.mo, 11);
+    assert.equal(result.d, 11);
+    assert.equal(result.display, "11 novembre 2026");
+    const explicitHistorical = parseStoryDate("0011-11-26");
+    assert.equal(explicitHistorical.y, 11);
+    assert.equal(explicitHistorical.mo, 11);
+    assert.equal(explicitHistorical.d, 26);
+  });
 });
 
 test("todayKey", () => {

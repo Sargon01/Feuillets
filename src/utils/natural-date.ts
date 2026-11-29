@@ -71,6 +71,29 @@ export function dateLocale(language: string, preferences: readonly string[] = ty
   return preferences.find((locale) => locale.startsWith(base + "-")) ?? (base === "fr" ? "fr-FR" : "en-GB");
 }
 
+export type NumericDateOrder = "dmy" | "mdy";
+
+/**
+ * Règle déterministe de résolution des années sur 2 chiffres dans les formats
+ * numériques courts (`JJ/MM/AA`, `JJ-MM-AA`, `MM/JJ/AA`, `MM-JJ/AA`) :
+ * - `00` à `49` → `2000` à `2049`
+ * - `50` à `99` → `1950` à `1999`
+ *
+ * Indépendante de la date courante du système afin que le parsing demeure
+ * strictement déterministe dans le temps. Pour une année historique explicite
+ * (ex. an 11 ou an 26), utiliser un format ISO à année explicite (`0011-11-26`),
+ * une date naturelle avec mois nommé (`26 novembre 11`) ou une ère explicite.
+ */
+export const TWO_DIGIT_YEAR_PIVOT = 50;
+
+export function expandTwoDigitYear(yy: number): number {
+  return yy < TWO_DIGIT_YEAR_PIVOT ? 2000 + yy : 1900 + yy;
+}
+
+export function numericDateOrderForLocale(locale: string): NumericDateOrder {
+  return /^en-(?:US|PH)(?:-|$)/i.test(dateLocale(locale)) ? "mdy" : "dmy";
+}
+
 function isLeapYear(year: number): boolean {
   const y = Math.abs(year);
   return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
@@ -123,6 +146,12 @@ export function parseIsoDate(raw: string | undefined | null): NaturalDate | null
   if (month < 1 || month > 12) return null;
 
   if (!m[3]) return { year, month, day: 1, precision: "month", era, approx: false };
+  // Une saisie à 3 composantes `XX-YY-ZZ` avec une première composante positive
+  // de 1 ou 2 chiffres (ex. `11-11-26`, `5-9-26`) relève d'une date numérique
+  // régionale `JJ-MM-AA`/`MM-JJ-AA`, pas d'une année historique ISO. Les dates
+  // historiques en ISO restent accessibles avec une année explicite à 3 ou 4
+  // chiffres (`0011-11-26`, `765-03-12`) ou négative (`-44-03-15`).
+  if (!m[1].startsWith("-") && m[1].length < 3) return null;
   const day = parseInt(m[3], 10);
   if (day < 1 || day > daysInMonth(year, month)) return null;
 
@@ -132,6 +161,133 @@ export function parseIsoDate(raw: string | undefined | null): NaturalDate | null
   if (!isValidTime(hour, minute)) return null;
 
   return { year, month, day, precision: "day", era, approx: false, hour, minute };
+}
+
+function parseOptionalNumericTime(rest: string): { hour: number; minute: number } | null {
+  const s = foldLower(rest);
+  let hour: number;
+  let minute: number;
+  let ampm: string | undefined;
+
+  const isoT = /^t(\d{1,2}):(\d{2})$/.exec(s);
+  const clock = !isoT ? /^\s+(?:(?:a|at)\s+)?(\d{1,2}):(\d{2})(?:\s*([ap]\.?m\.?))?$/.exec(s) : null;
+  const frenchHour = !isoT && !clock ? /^\s+(?:a\s+)?(\d{1,2})\s*h(?:\s*(\d{1,2}))?$/.exec(s) : null;
+  const englishHour = !isoT && !clock && !frenchHour ? /^\s+(?:at\s+)?(\d{1,2})\s*([ap]\.?m\.?)$/.exec(s) : null;
+
+  if (isoT) {
+    hour = parseInt(isoT[1], 10);
+    minute = parseInt(isoT[2], 10);
+  } else if (clock) {
+    hour = parseInt(clock[1], 10);
+    minute = parseInt(clock[2], 10);
+    ampm = clock[3];
+  } else if (frenchHour) {
+    hour = parseInt(frenchHour[1], 10);
+    minute = frenchHour[2] ? parseInt(frenchHour[2], 10) : 0;
+  } else if (englishHour) {
+    hour = parseInt(englishHour[1], 10);
+    minute = 0;
+    ampm = englishHour[2];
+  } else {
+    return null;
+  }
+
+  if (ampm) {
+    if (hour < 1 || hour > 12) return null;
+    hour = (hour % 12) + (ampm.startsWith("p") ? 12 : 0);
+  }
+  return isValidTime(hour, minute) ? { hour, minute } : null;
+}
+
+/**
+ * Analyse une date numérique courte (`JJ/MM/AAAA`, `JJ/MM/AA`, `JJ-MM-AAAA`,
+ * `JJ-MM-AA`, ainsi que les équivalents américains `MM/JJ/AAAA`, `MM/JJ/AA`,
+ * `MM-JJ-AAAA`, `MM-JJ-AA`, avec ou sans zéro initial et heure facultative).
+ *
+ * - Les séparateurs doivent être cohérents (`/` ou `-`, jamais mélangés).
+ * - Pour les paires ambiguës (`a <= 12` et `b <= 12`), `order` (`"dmy"` en
+ *   français/anglais britannique, `"mdy"` en anglais américain) tranche
+ *   explicitement ; pour les paires non ambiguës (un seul nombre > 12), la
+ *   position du jour est déduite sans ambiguïté.
+ * - Les années sur 2 chiffres suivent `expandTwoDigitYear` (00–49 → 2000–2049,
+ *   50–99 → 1950–1999). L'année 0 (`0000`) est toujours rejetée.
+ * - N'utilise jamais `Date.parse()`.
+ */
+export function parseNumericDate(
+  raw: string | undefined | null,
+  order: NumericDateOrder = "dmy",
+): NaturalDate | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().replace(/[–‑]/g, "-");
+  if (!trimmed) return null;
+
+  const m = /^(\d{1,2})([/-])(\d{1,2})\2(\d{4}|\d{2})(?!\d)/.exec(trimmed);
+  if (!m) return null;
+
+  const first = parseInt(m[1], 10);
+  const second = parseInt(m[3], 10);
+  const yearToken = m[4];
+  const year = yearToken.length === 2 ? expandTwoDigitYear(parseInt(yearToken, 10)) : parseInt(yearToken, 10);
+  if (year === 0 || first < 1 || second < 1) return null;
+
+  let day: number;
+  let month: number;
+  if (first <= 12 && second <= 12) {
+    if (order === "mdy") {
+      month = first;
+      day = second;
+    } else {
+      day = first;
+      month = second;
+    }
+  } else if (first > 12 && second <= 12) {
+    day = first;
+    month = second;
+  } else if (second > 12 && first <= 12) {
+    month = first;
+    day = second;
+  } else {
+    return null;
+  }
+
+  if (day > daysInMonth(year, month)) return null;
+
+  const rest = trimmed.slice(m[0].length);
+  if (!rest) return { year, month, day, precision: "day", era: null, approx: false };
+
+  const time = parseOptionalNumericTime(rest);
+  if (!time) return null;
+  return { year, month, day, precision: "day", era: null, approx: false, hour: time.hour, minute: time.minute };
+}
+
+export function formatIsoDate(parsed: NaturalDate): string {
+  const sign = parsed.year < 0 ? "-" : "";
+  const year = `${sign}${String(Math.abs(parsed.year)).padStart(4, "0")}`;
+  if (parsed.precision === "year") return year;
+  const month = String(parsed.month).padStart(2, "0");
+  if (parsed.precision === "month") return `${year}-${month}`;
+  const day = String(parsed.day).padStart(2, "0");
+  const datePart = `${year}-${month}-${day}`;
+  if (parsed.hour === undefined) return datePart;
+  return `${datePart} ${String(parsed.hour).padStart(2, "0")}:${String(parsed.minute ?? 0).padStart(2, "0")}`;
+}
+
+/**
+ * Normalise une nouvelle saisie numérique régionale en ISO canonique
+ * (`YYYY-MM-DD` ou `YYYY-MM-DD HH:MM`) selon la convention régionale active au
+ * moment de la saisie, afin qu'un changement ultérieur de langue ne puisse
+ * jamais réinterpréter silencieusement la date enregistrée.
+ *
+ * Les dates déjà en ISO, les dates naturelles multilingues, historiques,
+ * partielles ou approximatives ainsi que les chaînes non reconnues sont
+ * laissées intactes (sans réécriture superflue).
+ */
+export function normalizeDocumentDateInput(raw: string, locale: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (parseIsoDate(trimmed)) return trimmed;
+  const numeric = parseNumericDate(trimmed, numericDateOrderForLocale(locale));
+  return numeric ? formatIsoDate(numeric) : trimmed;
 }
 
 /** Analyse les formes naturelles des langues prises en charge. */
@@ -199,8 +355,9 @@ export function parseNaturalDate(raw: string | undefined | null): NaturalDate | 
   return null;
 }
 
-export function parseFlexibleDate(raw: string | undefined | null): NaturalDate | null {
-  return parseIsoDate(raw) ?? parseNaturalDate(raw);
+export function parseFlexibleDate(raw: string | undefined | null, locale?: string): NaturalDate | null {
+  const order: NumericDateOrder = typeof locale === "string" && locale ? numericDateOrderForLocale(locale) : "dmy";
+  return parseIsoDate(raw) ?? parseNumericDate(raw, order) ?? parseNaturalDate(raw);
 }
 
 export function formatNaturalDate(parsed: NaturalDate | null | undefined, locale = "fr"): string | null {

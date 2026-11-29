@@ -91,7 +91,7 @@ test("Timeline — rendu initial conserve item.display et les classes", async ()
   const harness = buildTimelineHarness({ children: [dated("Projet/Manuscrit/focus.md", "1789-07-14")] });
   const container = await render(harness);
   const date = findFirst(container, (element) => element.classes.has("feuillets-timeline-date-display"));
-  assert.ok(date?.text);
+  assert.ok(date?.value);
   assert.ok(findFirst(container, (element) => element.classes.has("feuillets-timeline")));
   const dateContainer = findFirst(container, (element) => element.classes.has("feuillets-timeline-date"));
   const textarea = findFirst(dateContainer, (element) => element.tag === "textarea");
@@ -107,14 +107,13 @@ test("Timeline — date utilise la valeur YAML brute et sauvegarde seulement si 
   harness.view.render = async (force) => renders.push(force);
   const container = await render(harness);
   const dateContainer = findFirst(container, (element) => element.classes.has("feuillets-timeline-date"));
-  await findFirst(dateContainer, (element) => element.classes.has("feuillets-timeline-date-display")).trigger("click");
-  const textarea = findFirst(dateContainer, (element) => element.tag === "textarea");
-  assert.ok(textarea, "textarea créé au clic");
-  assert.equal(textarea.value, "1789-07-14");
-  assert.ok(textarea.classes.has("feuillets-flat-textarea"), "textarea a classe feuillets-flat-textarea");
-  assert.ok(textarea.classes.has("feuillets-autosize"), "textarea a classe feuillets-autosize");
-  textarea.value = "1812-12-25";
-  await textarea.parentNode.trigger("focusout");
+  const input = findFirst(dateContainer, (element) => element.classes.has("feuillets-timeline-date-display"));
+  assert.equal(input.tag, "input");
+  await input.trigger("focus");
+  assert.equal(input.value, "1789-07-14");
+  input.value = "1812-12-25";
+  await input.trigger("input");
+  await input.trigger("blur");
   assert.deepEqual(calls.map(({ key, value }) => ({ key, value })), [{ key: "date", value: "1812-12-25" }]);
   assert.deepEqual(renders, [true]);
 });
@@ -125,8 +124,9 @@ test("Timeline — date inchangée ne rerend pas", async () => {
   harness.view.render = async (force) => renders.push(force);
   const container = await render(harness);
   const dateContainer = findFirst(container, (element) => element.classes.has("feuillets-timeline-date"));
-  await findFirst(dateContainer, (element) => element.classes.has("feuillets-timeline-date-display")).trigger("click");
-  await findFirst(dateContainer, (element) => element.tag === "textarea").parentNode.trigger("focusout");
+  const input = findFirst(dateContainer, (element) => element.classes.has("feuillets-timeline-date-display"));
+  await input.trigger("focus");
+  await input.trigger("blur");
   assert.deepEqual(renders, []);
 });
 

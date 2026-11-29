@@ -1,5 +1,5 @@
 import type { TFile } from "obsidian";
-import { parseIsoDate, parseNaturalDate, formatNaturalDate, normalizeDateInput } from "./natural-date.js";
+import { parseIsoDate, parseNumericDate, parseNaturalDate, formatNaturalDate, normalizeDateInput } from "./natural-date.js";
 
 /** Retire la syntaxe Markdown d'un extrait pour un APERÇU en texte propre
  * (cartes, binder) — on garde le texte lisible, on enlève seulement les
@@ -214,8 +214,8 @@ export function parseStoryDate(
     };
   }
 
-  // 2) Repli : date naturelle.
-  const natural = parseNaturalDate(str);
+  // 2) Repli : date numérique régionale ou date naturelle (moteur partagé).
+  const natural = parseNumericDate(str) ?? parseNaturalDate(str);
   if (natural) {
     const mo = natural.precision === "year" ? 0 : natural.month;
     const d = natural.precision === "day" ? natural.day : 0;

@@ -1,4 +1,4 @@
-import { calendarDayKey, datePrecisionBounds, readDocumentDate } from "../utils/document-date.js";
+import { calendarDayKey, datePrecisionBounds, normalizeDocumentDateInput, readDocumentDate } from "../utils/document-date.js";
 import { dateLocale, daysInMonth } from "../utils/natural-date.js";
 
 export const RELATIVE_SHEET_DATES = [
@@ -10,21 +10,23 @@ export type SheetDateFilter =
   | { kind: typeof SHEET_DATE_PRESETS[number] }
   | { kind: "custom"; from: string; to: string };
 
-export function customSheetDateBounds(from: string, to: string): [number, number] | null {
+export function customSheetDateBounds(from: string, to: string, locale?: string): [number, number] | null {
   if (!from && !to) return null;
-  const start = readDocumentDate(from);
-  const end = readDocumentDate(to);
+  const start = readDocumentDate(from, locale);
+  const end = readDocumentDate(to, locale);
   if ((from && start.kind !== "valid") || (to && end.kind !== "valid")) return null;
   const first = start.kind === "valid" ? datePrecisionBounds(start.value)[0] : -Infinity;
   const last = end.kind === "valid" ? datePrecisionBounds(end.value)[1] : Infinity;
   return first <= last ? [first, last] : null;
 }
 
-export function normalizeSheetDateFilter(filter: SheetDateFilter | undefined): SheetDateFilter | undefined {
+export function normalizeSheetDateFilter(filter: SheetDateFilter | undefined, locale?: string): SheetDateFilter | undefined {
   if (!filter) return undefined;
   if (filter.kind === "custom") {
-    const from = typeof filter.from === "string" ? filter.from.trim() : "";
-    const to = typeof filter.to === "string" ? filter.to.trim() : "";
+    const rawFrom = typeof filter.from === "string" ? filter.from.trim() : "";
+    const rawTo = typeof filter.to === "string" ? filter.to.trim() : "";
+    const from = locale ? normalizeDocumentDateInput(rawFrom, locale) : rawFrom;
+    const to = locale ? normalizeDocumentDateInput(rawTo, locale) : rawTo;
     return customSheetDateBounds(from, to) ? { kind: "custom", from, to } : undefined;
   }
   return SHEET_DATE_PRESETS.includes(filter.kind) ? { kind: filter.kind } : undefined;

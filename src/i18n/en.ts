@@ -244,6 +244,7 @@ export const en = {
   "sheetFilters.date.invalidPeriod": "Enter a valid period with a start on or before its end.",
   "documentDate.pickDate": "Choose a date",
   "documentDate.optionalTime": "Optional time",
+  "documentDate.clearTime": "Clear time",
   "sheetFilters.progress": "Progress",
   "sheetFilters.allTags": "All tags",
   "sheetFilters.customStatus": "{status} (custom)",

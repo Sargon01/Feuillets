@@ -81,6 +81,90 @@ export function splitFrontmatter(content: string): { frontmatter: string; body: 
   return { frontmatter: match[0], body: content.slice(match[0].length) };
 }
 
+interface PendingFrontmatterEntry {
+  cacheRef: unknown;
+  patches: Map<string, { value: unknown; isEmpty: boolean }>;
+}
+
+const pendingFrontmatterByApp = new WeakMap<App, Map<string, PendingFrontmatterEntry>>();
+const writeQueueByApp = new WeakMap<App, Map<string, Promise<void>>>();
+
+function pendingEntryFor(app: App, file: TFile): PendingFrontmatterEntry | undefined {
+  const byPath = pendingFrontmatterByApp.get(app);
+  if (!byPath) return undefined;
+  const entry = byPath.get(file.path);
+  if (!entry) return undefined;
+  const currentCache = app.metadataCache.getFileCache(file);
+  if (currentCache !== entry.cacheRef) {
+    byPath.delete(file.path);
+    return undefined;
+  }
+  return entry;
+}
+
+function recordPendingFrontmatterPatch(
+  app: App,
+  file: TFile,
+  targetKey: string,
+  value: unknown,
+  isEmpty: boolean,
+): void {
+  const currentCache = app.metadataCache.getFileCache(file);
+  const currentFm = (currentCache?.frontmatter ?? {}) as Record<string, unknown>;
+  const alreadySynced = isEmpty
+    ? !(targetKey in currentFm)
+    : currentFm[targetKey] === value;
+
+  let byPath = pendingFrontmatterByApp.get(app);
+  if (!byPath) {
+    byPath = new Map();
+    pendingFrontmatterByApp.set(app, byPath);
+  }
+  const existing = byPath.get(file.path);
+  if (alreadySynced) {
+    if (existing && existing.cacheRef === currentCache) {
+      existing.patches.delete(targetKey);
+      if (existing.patches.size === 0) byPath.delete(file.path);
+    }
+    return;
+  }
+  const entry: PendingFrontmatterEntry = existing && existing.cacheRef === currentCache
+    ? existing
+    : { cacheRef: currentCache, patches: new Map() };
+  entry.patches.set(targetKey, { value, isEmpty });
+  byPath.set(file.path, entry);
+}
+
+function applyPendingFrontmatter(
+  app: App,
+  file: TFile,
+  fm: Record<string, unknown> | null | undefined,
+): Record<string, unknown> {
+  const base = fm ? { ...fm } : {};
+  const entry = pendingEntryFor(app, file);
+  if (!entry) return base;
+  for (const [key, patch] of entry.patches) {
+    if (patch.isEmpty) delete base[key];
+    else base[key] = patch.value;
+  }
+  return base;
+}
+
+function serializeFrontmatterWrite(app: App, path: string, task: () => Promise<void>): Promise<void> {
+  let queues = writeQueueByApp.get(app);
+  if (!queues) {
+    queues = new Map();
+    writeQueueByApp.set(app, queues);
+  }
+  const previous = queues.get(path) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(task);
+  const tracked = next.finally(() => {
+    if (queues?.get(path) === tracked) queues.delete(path);
+  });
+  queues.set(path, tracked);
+  return next;
+}
+
 /** Frontmatter RAW d'un feuillet : exactement ce qui est physiquement dans
  * le fichier — aucune projection, aucun alias, aucun mapping de projet.
  * Copie superficielle systématique (jamais l'objet vivant de MetadataCache)
@@ -92,8 +176,7 @@ export function splitFrontmatter(content: string): { frontmatter: string; body: 
 export function rawFrontmatterOf(app: App, file: TFile | null | undefined): Record<string, unknown> {
   if (!file || !file.path) return {};
   const cache = app.metadataCache.getFileCache(file);
-  const fm = cache && cache.frontmatter;
-  return fm ? { ...(fm as Record<string, unknown>) } : {};
+  return applyPendingFrontmatter(app, file, cache?.frontmatter);
 }
 
 /** Chemin du dossier racine du projet actif, tel que stocké tel quel dans
@@ -197,7 +280,10 @@ function resolveMappableField(
 export function fmOf(app: App, file: TFile | null | undefined, settings?: FeuilletsSettings | null): SceneFrontmatter {
   if (!file || !file.path) return {};
   const cache = app.metadataCache.getFileCache(file);
-  const raw = (cache && cache.frontmatter) as SceneFrontmatter || {};
+  const cachedFm = cache?.frontmatter;
+  const raw: SceneFrontmatter = pendingEntryFor(app, file)
+    ? applyPendingFrontmatter(app, file, cachedFm)
+    : (cachedFm || {});
   const aliased = withLegacyFieldAliases(raw);
   if (!settings || !fileInActiveProjectScope(settings, file)) return aliased;
 
@@ -231,18 +317,21 @@ export async function writeLogicalFrontmatterField(
   field: MappableFrontmatterField,
   value: unknown,
 ): Promise<void> {
-  const raw = rawFrontmatterOf(app, file);
-  const inScope = fileInActiveProjectScope(settings, file);
-  const mapped = inScope ? activeMetaFor(settings)?.propertyMap?.[field] : undefined;
+  await serializeFrontmatterWrite(app, file.path, async () => {
+    const raw = rawFrontmatterOf(app, file);
+    const inScope = fileInActiveProjectScope(settings, file);
+    const mapped = inScope ? activeMetaFor(settings)?.propertyMap?.[field] : undefined;
 
-  const targetKey = mapped || findExistingLogicalKey(raw, field) || field;
+    const targetKey = mapped || findExistingLogicalKey(raw, field) || field;
 
-  const isEmpty =
-    value === "" || value === null || value === undefined ||
-    (Array.isArray(value) && value.length === 0);
-  await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-    if (isEmpty) delete fm[targetKey];
-    else fm[targetKey] = value;
+    const isEmpty =
+      value === "" || value === null || value === undefined ||
+      (Array.isArray(value) && value.length === 0);
+    await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+      if (isEmpty) delete fm[targetKey];
+      else fm[targetKey] = value;
+    });
+    recordPendingFrontmatterPatch(app, file, targetKey, value, isEmpty);
   });
 }
 

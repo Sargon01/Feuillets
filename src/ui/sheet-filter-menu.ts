@@ -1,6 +1,6 @@
 import { SHEET_DATE_PRESETS, normalizeSheetDateFilter, type SheetDateFilter } from "../services/sheet-date-filter.js";
 import { Modal, Notice, Setting, Menu, Platform, type App, type MenuItem } from "obsidian";
-import { t } from "../i18n/index.js";
+import { getLocale, t } from "../i18n/index.js";
 import {
   filterNameKey, missingSheetFilterValues, sameSheetFilters, type SheetFilterOptions,
 } from "../services/sheet-filters.js";
@@ -194,7 +194,7 @@ class CustomSheetDateModal extends Modal {
     buttons.createEl("button", { text: t("sheetFilters.date.apply"), type: "submit", cls: "mod-cta" });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      const filter = normalizeSheetDateFilter({ kind: "custom", from: from.value, to: to.value });
+      const filter = normalizeSheetDateFilter({ kind: "custom", from: from.value, to: to.value }, getLocale());
       if (!filter) {
         new Notice(t("sheetFilters.date.invalidPeriod"));
         return;

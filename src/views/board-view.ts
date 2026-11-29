@@ -39,7 +39,11 @@ import {
 } from "../services/project-taxonomy.js";
 import { activeSheetFilters, bindProjectSheetFilters, matchesSheetLabel, matchesSheetStatus, normalizeSheetFilters, projectSheetStatusValue } from "../services/sheet-filters.js";
 import { addDateFilterMenu, addFilterCategory, addFilterValues, addSheetFilterActions, addSheetFilterMenu, filterValues, progressFilterValues } from "../ui/sheet-filter-menu.js";
-import { createDocumentDateEditor } from "../ui/document-date-editor.js";
+import {
+  closeDocumentDatePopoversIn,
+  createDocumentDateEditor,
+  hasOpenDocumentDatePopoverIn,
+} from "../ui/document-date-editor.js";
 import { sheetDateMatcher } from "../services/sheet-date-filter.js";
 import { toValue } from "../utils/scene-fields.js";
 import { workspaceLabels, workspaceStatuses } from "../services/folder-workspaces.js";
@@ -100,7 +104,8 @@ type AppWithCommands = {
 /** @param el */
 function isInputFocused(el: HTMLElement): boolean {
   const active = document.activeElement;
-  return !!active && el.contains(active) && ["TEXTAREA", "INPUT"].includes(active.tagName);
+  if (active && el.contains(active) && ["TEXTAREA", "INPUT"].includes(active.tagName)) return true;
+  return hasOpenDocumentDatePopoverIn(el);
 }
 
 function getFilsList(fm: Record<string, unknown>): string[] {
@@ -406,6 +411,7 @@ export class BoardView extends BaseFeuilletsView {
     const container = this.contentEl;
     if (!force && isInputFocused(container)) return;
     const gen = (this._renderGen = (this._renderGen || 0) + 1);
+    closeDocumentDatePopoversIn(container);
     container.empty();
     container.addClass("feuillets-board-container");
 
@@ -1315,13 +1321,28 @@ export class BoardView extends BaseFeuilletsView {
     walk(root, 0);
   }
 
+  private needsRenderAfterDateEdit(): boolean {
+    if (this.outlineSortColumn === "date") return true;
+    const settings = this.plugin.settings;
+    const active = activeSheetFilters(settings, settings.projectFolder ?? "", "board");
+    return Boolean(active.date);
+  }
+
   makeClickToEditFmArea(parent: HTMLElement, file: TFile, key: string, placeholder: string, maxLines = 6, afterSave?: () => void | Promise<void>): HTMLElement {
     const fm = this.fm(file);
     if (key === "date") {
       return createDocumentDateEditor(parent, fm.date, async (raw) => {
         await this.setFm(file, "date", raw);
-        await this.render(true);
-      }, { cls: "feuillets-flat-text-cell", placeholder, maxLines });
+      }, {
+        cls: "feuillets-flat-text-cell",
+        placeholder,
+        maxLines,
+        showTrigger: false,
+        onAfterValidate: async () => {
+          await afterSave?.();
+          if (this.needsRenderAfterDateEdit()) await this.render(true);
+        },
+      });
     }
     const val = toValue(fm[key]);
     /* Texte affiché par la cellule : valeur brute si non vide, sinon
