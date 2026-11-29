@@ -191,6 +191,39 @@ function markdownView(file) {
   return view;
 }
 
+test("le menu natif de rédaction bascule les caractères invisibles une fois et ignore l’aperçu", async () => {
+  const { plugin, handlers } = editorMenuHarness();
+  const view = markdownView(new TFile("Projet/Manuscrit/A.md"));
+  let focus = 0;
+  const editor = { focus: () => { focus++; } };
+  const changes = [];
+  plugin.setShowFormattingMarks = async (value) => {
+    changes.push(value);
+    plugin.settings.showFormattingMarks = value;
+  };
+  plugin.registerFormattingMarksContextMenu();
+  assert.equal(handlers["editor-menu"].length, 1);
+  const handle = handlers["editor-menu"][0];
+  view.getMode = () => "preview";
+  const preview = new Menu();
+  handle(preview, editor, view);
+  assert.equal(preview.items.length, 0);
+  view.getMode = () => "source";
+  const outside = markdownView(new TFile("Autre/Fichier.md"));
+  outside.getMode = () => "source";
+  const outsideMenu = new Menu();
+  handle(outsideMenu, editor, outside);
+  assert.equal(outsideMenu.items.length, 0);
+  for (const key of ["editorMenu.showFormattingMarks", "editorMenu.hideFormattingMarks"]) {
+    const menu = new Menu();
+    handle(menu, editor, view);
+    assert.deepEqual(menu.items.map((item) => item.title), [t(key)]);
+    await menu.items[0].callback();
+  }
+  assert.deepEqual(changes, [true, false]);
+  assert.equal(focus, 2);
+});
+
 function fakeEditor(content, selStart, selEnd, cursorOffset = null) {
   return {
     getValue: () => content,

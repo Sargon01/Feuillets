@@ -1732,6 +1732,8 @@ export const fr = {
   "editorMenu.annotation.comment": "Ajouter / modifier un commentaire…",
   "editorMenu.captureIdea": "Noter une idée",
   "editorMenu.reorderParagraphs": "Réorganiser le texte",
+  "editorMenu.showFormattingMarks": "Afficher les caractères invisibles",
+  "editorMenu.hideFormattingMarks": "Masquer les caractères invisibles",
   "editorMenu.reorderMode.label": "Réorganisation",
   "editorMenu.reorderMode.hint": "· Échap pour quitter",
   "editorMenu.addImageCaption": "Ajouter une légende…",

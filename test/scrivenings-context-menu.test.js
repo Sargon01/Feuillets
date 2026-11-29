@@ -87,7 +87,7 @@ function makeFixture({ selection = { from: 0, to: 0, empty: true }, reorderActiv
 
 /* --- §56 — menu exact ------------------------------------------------------- */
 
-test("§56 — menu Continu : Couper/Copier/Coller, Note de bas de page, Annotation, Noter une idée, Réorganiser le texte — rien d'autre", () => {
+test("menu Continu : presse-papiers, notes, réorganisation et caractères invisibles", () => {
   const { plugin } = harness();
   const { view } = makeFixture();
   plugin.showScriveningsContextMenu(view, { clientX: 0, clientY: 0 });
@@ -104,7 +104,24 @@ test("§56 — menu Continu : Couper/Copier/Coller, Note de bas de page, Annotat
     t("editorMenu.captureIdea"),
     "---",
     t("editorMenu.reorderParagraphs"),
+    t("editorMenu.showFormattingMarks"),
   ]);
+});
+
+test("le menu Continu masque les caractères visibles sans transaction de sélection ou de texte", async () => {
+  const { plugin } = harness();
+  const { view, dispatched, editorView } = makeFixture({ selection: { from: 1, to: 4, empty: false } });
+  let focused = 0;
+  editorView.focus = () => { focused++; };
+  plugin.settings.showFormattingMarks = true;
+  plugin.setShowFormattingMarks = async (value) => { plugin.settings.showFormattingMarks = value; };
+  plugin.showScriveningsContextMenu(view, { clientX: 0, clientY: 0 });
+  const items = Menu.lastShown.items.filter((item) => item.title === t("editorMenu.hideFormattingMarks"));
+  assert.equal(items.length, 1);
+  await items[0].callback();
+  assert.equal(plugin.settings.showFormattingMarks, false);
+  assert.equal(focused, 1);
+  assert.equal(dispatched.length, 0);
 });
 
 /* --- §46 — jamais d'action structurelle ------------------------------------- */

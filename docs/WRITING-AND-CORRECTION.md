@@ -77,4 +77,4 @@ In **Journal**, expand sheet groups in Binder order and page through earlier int
 
 History lets you inspect successive steps; it is neither a guaranteed backup nor automatic restoration. **Manual snapshots** provide reference points and passage restoration; **manuscript versions** explore another editorial direction; **ZIP backups** protect against file loss. See the [history guide](REWRITE-HISTORY.md) for recovery limits.
 
-In **Interface → Appearance**, **Show formatting marks**, or the **Show/hide formatting marks** command, displays spaces, tabs and paragraph-end marks in Markdown and Continuous editors. This optional display changes neither Markdown text nor Preview.
+In a Markdown or Continuous editor, use **Show invisible characters** or **Hide invisible characters** in the editor context menu. The same preference is available in **Interface → Appearance** and in the command palette. It applies to writing editors immediately and survives a restart. Preview stays free of marks and the Markdown text is preserved.

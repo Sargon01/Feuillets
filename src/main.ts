@@ -873,6 +873,7 @@ class FeuilletsPlugin extends Plugin {
     this.registerAnnotationContextMenu();
     this.registerParagraphReorderCommand();
     this.registerParagraphReorderContextMenu();
+    this.registerFormattingMarksContextMenu();
     this.registerAnnotationHighlightSync();
     this.registerNativeReviewHighlightSync();
     this.registerNativeReviewContextMenu();
@@ -2909,6 +2910,25 @@ class FeuilletsPlugin extends Plugin {
     );
   }
 
+  registerFormattingMarksContextMenu(): void {
+    this.registerEvent(this.app.workspace.on("editor-menu", (menu, editor, view) => {
+      if (!(view instanceof MarkdownView) || view.getMode() !== "source" || view.file?.extension !== "md") return;
+      if (!isFileInsideKnownProject(this.app, this.settings, view.file)) return;
+      this.addFormattingMarksMenuItem(menu, () => editor.focus());
+    }));
+  }
+
+  addFormattingMarksMenuItem(menu: Menu, focus: () => void): void {
+    menu.addItem((item) => item
+      .setTitle(t(this.settings.showFormattingMarks ? "editorMenu.hideFormattingMarks" : "editorMenu.showFormattingMarks"))
+      .setIcon("pilcrow")
+      .onClick(async () => {
+        focus();
+        await this.setShowFormattingMarks(!this.settings.showFormattingMarks);
+        this.formattingMarksSettingTab?.update();
+      }));
+  }
+
   /** Wrapper mince — voir `AnnotationEditorController#createAnnotationFromSelection`
    * (verrou anti-doublon §16-17 y compris). Conservé sur le plugin :
    * commande palette (`registerAnnotationCommands`) et tests ciblés. Le
@@ -3478,7 +3498,7 @@ class FeuilletsPlugin extends Plugin {
    * CETTE méthode — jamais de tentative de modifier le menu natif lui-même
    * (§3, §48). Grammaire EXACTE (§2, §46) : Couper/Copier/Coller, puis Note
    * de bas de page / Annotation / Noter une idée, puis Réorganiser le texte
-   * — JAMAIS Scinder/Dupliquer/Déplacer ni aucune autre action structurelle
+   * puis la bascule des caractères invisibles. Aucune action structurelle
    * ou de gestion Binder : Continu reste un espace d'ÉCRITURE. */
   showScriveningsContextMenu(view: ScriveningsView, event: MouseEvent): void {
     const context = view.resolveEditorContext(event.clientX, event.clientY);
@@ -3526,6 +3546,7 @@ class FeuilletsPlugin extends Plugin {
       item.setChecked(active);
       item.onClick(() => toggleParagraphReorderMode(editorView as unknown as ParagraphReorderViewLike));
     });
+    this.addFormattingMarksMenuItem(menu, () => editorView.focus());
 
     menu.showAtMouseEvent(event);
   }
