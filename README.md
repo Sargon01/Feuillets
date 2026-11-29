@@ -133,6 +133,8 @@ See [Binder and navigation](docs/BINDER-AND-NAVIGATION.md).
 
 **Continuous** mode assembles a file, folder, selection or project into **one continuous editor**. Sheet boundaries remain visible and protected; edits are redistributed to the corresponding source Markdown file.
 
+It can also filter the active scope (status, label, POV, progress, tag, relative or custom date periods, and saved filters) and display sheets in three orders: **Binder order** (default), **Chronological (oldest first)**, or **Chronological (newest first)**. Reordering is display-only: it never alters Binder order, files on disk, or export compilation order. A filtered or date-sorted selection can also be opened directly in Continuous mode from the **Outline**.
+
 It also supports **Reorder text** within each sheet: paragraphs or fragments contained in one paragraph can be moved, but never across a sheet boundary.
 
 No composite manuscript is created on disk and no batch of Obsidian tabs is opened. Continuous and Preview can stay synchronized on the same scope.

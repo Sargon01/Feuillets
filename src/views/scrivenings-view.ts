@@ -1,6 +1,6 @@
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { ItemView, MarkdownView, Notice, TFile, TFolder, normalizePath, type App, type WorkspaceLeaf } from "obsidian";
+import { ItemView, MarkdownView, Menu, Notice, Platform, TFile, TFolder, normalizePath, setIcon, type App, type MenuItem, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { VIEW_SCRIVENINGS } from "../constants.js";
 import {
   createCitekeyTriggerExtension,
@@ -8,7 +8,7 @@ import {
   type CitekeyTriggerRange,
   type CitekeyTriggerType,
 } from "../utils/cm-citekey-trigger.js";
-import { resolveCompileScopeFiles, createSelectionScope, createFileScope, type CompileScope } from "../services/compile-scope.js";
+import { compileScopesEqual, createSelectionScope, createFileScope, createProjectScope, type CompileScope } from "../services/compile-scope.js";
 import {
   applyCompositeChanges,
   compositeOffsetToLocation,
@@ -21,8 +21,9 @@ import {
   type ScriveningsEditResult,
   type ScriveningsSegment,
 } from "../services/scrivenings-document.js";
-import { shortTitleFor, splitFrontmatter } from "../services/frontmatter.js";
-import { roleOfFile } from "../services/folder-structure.js";
+import { fmOf, shortTitleFor, splitFrontmatter } from "../services/frontmatter.js";
+import { getProjectFolder, roleOfFile } from "../services/folder-structure.js";
+import { ensureDraftsFolder, nextAvailableDraftPath } from "../services/project-drafts.js";
 import { buildScriveningsRangeClipboardText } from "../services/scrivenings-clipboard-source.js";
 import { createScriveningsCopyExtension, createScriveningsEnterTypographyExtension, createScriveningsExtensions, scriveningsBoundariesField, scriveningsChangeListener, setScriveningsDecorations } from "../utils/cm-scrivenings.js";
 import { scriveningsParagraphEndLookup, type ScriveningsImageResolver } from "../utils/cm-scrivenings-markdown.js";
@@ -56,11 +57,44 @@ import {
   type AnchorRect,
 } from "../utils/cm-annotation-highlighter.js";
 import { loadAnnotations, annotationsForFile, resolveAnnotation, toManuscriptRelativePath } from "../services/annotations.js";
-import { t } from "../i18n/index.js";
+import { getLocale, t } from "../i18n/index.js";
 import type { TextAnalysisProvider } from "../api/text-analysis.js";
 import { ScriveningsGrammarChecker } from "../utils/cm-scrivenings-grammar.js";
 import { ScriveningsSegmentEditorAdapter, offsetToLineCol } from "../utils/scrivenings-editor-adapter.js";
 import { createCrossReferenceExtension, notifyCrossReferenceEditors, CROSS_REFERENCE_DEBOUNCE_MS } from "../utils/cm-cross-references.js";
+import {
+  formatContinuFilterSummary,
+  hasActiveContinuFilter,
+  readContinuPreferences,
+  resolveContinuDisplayFiles,
+  restoreContinuScope,
+  type ContinuPreferences,
+  writeContinuFilter,
+  writeContinuOrder,
+  writeContinuSavedFilters,
+  type ResolvedContinuDisplay,
+} from "../services/scrivenings-view-state.js";
+import {
+  addDateFilterMenu,
+  addFilterCategory,
+  addFilterValues,
+  addSheetFilterActions,
+  addSheetFilterMenu,
+  filterValues,
+  progressFilterValues,
+} from "../ui/sheet-filter-menu.js";
+import { normalizeSheetFilters, projectSheetFilterState, projectSheetStatusValue, sameSheetFilters } from "../services/sheet-filters.js";
+import {
+  canonicalStatusValue,
+  displayStatusValue,
+  labelFilterOptions,
+  statusFilterOptions,
+} from "../services/project-taxonomy.js";
+import { workspaceLabels, workspaceStatuses } from "../services/folder-workspaces.js";
+import { toValue } from "../utils/scene-fields.js";
+import { povOf } from "../utils/arc-fields.js";
+import { TextPromptModal } from "../ui/basic-modals.js";
+import { isRelativeSheetDate } from "../services/sheet-date-filter.js";
 
 /**
  * ScriveningsView — LOT 1 (cœur technique uniquement).
@@ -186,6 +220,10 @@ export type ScriveningsViewPlugin = {
     triggerType?: CitekeyTriggerType,
   ) => Promise<void>;
   readCrossReferenceContent?: (file: TFile) => Promise<string>;
+  saveSettings?: () => Promise<void>;
+  fmOf?: (file: TFile) => SceneFrontmatter;
+  labelsOf?: (file: TFile) => string[];
+  tagsOf?: (file: TFile) => string[];
 };
 
 /** LOT 1.4 (§7) : contexte résolu d'un clic droit dans Continu — le segment
@@ -210,6 +248,8 @@ export interface ScriveningsSessionDeps {
   cancelTimeout?: (id: number) => void;
   /** Par défaut : `new Notice(message)`. */
   notify?: (message: string) => void;
+  /** Appelé lorsqu'un flush() termine avec 0 fichier dirty restant. */
+  onFlushed?: () => void;
 }
 
 /**
@@ -228,6 +268,7 @@ export class ScriveningsSession {
   private readonly scheduleTimeout: (cb: () => void, ms: number) => number;
   private readonly cancelTimeout: (id: number) => void;
   private readonly notify: (message: string) => void;
+  private readonly onFlushed?: () => void;
 
   /** Dernier corps connu ACTUELLEMENT sur disque pour chaque chemin — la
    * référence contre laquelle `resolveScriveningsWrite` détecte une
@@ -236,6 +277,7 @@ export class ScriveningsSession {
   private readonly savedBodies = new Map<string, string>();
   private readonly dirtyPaths = new Set<string>();
   private saveTimer: number | null = null;
+  private writeQueue: Promise<void> = Promise.resolve();
 
   constructor(deps: ScriveningsSessionDeps) {
     this.app = deps.app;
@@ -244,6 +286,7 @@ export class ScriveningsSession {
     this.scheduleTimeout = deps.scheduleTimeout ?? ((cb, ms) => window.setTimeout(cb, ms));
     this.cancelTimeout = deps.cancelTimeout ?? ((id) => window.clearTimeout(id));
     this.notify = deps.notify ?? ((message) => new Notice(message));
+    this.onFlushed = deps.onFlushed;
   }
 
   get dirtyCount(): number {
@@ -298,7 +341,7 @@ export class ScriveningsSession {
     this.cancelScheduledSave();
     this.saveTimer = this.scheduleTimeout(() => {
       this.saveTimer = null;
-      void this.flush();
+      void this.flush().catch((error: unknown) => console.error("Feuillets: Continu autosave failed", error));
     }, this.debounceMs);
   }
 
@@ -320,8 +363,14 @@ export class ScriveningsSession {
    * fermeture, changement de scope) retente — jamais de modification locale
    * non sauvegardée qui deviendrait silencieusement « clean ».
    */
-  async flush(): Promise<void> {
+  flush(): Promise<void> {
     this.cancelScheduledSave();
+    const run = this.writeQueue.then(() => this.flushDirtyPaths());
+    this.writeQueue = run.catch(() => {});
+    return run;
+  }
+
+  private async flushDirtyPaths(): Promise<void> {
     if (!this.document || this.dirtyPaths.size === 0) return;
 
     // Copie du lot à traiter : un segment ré-édité PENDANT ce flush (donc
@@ -337,6 +386,9 @@ export class ScriveningsSession {
         continue;
       }
       await this.saveSegment(segment);
+    }
+    if (this.dirtyPaths.size === 0) {
+      this.onFlushed?.();
     }
   }
 
@@ -368,7 +420,9 @@ export class ScriveningsSession {
     }
 
     this.savedBodies.set(segment.path, segment.body);
-    this.dirtyPaths.delete(segment.path);
+    if (this.document?.segments.find((item) => item.path === segment.path)?.body === segment.body) {
+      this.dirtyPaths.delete(segment.path);
+    }
   }
 
   /** Annule tout minuteur en attente, sans écrire — utilisé quand la vue se
@@ -386,7 +440,7 @@ interface EditorStateInstance {
      §9) et par ScriveningsSegmentEditorAdapter — jamais un second système de
      sélection : `main` est le SEUL curseur/plage réellement pertinent, une
      multi-sélection composite n'existe pas dans Continu. */
-  readonly selection: { readonly main: { readonly from: number; readonly to: number; readonly empty: boolean; readonly head?: number } };
+  readonly selection: { readonly main: { readonly from: number; readonly to: number; readonly empty: boolean; readonly anchor?: number; readonly head?: number } };
   /* API PUBLIQUE CodeMirror — lit un StateField, ici uniquement
      `paragraphReorderModeField` (main.ts#showScriveningsContextMenu, pour
      cocher l'entrée « Réorganiser le texte » selon l'état déjà actif). */
@@ -398,6 +452,7 @@ interface EditorStateStatic {
 interface EditorViewInstance {
   readonly state: EditorStateInstance;
   readonly visibleRanges: readonly { from: number; to: number }[];
+  readonly hasFocus?: boolean;
   /* `selection` : LOT « clic Preview → Continu » (focusSourcePosition) —
      un simple `{ anchor, head? }` reste une `TransactionSpec.selection`
      valide en CodeMirror 6 réel, sans jamais construire d'`EditorSelection`
@@ -472,6 +527,12 @@ export function resolveCitekeySegment(
   return segment;
 }
 
+interface ContinuDisplayChange {
+  order?: ContinuOrder;
+  criteria?: Partial<SheetFilterCriteria>;
+  replaceCriteria?: boolean;
+}
+
 export class ScriveningsView extends ItemView {
   private readonly plugin: ScriveningsViewPlugin;
   private readonly session: ScriveningsSession;
@@ -491,12 +552,21 @@ export class ScriveningsView extends ItemView {
    * leur ordre d'arrivée — jamais de course entre plusieurs openScope()
    * concurrents (§4 du lot 2B.2). */
   private mutationQueue: Promise<unknown> = Promise.resolve();
+  private filterActionEl: HTMLElement | null = null;
+  private orderActionEl: HTMLElement | null = null;
+  private lastDisplay: ResolvedContinuDisplay | null = null;
+  private pendingMetadataRefresh = false;
+  private metadataRefreshQueued = false;
+  private metadataRevision = 0;
+  private closing = false;
 
   constructor(leaf: WorkspaceLeaf, plugin: ScriveningsViewPlugin) {
     super(leaf);
     this.plugin = plugin;
-    this.session = new ScriveningsSession({ app: plugin.app,
+    this.session = new ScriveningsSession({
+      app: plugin.app,
       observeRewrite: (file, before, after) => plugin.rewriteHistory?.observe(file, before, after, "continu"),
+      onFlushed: () => this.handleSessionFlushed(),
     });
     this.grammarChecker = new ScriveningsGrammarChecker({
       host: plugin,
@@ -574,15 +644,82 @@ export class ScriveningsView extends ItemView {
   }
 
   async onOpen(): Promise<void> {
-    this.contentEl.empty();
-    this.contentEl.addClass("feuillets-scrivenings-container");
+    this.contentEl?.empty();
+    this.contentEl?.addClass("feuillets-scrivenings-container");
+    if (typeof this.addAction === "function") {
+      this.filterActionEl = this.addAction("list-filter", t("scrivenings.filter.tooltip"), (event) => this.openFilterMenu(event));
+      this.orderActionEl = this.addAction("arrow-up-down", t("scrivenings.order.tooltip"), (event) => this.openOrderMenu(event));
+      this.updateHeaderActions();
+    }
+    if (typeof this.registerEvent === "function" && typeof this.app?.metadataCache?.on === "function") {
+      this.registerEvent(this.app.metadataCache.on("changed", (file) => this.handleMetadataChanged(file)));
+      this.registerEvent(this.app.metadataCache.on("deleted", (file) => this.handleMetadataChanged(file)));
+      this.registerEvent(this.app.metadataCache.on("resolved", () => {
+        this.metadataRevision++;
+        if (this.lastDisplay?.filterActive || this.lastDisplay?.orderActive) this.scheduleMetadataRefresh();
+      }));
+    }
+  }
+
+  getState(): Record<string, unknown> {
+    return { scope: this._compileScope };
+  }
+
+  async setState(state: unknown, result: ViewStateResult): Promise<void> {
+    await super.setState(state, result);
+    const scope = restoreContinuScope(this.plugin.app, this.plugin.settings, state);
+    if (scope) {
+      await this.openScope(scope).catch((error: unknown) => this.reportCompositionError(error));
+      return;
+    }
+    // Les dispositions antérieures ne stockaient aucun périmètre.
+    if (state && typeof state === "object" && "scope" in state) {
+      if (state.scope !== null) new Notice(t("scrivenings.displayError"));
+      return;
+    }
+    const project = getProjectFolder(this.plugin.app, this.plugin.settings);
+    if (project && !this._compileScope) {
+      await this.openScope(createProjectScope(project.path)).catch((error: unknown) => this.reportCompositionError(error));
+    }
   }
 
   async onClose(): Promise<void> {
-    await this.session.flush();
-    for (const segment of this.session.document?.segments ?? []) await this.plugin.rewriteHistory?.close(segment.file);
-    this.session.destroy();
-    this.destroyEditor();
+    this.closing = true;
+    this.pendingMetadataRefresh = false;
+    try {
+      await this.session.flush();
+      if (this.session.dirtyCount) await this.recoverClosingEdits();
+      for (const segment of this.session.document?.segments ?? []) await this.plugin.rewriteHistory?.close(segment.file);
+    } catch (error) {
+      this.reportCompositionError(error);
+    } finally {
+      this.session.destroy();
+      this.destroyEditor();
+    }
+  }
+
+  private async recoverClosingEdits(): Promise<void> {
+    const app = this.plugin.app;
+    const root = this._compileScope && app.vault.getAbstractFileByPath(this._compileScope.projectRoot);
+    if (!(root instanceof TFolder)) throw new Error("Continu recovery project is unavailable");
+    // Obsidian can force the view to close. Preserve the local body in the
+    // project's existing drafts folder while leaving the conflicting source alone.
+    const folder = await ensureDraftsFolder(app, root);
+    for (const segment of this.session.document?.segments ?? []) {
+      if (!this.session.isDirty(segment.path)) continue;
+      const name = t("scrivenings.recoveredDraftName", { name: segment.file.basename });
+      const path = nextAvailableDraftPath(app, folder, name);
+      await app.vault.create(path, segment.frontmatter + segment.body);
+      new Notice(t("scrivenings.recoveredDraft", { path }));
+    }
+  }
+
+  onPaneMenu(menu: Menu, source: string): void {
+    const parentOnPaneMenu = (ItemView.prototype as { onPaneMenu?: (m: Menu, s: string) => void }).onPaneMenu;
+    if (typeof parentOnPaneMenu === "function") parentOnPaneMenu.call(this, menu, source);
+    if (!this._compileScope) return;
+    menu.addSeparator();
+    this.addDisplayMenuItems(menu);
   }
 
   /**
@@ -600,7 +737,49 @@ export class ScriveningsView extends ItemView {
     return this.session.dirtyCount === 0;
   }
 
+  get displayState(): ResolvedContinuDisplay | null {
+    return this.lastDisplay;
+  }
+
   /* ============================ Chargement =========================== */
+
+  private captureCursorLocation(): { path: string; anchorOffset: number; headOffset: number } | null {
+    const cm = this.cm;
+    const document = this.session.document;
+    if (!cm || !document) return null;
+    const selection = cm.state.selection.main;
+    const headPos = selection.head ?? selection.from;
+    const anchorPos = selection.anchor ?? selection.from;
+    const head = compositeOffsetToLocation(document, headPos);
+    if (!head) return null;
+    const anchor = compositeOffsetToLocation(document, anchorPos);
+    if (anchor && anchor.segment.path === head.segment.path) {
+      return { path: head.segment.path, anchorOffset: anchor.offset, headOffset: head.offset };
+    }
+    return { path: head.segment.path, anchorOffset: head.offset, headOffset: head.offset };
+  }
+
+  private restoreCursorLocation(
+    saved: { path: string; anchorOffset: number; headOffset: number } | null,
+    hadFocus: boolean,
+  ): void {
+    const cm = this.cm;
+    const document = this.session.document;
+    if (!cm || !document) return;
+    if (saved) {
+      const segment = document.segments.find((item) => item.path === saved.path);
+      if (segment) {
+        const clampedAnchor = Math.max(0, Math.min(segment.body.length, saved.anchorOffset));
+        const clampedHead = Math.max(0, Math.min(segment.body.length, saved.headOffset));
+        const anchor = locationToCompositeOffset(document, saved.path, clampedAnchor);
+        const head = locationToCompositeOffset(document, saved.path, clampedHead);
+        if (anchor !== null && head !== null) {
+          cm.dispatch({ selection: { anchor, head } });
+        }
+      }
+    }
+    if (hadFocus) cm.focus();
+  }
 
   /**
    * Ouvre un scope de compilation dans cette vue. Sauvegarde d'abord tout
@@ -616,58 +795,521 @@ export class ScriveningsView extends ItemView {
    * pas seulement à une recomposition manuelle — un seul chemin de code.
    *
    * POSITION DE LECTURE (§5) : l'ancre de défilement et l'ordre des anciens
-   * membres sont capturés AVANT flush()/destruction, puis restaurés après
+   * membres sont capturés juste avant de remplacer l'éditeur, puis restaurés après
    * montage — voir `nextScrollAnchorAfterRecomposition` ci-dessous. Aucune
    * transaction document n'est jamais produite pour cette restauration
    * (`scrollToAnchor`, utils/cm-scrivenings-scroll.ts).
    */
-  async openScope(scope: CompileScope): Promise<boolean> {
-    const previousAnchor = this.getScrollAnchor();
-    const previousOrder = this.session.document ? this.session.document.segments.map((s) => s.path) : [];
+  openScope(scope: CompileScope, display?: ContinuDisplayChange): Promise<boolean> {
+    return this.enqueueMutation(() => this.recomposeScope(scope, display));
+  }
 
-    await this.session.flush();
-    if (this.session.dirtyCount > 0) {
-      // Conflit ou erreur d'écriture pendant le flush : ne JAMAIS détruire
-      // l'éditeur vivant ni charger le nouveau scope — voir le commentaire
-      // ci-dessus. La notice de conflit/erreur a déjà été émise par
-      // ScriveningsSession.saveSegment() pendant flush().
-      return false;
+  private enqueueMutation(run: () => Promise<boolean>): Promise<boolean> {
+    const next = this.mutationQueue.then(() => this.closing ? false : run());
+    this.mutationQueue = next.catch(() => {});
+    return next;
+  }
+
+  private reportCompositionError(error: unknown): false {
+    console.error("Feuillets: Continu", error);
+    new Notice(t("scrivenings.displayError"));
+    return false;
+  }
+
+  private async recomposeScope(scope: CompileScope, change?: ContinuDisplayChange, metadataOnly = false): Promise<boolean> {
+    if (!(await this.flushPendingWrites()) || this.closing) return false;
+
+    const { app, settings } = this.plugin;
+    const prefs = readContinuPreferences(app, settings, scope);
+    const order = change?.order ?? prefs.order;
+    const criteria = change?.criteria
+      ? normalizeSheetFilters("continu", change.replaceCriteria ? change.criteria : { ...prefs.criteria, ...change.criteria })
+      : prefs.criteria;
+    const metadataRevision = this.metadataRevision;
+    const display = await this.resolveDisplay(scope, { order, criteria });
+    if (this.closing || this.session.dirtyCount > 0) return false;
+
+    const previous = this.lastDisplay;
+    if (metadataOnly && previous && previous.order === display.order
+      && sameSheetFilters("continu", previous.criteria, display.criteria)
+      && previous.files.length === display.files.length
+      && this.session.document?.segments.every((segment, index) => segment.path === display.files[index]?.path)
+      && previous.baseFiles.length === display.baseFiles.length
+      && previous.baseFiles.every((file, index) => file.path === display.baseFiles[index]?.path)) {
+      this.lastDisplay = display;
+      return true;
     }
 
-    this.destroyEditor();
+    const document = await loadScriveningsDocument(app, display.files);
+    if (this.closing || this.session.dirtyCount > 0) return false;
+    const previousSegments = this.session.document?.segments ?? [];
+    const nextPaths = new Set(display.files.map((file) => file.path));
+    for (const segment of previousSegments) {
+      if (!nextPaths.has(segment.path)) await this.plugin.rewriteHistory?.close(segment.file);
+    }
+    if (this.closing || this.session.dirtyCount > 0) return false;
 
-    const files = resolveCompileScopeFiles(this.plugin.app, this.plugin.settings, scope);
-    const document = await loadScriveningsDocument(this.plugin.app, files);
+    // Au début du document, un changement de tri doit montrer le nouveau premier feuillet.
+    const keepDocumentStart = change?.order !== undefined && order !== previous?.order
+      && this.cm?.scrollDOM?.scrollTop === 0;
+    const previousAnchor = keepDocumentStart ? null : this.getScrollAnchor();
+    const previousCursor = this.captureCursorLocation();
+    const hadFocus = Boolean(this.cm?.hasFocus);
+    const scopeChanged = !this._compileScope || !compileScopesEqual(this._compileScope, scope);
+    this.destroyEditor();
     this._compileScope = scope;
+    this.lastDisplay = display;
     this.session.load(document);
     this.wordCounts = computeScriveningsWordCounts(document);
-
+    this.updateHeaderActions();
     this.mountEditor();
+    this.restoreCursorLocation(previousCursor, hadFocus);
+    if (metadataRevision !== this.metadataRevision && (display.filterActive || display.orderActive)) this.scheduleMetadataRefresh();
 
-    const restoreTarget = nextScrollAnchorAfterRecomposition(previousAnchor, previousOrder, this.getMemberPaths());
-    if (restoreTarget) {
-      const apply = () => this.scrollToAnchor(restoreTarget.path, restoreTarget.progress);
+    if (scopeChanged) app.workspace?.requestSaveLayout?.();
+    if (change?.order !== undefined) writeContinuOrder(app, settings, scope, order);
+    if (change?.criteria) writeContinuFilter(app, settings, scope, criteria, true);
+    if (change) await this.plugin.saveSettings?.();
+
+    const restoreTarget = nextScrollAnchorAfterRecomposition(
+      previousAnchor, previousSegments.map((segment) => segment.path), this.getMemberPaths(),
+    );
+    if (restoreTarget && !this.closing) {
+      const editor = this.cm;
+      const apply = () => restoreTarget.block
+        ? this.scrollToAnchor(restoreTarget.path, restoreTarget.progress, restoreTarget.block)
+        : this.scrollToAnchor(restoreTarget.path, restoreTarget.progress);
       await apply();
-      window.requestAnimationFrame(() => {
-        void apply().catch((error: unknown) => {
-          console.error("Failed to restore Continu scroll position", error);
-        });
+      (this.contentEl?.ownerDocument?.defaultView ?? window).requestAnimationFrame(() => {
+        if (this.closing || this.cm !== editor || this.session.document !== document) return;
+        void apply().catch((error: unknown) => console.error("Failed to restore Continu scroll position", error));
       });
     }
 
-    void this.plugin.updateStatusBar?.();
+    void Promise.resolve(this.plugin.updateStatusBar?.()).catch((error: unknown) => console.error("Feuillets: Continu status", error));
     this.plugin.notifyReferenceContextChanged?.();
-    // LOT 3 — pont Continu → Preview : transmet ce MÊME scope, avec la MÊME
-    // ancre de restauration que celle que Continu vient d'appliquer — jamais
-    // une seconde logique next/previous côté Preview (voir
-    // nextScrollAnchorAfterRecomposition ci-dessus, seule source). Ne jamais
-    // attendre que Preview ait fini son rendu avant de rendre Continu
-    // utilisable : ni `await`, ni blocage du retour de cette méthode.
-    void this.plugin.syncExistingPreviewScope?.(scope, restoreTarget);
-    // LOT 1.4 (§36) : annotations déjà existantes du nouveau scope, visibles
-    // immédiatement — jamais après la première frappe seulement.
-    void this.refreshAnnotationHighlights();
+    // Le pont Aperçu et la compilation utilisent le périmètre de base.
+    if (scopeChanged || (!change && !metadataOnly)) {
+      void this.plugin.syncExistingPreviewScope?.(scope, restoreTarget)
+        .catch((error: unknown) => console.error("Feuillets: Continu preview", error));
+    }
+    void this.refreshAnnotationHighlights().catch((error: unknown) => console.error("Feuillets: Continu annotations", error));
     return true;
+  }
+
+  private resolveDisplay(scope: CompileScope, prefs: Pick<ContinuPreferences, "order" | "criteria">) {
+    const { app, settings } = this.plugin;
+    const activeRoot = settings.projectFolder;
+    const useActiveProject = activeRoot && (scope.projectRoot === activeRoot || scope.projectRoot.startsWith(activeRoot + "/"));
+    const scopedSettings = useActiveProject ? settings : { ...settings, projectFolder: scope.projectRoot };
+    return resolveContinuDisplayFiles(app, scopedSettings, scope, prefs, {
+      fmOf: useActiveProject ? this.plugin.fmOf?.bind(this.plugin) : undefined,
+      labelsOf: useActiveProject ? this.plugin.labelsOf?.bind(this.plugin) : undefined,
+      tagsOf: useActiveProject ? this.plugin.tagsOf?.bind(this.plugin) : undefined,
+    });
+  }
+
+  /* ================= Filtres & ordre chronologique ==================== */
+
+  private updateHeaderActions(): void {
+    const filterActive = Boolean(this.lastDisplay?.filterActive);
+    const orderActive = Boolean(this.lastDisplay?.orderActive);
+    this.filterActionEl?.toggleClass("feuillets-continu-action-active", filterActive);
+    this.orderActionEl?.toggleClass("feuillets-continu-action-active", orderActive);
+  }
+
+  private changeDisplay(change: ContinuDisplayChange): Promise<boolean> {
+    const scope = this._compileScope;
+    if (!scope) return Promise.resolve(false);
+    return this.enqueueMutation(async () => {
+      if (this._compileScope !== scope) return false;
+      const applied = await this.recomposeScope(scope, change);
+      if (!applied) new Notice(t("scrivenings.compositionBlocked"));
+      return applied;
+    }).catch((error: unknown) => this.reportCompositionError(error));
+  }
+
+  setDisplayOrder(order: ContinuOrder): Promise<boolean> {
+    return this.changeDisplay({ order });
+  }
+
+  applyFilterCriteria(criteria: Partial<SheetFilterCriteria>, replaceCriteria = false): Promise<boolean> {
+    return this.changeDisplay({ criteria, replaceCriteria });
+  }
+
+  resetDisplayControls(): Promise<boolean> {
+    return this.applyFilterCriteria({}, true);
+  }
+
+  private fallbackMenuPosition(): { x: number; y: number } {
+    const rect = this.contentEl?.getBoundingClientRect?.();
+    if (rect && Number.isFinite(rect.left) && Number.isFinite(rect.top)) {
+      return { x: Math.round(rect.left + 24), y: Math.round(rect.top + 24) };
+    }
+    return { x: 24, y: 24 };
+  }
+
+  private resolveMenuMouseEvent(event?: MouseEvent): MouseEvent {
+    if (event && typeof event.clientX === "number" && typeof event.clientY === "number") return event;
+    const pos = this.fallbackMenuPosition();
+    if (typeof MouseEvent === "function") {
+      return new MouseEvent("click", { clientX: pos.x, clientY: pos.y });
+    }
+    return { clientX: pos.x, clientY: pos.y } as MouseEvent;
+  }
+
+  private showMenuAt(menu: Menu, event?: MouseEvent): void {
+    if (event && typeof event.clientX === "number" && typeof event.clientY === "number" && typeof menu.showAtMouseEvent === "function") {
+      menu.showAtMouseEvent(event);
+      return;
+    }
+    if (typeof menu.showAtPosition === "function") {
+      menu.showAtPosition(this.fallbackMenuPosition(), this.contentEl?.ownerDocument);
+      return;
+    }
+    menu.showAtMouseEvent(this.resolveMenuMouseEvent(event));
+  }
+
+  private populateOrderMenu(menu: Menu, currentOrder: ContinuOrder, includeHeader: boolean): void {
+    if (includeHeader) {
+      menu.addItem((item) => item.setTitle(t("scrivenings.order.header")).setDisabled(true));
+    }
+    const options: Array<{ order: ContinuOrder; titleKey: string; icon: string }> = [
+      { order: "binder", titleKey: "scrivenings.order.binder", icon: "list-ordered" },
+      { order: "date-asc", titleKey: "scrivenings.order.dateAsc", icon: "arrow-up-narrow-wide" },
+      { order: "date-desc", titleKey: "scrivenings.order.dateDesc", icon: "arrow-down-wide-narrow" },
+    ];
+    for (const option of options) {
+      menu.addItem((item) =>
+        item
+          .setTitle(t(option.titleKey))
+          .setIcon(option.icon)
+          .setChecked(currentOrder === option.order)
+          .onClick(() => {
+            if (currentOrder !== option.order) void this.setDisplayOrder(option.order);
+          }),
+      );
+    }
+  }
+
+  /**
+   * Ajoute les deux commandes d'affichage Continu (« Filtrer les feuillets »
+   * et « Ordre d'affichage ») au menu contextuel du Continu et au menu natif
+   * de l'onglet (`onPaneMenu`), afin qu'elles restent toujours accessibles
+   * même lorsque l'en-tête natif d'Obsidian (`showViewHeader`) est masqué.
+   */
+  addDisplayMenuItems(menu: Menu, origin?: MouseEvent): void {
+    if (!this._compileScope) return;
+    const prefs = readContinuPreferences(
+      this.plugin.app,
+      this.plugin.settings,
+      this._compileScope,
+    );
+    const filterActive = hasActiveContinuFilter(prefs.criteria);
+    const filterSummary = filterActive
+      ? formatContinuFilterSummary(
+        prefs.criteria,
+        prefs.saved,
+        (value) => projectSheetStatusValue(this.plugin.settings, prefs.projectRoot, value),
+      )
+      : "";
+    const filterTitle = filterSummary
+      ? `${t("scrivenings.filter.tooltip")} · ${filterSummary}`
+      : t("scrivenings.filter.tooltip");
+
+    menu.addItem((item) => {
+      item.setTitle(filterTitle).setIcon("list-filter");
+      if (filterActive) item.setChecked(true);
+      item.onClick((clickEvent) => {
+        const anchor = typeof MouseEvent === "function" && clickEvent instanceof MouseEvent ? clickEvent : origin;
+        this.openFilterMenu(anchor);
+      });
+    });
+
+    const orderBadge = prefs.order === "date-asc"
+      ? t("scrivenings.order.badgeAsc")
+      : prefs.order === "date-desc"
+        ? t("scrivenings.order.badgeDesc")
+        : "";
+    const orderTitle = orderBadge
+      ? `${t("scrivenings.order.tooltip")} · ${orderBadge}`
+      : t("scrivenings.order.tooltip");
+
+    menu.addItem((item) => {
+      item.setTitle(orderTitle).setIcon("arrow-up-down");
+      const submenu = item as MenuItem & { setSubmenu?: () => Menu };
+      if (!Platform.isMobile && typeof submenu.setSubmenu === "function") {
+        this.populateOrderMenu(submenu.setSubmenu(), prefs.order, false);
+        return;
+      }
+      if (prefs.order !== "binder") item.setChecked(true);
+      item.onClick((clickEvent) => {
+        const anchor = typeof MouseEvent === "function" && clickEvent instanceof MouseEvent ? clickEvent : origin;
+        this.openOrderMenu(anchor);
+      });
+    });
+  }
+
+  openOrderMenu(event?: MouseEvent): void {
+    if (!this._compileScope) return;
+    const prefs = readContinuPreferences(
+      this.plugin.app,
+      this.plugin.settings,
+      this._compileScope,
+    );
+    const menu = new Menu();
+    this.populateOrderMenu(menu, prefs.order, true);
+    this.showMenuAt(menu, event);
+  }
+
+  private collectScopeFilterOptions(baseFiles: readonly TFile[], workflowFolder: TFolder | null) {
+    const statuses = new Set<string>();
+    const labels = new Set<string>();
+    const povs = new Set<string>();
+    const tags = new Map<string, string>();
+    const readFm = (file: TFile) => this.plugin.fmOf?.(file) ?? fmOf(this.plugin.app, file, this.plugin.settings);
+    for (const file of baseFiles) {
+      const fm = readFm(file);
+      const status = toValue(fm.status).trim();
+      if (status) statuses.add(canonicalStatusValue(status, workspaceStatuses(this.plugin.app, this.plugin.settings, file.parent)));
+      const fileLabels = this.plugin.labelsOf
+        ? this.plugin.labelsOf(file)
+        : (Array.isArray(fm.labels) ? fm.labels : fm.label ? [fm.label] : []).map((value) => toValue(value).trim()).filter(Boolean);
+      for (const label of fileLabels) labels.add(label);
+      const pov = povOf(fm);
+      if (pov) povs.add(pov);
+      const fileTags = this.plugin.tagsOf
+        ? this.plugin.tagsOf(file)
+        : (Array.isArray(fm.tags) ? fm.tags : typeof fm.tags === "string" ? [fm.tags] : [])
+          .map((value) => toValue(value).replace(/^#/, "").trim())
+          .filter(Boolean);
+      for (const tag of fileTags) tags.set(tag.toLowerCase(), tag);
+    }
+    const sortedOptions = (values: Iterable<string>) =>
+      new Map([...values].sort((a, b) => a.localeCompare(b, getLocale())).map((value) => [value, value]));
+    return {
+      statusOptions: statusFilterOptions(workspaceStatuses(this.plugin.app, this.plugin.settings, workflowFolder), statuses),
+      labelOptions: labelFilterOptions(workspaceLabels(this.plugin.app, this.plugin.settings, workflowFolder), labels),
+      povOptions: sortedOptions(povs),
+      tags,
+      progress: progressFilterValues(),
+    };
+  }
+
+  openFilterMenu(event?: MouseEvent): void {
+    if (!this._compileScope) return;
+    const origin = this.resolveMenuMouseEvent(event);
+    const scope = this._compileScope;
+    const readPrefs = () => readContinuPreferences(this.plugin.app, this.plugin.settings, scope);
+    const apply = async (criteria: Partial<SheetFilterCriteria>, replace = false): Promise<void> => {
+      if (this._compileScope === scope) await this.applyFilterCriteria(criteria, replace);
+    };
+    const prefs = readPrefs();
+    const active = prefs.criteria;
+    const baseFiles = this.lastDisplay?.baseFiles ?? [];
+    const workspaceRes = this.resolveContinuousWorkspaceFolder();
+    const workflowFolder = prefs.workspaceFolder ?? (workspaceRes.ok ? workspaceRes.folder : null);
+    const { statusOptions, labelOptions, povOptions, tags, progress } = this.collectScopeFilterOptions(baseFiles, workflowFolder);
+    const statusValue = (value: string) => projectSheetStatusValue(this.plugin.settings, prefs.projectRoot, value);
+    const context = {
+      app: this.plugin.app,
+      scope: "continu" as SheetFilterScope,
+      options: { status: statusOptions, label: labelOptions, pov: povOptions, tag: tags, progress },
+      read: () => ({ active: readPrefs().criteria, saved: projectSheetFilterState(this.plugin.settings, prefs.projectRoot, "continu").saved }),
+      presets: () => readPrefs().saved,
+      save: async (saved: SavedSheetFilter[]) => {
+        writeContinuSavedFilters(this.plugin.settings, prefs.projectRoot, saved);
+        await this.plugin.saveSettings?.().catch((error: unknown) => this.reportCompositionError(error));
+      },
+      apply: (criteria: SheetFilterCriteria) => apply(criteria, true),
+      statusValue,
+    };
+
+    const menu = new Menu();
+    addSheetFilterMenu(menu, origin, context);
+    menu.addSeparator();
+
+    const selectedStatus = statusValue(active.status);
+    const statusChoices = filterValues(statusOptions, "binder.filter.noStatus");
+    if (!statusChoices.has(selectedStatus)) statusChoices.set(selectedStatus, displayStatusValue(selectedStatus));
+    addFilterValues(menu, origin, t("board.col.status"), statusChoices, selectedStatus, async (status) => {
+      await apply({ status });
+    });
+    addFilterValues(menu, origin, t("board.col.label"), filterValues(labelOptions, "binder.filter.noLabel"), active.label, async (label) => {
+      await apply({ label });
+    });
+    addFilterValues(menu, origin, t("board.col.pov"), filterValues(povOptions, "board.filter.noPov"), active.pov, async (pov) => {
+      await apply({ pov });
+    });
+    addFilterValues(menu, origin, t("sheetFilters.progress"), progress, active.progress, async (nextProgress) => {
+      await apply({ progress: nextProgress });
+    });
+    addFilterCategory(menu, origin, t("board.col.tags"), active.tag ? `#${active.tag}` : undefined, (choices) => {
+      choices.addItem((item) => item.setTitle(t("sheetFilters.allTags")).setChecked(!active.tag).onClick(() => {
+        void apply({ tag: "" });
+      }));
+      for (const [tag, label] of [...tags].sort(([, a], [, b]) => a.localeCompare(b, getLocale()))) {
+        choices.addItem((item) => item.setTitle(`#${label}`).setChecked(active.tag === tag).onClick(() => {
+          void apply({ tag });
+        }));
+      }
+      choices.addItem((item) => item.setTitle(t("board.filter.tagPrompt")).onClick(() => {
+        new TextPromptModal(this.plugin.app, t("board.filter.tagPrompt"), active.tag ? `#${active.tag}` : "", (value) => {
+          if (value === null) return;
+          void apply({ tag: value.trim().replace(/^#+/, "").toLowerCase() });
+        }).open();
+      }));
+    });
+    addDateFilterMenu(menu, this.plugin.app, origin, active.date, async (date) => {
+      await apply({ date });
+    });
+
+    menu.addSeparator();
+    addSheetFilterActions(menu, context);
+    menu.addItem((item) =>
+      item
+        .setTitle(t("binder.filter.reset"))
+        .setIcon("filter-x")
+        .setDisabled(!hasActiveContinuFilter(active))
+        .onClick(() => {
+          void apply(normalizeSheetFilters("continu"), true);
+        }),
+    );
+    this.showMenuAt(menu, event);
+  }
+
+  private handleMetadataChanged(file: TFile): void {
+    this.metadataRevision++;
+    if (!this._compileScope || (!this.lastDisplay?.filterActive && !this.lastDisplay?.orderActive)) return;
+    if (file.path.startsWith(this._compileScope.projectRoot + "/")) this.scheduleMetadataRefresh();
+  }
+
+  private handleSessionFlushed(): void {
+    if (this.pendingMetadataRefresh) this.scheduleMetadataRefresh();
+  }
+
+  refreshRelativeDateFilter(): void {
+    if (isRelativeSheetDate(this.lastDisplay?.criteria.date)) this.scheduleMetadataRefresh();
+  }
+
+  scheduleMetadataRefresh(): void {
+    if (!this._compileScope || this.closing) return;
+    this.pendingMetadataRefresh = true;
+    if (this.session.dirtyCount || this.metadataRefreshQueued) return;
+
+    this.metadataRefreshQueued = true;
+    void this.enqueueMutation(async () => {
+      if (!this._compileScope || this.session.dirtyCount) return false;
+      this.pendingMetadataRefresh = false;
+      const applied = await this.recomposeScope(this._compileScope, undefined, true);
+      if (!applied && this.session.dirtyCount) this.pendingMetadataRefresh = true;
+      return applied;
+    }).catch((error: unknown) => this.reportCompositionError(error)).finally(() => {
+      this.metadataRefreshQueued = false;
+      if (this.pendingMetadataRefresh && !this.session.dirtyCount) this.scheduleMetadataRefresh();
+    });
+  }
+
+  private renderContinuStatusBar(): void {
+    const display = this.lastDisplay;
+    if (!display || (!display.filterActive && !display.orderActive) || !this.contentEl) return;
+
+    const bar = this.contentEl.createDiv({ cls: "feuillets-continu-bar" });
+    const left = bar.createDiv({ cls: "feuillets-continu-bar-left" });
+
+    if (display.orderActive) {
+      const orderBtn = left.createEl("button", {
+        type: "button",
+        cls: "feuillets-continu-pill feuillets-continu-pill-order",
+        attr: { "aria-label": t("scrivenings.order.tooltip") },
+      });
+      const iconEl = orderBtn.createSpan({ cls: "feuillets-continu-pill-icon" });
+      setIcon(iconEl, "calendar");
+      orderBtn.createSpan({
+        text: t(display.order === "date-asc" ? "scrivenings.order.badgeAsc" : "scrivenings.order.badgeDesc"),
+      });
+      orderBtn.addEventListener("click", (event) => this.openOrderMenu(event));
+    }
+
+    if (display.filterActive) {
+      const prefs = readContinuPreferences(
+        this.plugin.app,
+        this.plugin.settings,
+        this._compileScope,
+      );
+      const summary = formatContinuFilterSummary(
+        display.criteria,
+        prefs.saved,
+        (value) => projectSheetStatusValue(this.plugin.settings, prefs.projectRoot, value),
+      );
+      const filterBtn = left.createEl("button", {
+        type: "button",
+        cls: "feuillets-continu-pill feuillets-continu-pill-filter",
+        attr: { "aria-label": t("scrivenings.filter.tooltip") },
+      });
+      const iconEl = filterBtn.createSpan({ cls: "feuillets-continu-pill-icon" });
+      setIcon(iconEl, "list-filter");
+      filterBtn.createSpan({ text: summary || t("scrivenings.filter.tooltip") });
+      filterBtn.addEventListener("click", (event) => this.openFilterMenu(event));
+    }
+
+    const right = bar.createDiv({ cls: "feuillets-continu-bar-right" });
+    right.createSpan({
+      cls: "feuillets-continu-count",
+      text: t("scrivenings.filter.count", {
+        shown: String(display.files.length),
+        total: String(display.baseFiles.length),
+      }),
+    });
+    if (!display.filterActive) return;
+    const resetBtn = right.createEl("button", {
+      type: "button",
+      cls: "feuillets-continu-reset",
+      text: t("binder.filter.reset"),
+    });
+    resetBtn.addEventListener("click", () => {
+      void this.resetDisplayControls();
+    });
+  }
+
+  private renderFilteredEmptyState(): void {
+    const display = this.lastDisplay;
+    if (!display || !this.contentEl) return;
+    const empty = this.contentEl.createDiv({ cls: "feuillets-continu-empty" });
+    empty.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const menu = new Menu();
+      this.addDisplayMenuItems(menu, event);
+      menu.addSeparator();
+      menu.addItem((item) =>
+        item
+          .setTitle(t("binder.filter.reset"))
+          .setIcon("filter-x")
+          .onClick(() => {
+            void this.resetDisplayControls();
+          }),
+      );
+      this.showMenuAt(menu, event);
+    });
+    const iconEl = empty.createDiv({ cls: "feuillets-continu-empty-icon" });
+    setIcon(iconEl, "list-filter");
+    empty.createEl("h3", { cls: "feuillets-continu-empty-title", text: t("scrivenings.filter.emptyTitle") });
+    empty.createEl("p", { cls: "feuillets-continu-empty-hint", text: t("scrivenings.filter.emptyHint") });
+    const actions = empty.createDiv({ cls: "feuillets-continu-empty-actions" });
+    const modifyBtn = actions.createEl("button", {
+      type: "button",
+      text: t("scrivenings.filter.modify"),
+    });
+    modifyBtn.addEventListener("click", (event) => this.openFilterMenu(event));
+    const resetBtn = actions.createEl("button", {
+      type: "button",
+      cls: "mod-cta",
+      text: t("binder.filter.reset"),
+    });
+    resetBtn.addEventListener("click", () => {
+      void this.resetDisplayControls();
+    });
   }
 
   private resolveContinuousWorkspaceFolder(): { ok: true; folder: TFolder | null } | { ok: false } {
@@ -704,9 +1346,18 @@ export class ScriveningsView extends ItemView {
 
   private mountEditor(): void {
     const document = this.session.document;
-    if (!document) return;
+    if (!document || !this.contentEl) return;
 
     this.contentEl.empty();
+    const hasBar = Boolean(this.lastDisplay && (this.lastDisplay.filterActive || this.lastDisplay.orderActive));
+    if (typeof this.contentEl.toggleClass === "function") this.contentEl.toggleClass("feuillets-continu-has-bar", hasBar);
+    else this.contentEl.classList?.toggle("feuillets-continu-has-bar", hasBar);
+    this.renderContinuStatusBar();
+    if (this.lastDisplay?.filterActive && this.lastDisplay.files.length === 0) {
+      this.renderFilteredEmptyState();
+      return;
+    }
+
     const host = this.contentEl.createDiv({ cls: "markdown-source-view mod-cm6 feuillets-scrivenings-view" });
 
     const imageExtensions = new Set(["png", "jpg", "jpeg", "webp", "gif", "svg", "avif", "bmp"]);
@@ -953,16 +1604,8 @@ export class ScriveningsView extends ItemView {
    * été émise par la session ; on complète avec un message dédié à la
    * composition.
    */
-  async toggleMember(path: string): Promise<boolean> {
-    const run = this.mutationQueue.then(() => this.performToggleMember(path));
-    // Toujours enchaîné même en cas d'échec d'une opération précédente :
-    // une notice affichée ne doit jamais casser la file d'attente pour les
-    // suivantes.
-    this.mutationQueue = run.then(
-      () => undefined,
-      () => undefined
-    );
-    return run;
+  toggleMember(path: string): Promise<boolean> {
+    return this.enqueueMutation(() => this.performToggleMember(path)).catch((error: unknown) => this.reportCompositionError(error));
   }
 
   private async performToggleMember(path: string): Promise<boolean> {
@@ -975,7 +1618,7 @@ export class ScriveningsView extends ItemView {
     // n'y figurait pas déjà.
     const scope = createSelectionScope(this._compileScope.projectRoot, next);
 
-    const applied = await this.openScope(scope);
+    const applied = await this.recomposeScope(scope);
     if (!applied) new Notice(t("scrivenings.compositionBlocked"));
     return applied;
   }
@@ -990,13 +1633,8 @@ export class ScriveningsView extends ItemView {
    * `mutationQueue` que `toggleMember`/`collapseToSingleMember` : jamais de
    * course entre ces trois opérations.
    */
-  async addMembers(paths: readonly string[]): Promise<boolean> {
-    const run = this.mutationQueue.then(() => this.performAddMembers(paths));
-    this.mutationQueue = run.then(
-      () => undefined,
-      () => undefined
-    );
-    return run;
+  addMembers(paths: readonly string[]): Promise<boolean> {
+    return this.enqueueMutation(() => this.performAddMembers(paths)).catch((error: unknown) => this.reportCompositionError(error));
   }
 
   private async performAddMembers(paths: readonly string[]): Promise<boolean> {
@@ -1019,7 +1657,7 @@ export class ScriveningsView extends ItemView {
     const next = [...current, ...additions];
     const scope = createSelectionScope(this._compileScope.projectRoot, next);
 
-    const applied = await this.openScope(scope);
+    const applied = await this.recomposeScope(scope);
     if (!applied) new Notice(t("scrivenings.compositionBlocked"));
     return applied;
   }
@@ -1040,13 +1678,8 @@ export class ScriveningsView extends ItemView {
    * - `session.flush()` laisse un fichier dirty (conflit externe ou erreur
    *   d'écriture — même sécurité anti-perte que `openScope`, §3 du lot 2B.2).
    */
-  async collapseToSingleMember(removingPath: string): Promise<boolean> {
-    const run = this.mutationQueue.then(() => this.performCollapseToSingleMember(removingPath));
-    this.mutationQueue = run.then(
-      () => undefined,
-      () => undefined
-    );
-    return run;
+  collapseToSingleMember(removingPath: string): Promise<boolean> {
+    return this.enqueueMutation(() => this.performCollapseToSingleMember(removingPath)).catch((error: unknown) => this.reportCompositionError(error));
   }
 
   private async performCollapseToSingleMember(removingPath: string): Promise<boolean> {
@@ -1088,13 +1721,8 @@ export class ScriveningsView extends ItemView {
    * de composition : jamais de course avec un Maj+clic ou un Cmd/Ctrl+clic
    * concurrent.
    */
-  async openSingleMember(path: string): Promise<boolean> {
-    const run = this.mutationQueue.then(() => this.performOpenSingleMember(path));
-    this.mutationQueue = run.then(
-      () => undefined,
-      () => undefined
-    );
-    return run;
+  openSingleMember(path: string): Promise<boolean> {
+    return this.enqueueMutation(() => this.performOpenSingleMember(path)).catch((error: unknown) => this.reportCompositionError(error));
   }
 
   /** Cœur PRIVÉ, appelé aussi bien par `openSingleMember` (public, mis en
@@ -1156,13 +1784,8 @@ export class ScriveningsView extends ItemView {
    * - 2+ chemins → `openScope()` d'un scope `selection`, avec la même
    *   protection anti-perte dirty/conflit que toutes les autres mutations.
    */
-  async setMembers(paths: readonly string[]): Promise<boolean> {
-    const run = this.mutationQueue.then(() => this.performSetMembers(paths));
-    this.mutationQueue = run.then(
-      () => undefined,
-      () => undefined
-    );
-    return run;
+  setMembers(paths: readonly string[]): Promise<boolean> {
+    return this.enqueueMutation(() => this.performSetMembers(paths)).catch((error: unknown) => this.reportCompositionError(error));
   }
 
   private async performSetMembers(paths: readonly string[]): Promise<boolean> {
@@ -1182,7 +1805,7 @@ export class ScriveningsView extends ItemView {
     }
 
     const scope = createSelectionScope(this._compileScope.projectRoot, deduped);
-    const applied = await this.openScope(scope);
+    const applied = await this.recomposeScope(scope);
     if (!applied) new Notice(t("scrivenings.compositionBlocked"));
     return applied;
   }
@@ -1422,16 +2045,18 @@ export class ScriveningsView extends ItemView {
    */
   async refreshAnnotationHighlights(): Promise<void> {
     const document = this.session.document;
-    if (!this.cm || !document) return;
+    const editor = this.cm;
+    if (!editor || !document) return;
 
     let store: Awaited<ReturnType<typeof loadAnnotations>>;
     try {
       store = await loadAnnotations(this.plugin.app, this.plugin.settings);
     } catch {
-      applyAnnotationHighlights(this.cm, []);
+      if (this.cm === editor) applyAnnotationHighlights(editor, []);
       return;
     }
 
+    if (this.cm !== editor || this.session.document !== document) return;
     const inputs: AnnotationHighlightInput[] = [];
     for (const segment of document.segments) {
       const relPath = toManuscriptRelativePath(this.plugin.app, this.plugin.settings, segment.file);
@@ -1457,7 +2082,7 @@ export class ScriveningsView extends ItemView {
       }
     }
 
-    applyAnnotationHighlights(this.cm, inputs);
+    applyAnnotationHighlights(editor, inputs);
   }
 }
 
@@ -1477,7 +2102,7 @@ export async function activateScriveningsView(app: App): Promise<WorkspaceLeaf |
     leaf = leaves[0];
   } else {
     leaf = workspace.getLeaf("tab");
-    await leaf.setViewState({ type: VIEW_SCRIVENINGS, active: true });
+    await leaf.setViewState({ type: VIEW_SCRIVENINGS, active: true, state: { scope: null } });
   }
 
   if (leaf?.isDeferred) await leaf.loadIfDeferred();
@@ -1486,7 +2111,7 @@ export async function activateScriveningsView(app: App): Promise<WorkspaceLeaf |
 }
 
 interface OpenScopeView {
-  openScope(scope: CompileScope): Promise<boolean>;
+  openScope(scope: CompileScope, display?: ContinuDisplayChange): Promise<boolean>;
   /** Voir ScriveningsView.refreshHostTypography — optionnel : les tests
    * peuvent passer une fausse vue sans cette méthode. */
   refreshHostTypography?: () => void;
@@ -1511,11 +2136,17 @@ function isOpenScopeView(view: unknown): view is OpenScopeView {
  * ne crée jamais de fichier composite : `openScope()` ne fait que recharger
  * le document en mémoire (voir ScriveningsView.openScope ci-dessus).
  */
-export async function openScopeInContinu(app: App, scope: CompileScope): Promise<WorkspaceLeaf | null> {
+export async function openScopeInContinu(app: App, scope: CompileScope, display?: ContinuDisplayChange): Promise<WorkspaceLeaf | null> {
   const leaf = await activateScriveningsView(app);
   const view = leaf?.view;
   if (isOpenScopeView(view)) {
-    await view.openScope(scope);
+    try {
+      if (await view.openScope(scope, display) === false) return null;
+    } catch (error) {
+      console.error("Feuillets: Continu", error);
+      new Notice(t("scrivenings.displayError"));
+      return null;
+    }
   }
   if (leaf) app.workspace.setActiveLeaf(leaf, { focus: true });
   // §7-8 du micro-correctif "focus binder + 2→1 + typographie same-leaf" :
@@ -1575,7 +2206,7 @@ export async function openScopeInContinuOnLeaf(app: App, leaf: WorkspaceLeaf, sc
   // typographiques (feuillets-justify-live, feuillets-line-height,
   // feuillets-text-width, feuillets-indent). L'activation finale n'a lieu
   // qu'après un scope RÉELLEMENT chargé, voir setActiveLeaf plus bas.
-  await leaf.setViewState({ type: VIEW_SCRIVENINGS, active: false });
+  await leaf.setViewState({ type: VIEW_SCRIVENINGS, active: false, state: { scope: null } });
   if (leaf.isDeferred) await leaf.loadIfDeferred();
 
   const view = leaf.view;

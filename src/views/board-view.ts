@@ -37,7 +37,7 @@ import {
   displayLabelValue,
   labelFilterOptions,
 } from "../services/project-taxonomy.js";
-import { activeSheetFilters, bindProjectSheetFilters, matchesSheetLabel, matchesSheetStatus, normalizeSheetFilters, projectSheetStatusValue } from "../services/sheet-filters.js";
+import { activeSheetFilters, bindProjectSheetFilters, createSheetMetadataMatcher, normalizeSheetFilters, projectSheetStatusValue } from "../services/sheet-filters.js";
 import { addDateFilterMenu, addFilterCategory, addFilterValues, addSheetFilterActions, addSheetFilterMenu, filterValues, progressFilterValues } from "../ui/sheet-filter-menu.js";
 import {
   closeDocumentDatePopoversIn,
@@ -52,6 +52,8 @@ import { buildBoardTimelineOptionsMenu, renderBoardTimeline } from "./board-time
 import { resolveBoardFolderScope } from "./board-scope.js";
 import { renderBoardOutline, type OutlineRenderContext } from "./board-outline.js";
 import { OUTLINE_DEFAULT_WIDTH, OUTLINE_MIN_WIDTH, normalizeOutlineSort, type OutlineSort } from "../utils/outline-columns.js";
+import { createFolderScope, createProjectScope } from "../services/compile-scope.js";
+import { openScopeInContinu } from "./scrivenings-view.js";
 
 type ProjectNode = TFile | TFolder;
 export type BoardModeKey = "board" | "outline" | "arcs" | "timeline";
@@ -176,9 +178,12 @@ function characterLaneColor(name: string): string {
 type ModeOptionsCtx = {
   S: FeuilletsSettings;
   meta: ProjectMeta;
+  manuscriptRoot: TFolder;
+  displayedFolder: TFolder;
   wholeManuscript: boolean;
   planningField: ProjectPlanningField;
   workspaceFolder: TFolder | null;
+  filterActive: boolean;
   timelineResearchFolders?: readonly TFolder[];
 };
 
@@ -373,18 +378,14 @@ export class BoardView extends BaseFeuilletsView {
     const settings = this.plugin.settings;
     const path = settings.projectFolder ?? "";
     const active = activeSheetFilters(settings, path, "board");
-    if (active.date && !sheetDateMatcher(active.date, getLocale())(this.fm(file).date)) return false;
-    if (active.status !== "all") {
-      const status = toValue(this.fm(file).status).trim();
-      if (!matchesSheetStatus(status, projectSheetStatusValue(settings, path, active.status),
-        workspaceStatuses(this.app, settings, file.parent))) return false;
-    }
-    if (active.label !== "all" && !matchesSheetLabel(this.plugin.labelsOf(file), active.label)) return false;
-    if (active.pov !== "all") {
-      const pov = povOf(this.fm(file));
-      if (active.pov === "none" ? pov !== "" : pov !== active.pov) return false;
-    }
-    if (active.tag && !this.plugin.tagsOf(file).some((tag) => tag.toLowerCase().includes(active.tag))) return false;
+    if (active.status === "all" && active.label === "all" && active.pov === "all"
+      && !active.tag && !active.date && active.progress === "all") return true;
+    const matches = createSheetMetadataMatcher(active, projectSheetStatusValue(settings, path, active.status), getLocale());
+    if (!matches(this.fm(file), {
+      statuses: () => workspaceStatuses(this.app, settings, file.parent),
+      labels: () => this.plugin.labelsOf(file),
+      tags: () => this.plugin.tagsOf(file),
+    })) return false;
     if (active.progress !== "all" && this.wcMap) {
       const wc = this.wcMap.get(file.path);
       const goal = this.goalFor(file);
@@ -638,6 +639,17 @@ export class BoardView extends BaseFeuilletsView {
       menu.addItem((item) => item.setTitle(t("binder.filter.reset")).setIcon("filter-x")
         .setDisabled(!filterActive)
         .onClick(() => applyPreset(normalizeSheetFilters(presetsScope))));
+      if (activeMode === "outline") {
+        menu.addSeparator();
+        menu.addItem((item) =>
+          item
+            .setTitle(t(filterActive ? "scrivenings.openFilteredFromPlan" : "scrivenings.openFromPlan"))
+            .setIcon("layers")
+            .onClick(() => {
+              void this.openPlanInContinu(manuscriptRoot, displayedFolder, wholeManuscript, presets.read().active);
+            }),
+        );
+      }
       menu.showAtMouseEvent(e);
     });
 
@@ -692,10 +704,13 @@ export class BoardView extends BaseFeuilletsView {
       this.buildModeOptionsMenu(menu, activeMode, {
         S,
         meta,
+        manuscriptRoot,
+        displayedFolder,
         wholeManuscript,
         outlineColumns: effectiveOutlineColumns,
         planningField,
         workspaceFolder: localWorkspaceActive ? focusedFolder : null,
+        filterActive,
         timelineResearchFolders,
       });
       menu.showAtMouseEvent(e);
@@ -938,8 +953,31 @@ export class BoardView extends BaseFeuilletsView {
     }
   }
 
+  async openPlanInContinu(
+    manuscriptRoot: TFolder,
+    targetFolder: TFolder,
+    wholeManuscript: boolean,
+    criteria: SheetFilterCriteria,
+  ): Promise<void> {
+    const targetScope = wholeManuscript || targetFolder.path === manuscriptRoot.path
+      ? createProjectScope(manuscriptRoot.path)
+      : createFolderScope(manuscriptRoot.path, targetFolder.path);
+    const continuOrder: ContinuOrder = this.outlineSortColumn === "date" && this.outlineSortDirection === "asc"
+      ? "date-asc"
+      : this.outlineSortColumn === "date" && this.outlineSortDirection === "desc"
+        ? "date-desc"
+        : "binder";
+    try {
+      if (await openScopeInContinu(this.app, targetScope, { order: continuOrder, criteria, replaceCriteria: true })) return;
+      new Notice(t("scrivenings.compositionBlocked"));
+    } catch (error) {
+      console.error("Feuillets: Continu", error);
+      new Notice(t("scrivenings.displayError"));
+    }
+  }
+
   buildModeOptionsMenu(menu: Menu, activeMode: BoardModeKey, ctx: ModeOptionsCtx & { outlineColumns: Record<string, boolean> }): void {
-    const { S, meta, wholeManuscript, planningField, outlineColumns, workspaceFolder } = ctx;
+    const { S, meta, manuscriptRoot, displayedFolder, wholeManuscript, planningField, outlineColumns, workspaceFolder, filterActive } = ctx;
 
     const addScopeOptions = (): void => {
       for (const [val, label] of [[false, t("board.options.folderByFolder")], [true, t("board.options.wholeManuscript")]] as [boolean, string][]) {
@@ -997,6 +1035,15 @@ export class BoardView extends BaseFeuilletsView {
       }
     } else if (activeMode === "outline") {
       menu.addItem((item) => item.setTitle(t("board.options.outlineHeader")).setDisabled(true));
+      menu.addItem((item) =>
+        item
+          .setTitle(t(filterActive ? "scrivenings.openFilteredFromPlan" : "scrivenings.openFromPlan"))
+          .setIcon("layers")
+          .onClick(() => {
+            const criteria = activeSheetFilters(S, manuscriptRoot.path, "board");
+            void this.openPlanInContinu(manuscriptRoot, displayedFolder, wholeManuscript, criteria);
+          }),
+      );
       menu.addItem((item) =>
         item.setTitle(t("board.options.resetColumnWidths")).onClick(async () => {
           S.outlineWidths = Object.assign({}, DEFAULT_SETTINGS.outlineWidths);

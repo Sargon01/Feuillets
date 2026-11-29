@@ -192,10 +192,11 @@ import type { BridgeMode } from "./services/canvas-bridge.js";
 import { registerAdvancedCanvasIntegration, runMindmapBranchAction } from "./integrations/advanced-canvas.js";
 import { ensureFolder, snapshotFile, listSnapshotFiles, initProjectStructure, newFolder, newSheet, createSheetFile, duplicateProjectFolder, getVersionsRoot, sheetFrontmatter, type NewSheetOptions } from "./services/project-files.js";
 import {
+  applyBackupContinuPreferences,
   applyBackupOutlineColumnOrder,
   createProjectBackup,
   readBackupOutlineColumnOrder,
-  readBackupSheetFilters,
+  readBackupFilterPreferences,
 } from "./services/project-backup.js";
 import { BackupFilterModal } from "./ui/backup-filter-modal.js";
 import { exportBuiltInTemplates } from "./services/export-templates-custom.js";
@@ -3573,6 +3574,10 @@ class FeuilletsPlugin extends Plugin {
       item.onClick(() => toggleParagraphReorderMode(editorView as unknown as ParagraphReorderViewLike));
     });
     this.addFormattingMarksMenuItem(menu, () => editorView.focus());
+    if (typeof view.addDisplayMenuItems === "function" && view.compileScope) {
+      menu.addSeparator();
+      view.addDisplayMenuItems(menu, event);
+    }
 
     menu.showAtMouseEvent(event);
   }
@@ -7106,7 +7111,8 @@ class FeuilletsPlugin extends Plugin {
       const currentDay = localCalendarDate(now);
       if (currentDay !== day) {
         day = currentDay;
-        const filters = this.settings.projectMeta?.[this.settings.projectFolder ?? ""]?.sheetFilters;
+        const meta = this.settings.projectMeta?.[this.settings.projectFolder ?? ""];
+        const filters = meta?.sheetFilters;
         if (isRelativeSheetDate(filters?.binder?.active?.date)) this.refreshBinderViews();
         if (isRelativeSheetDate(filters?.board?.active?.date) || isRelativeSheetDate(filters?.arcs?.active?.date)) {
           for (const leaf of this.app.workspace.getLeavesOfType(VIEW_BOARD)) {
@@ -7114,6 +7120,9 @@ class FeuilletsPlugin extends Plugin {
             if (!this.leafVisible(leaf)) view._stale = true;
             else if (typeof view.render === "function") void view.render();
           }
+        }
+        for (const leaf of this.app.workspace.getLeavesOfType(VIEW_SCRIVENINGS)) {
+          if (leaf.view instanceof ScriveningsView) leaf.view.refreshRelativeDateFilter();
         }
       }
       const midnight = new Date(now);
@@ -7201,8 +7210,8 @@ class FeuilletsPlugin extends Plugin {
 
   async restoreSheetFilters(file: TFile, project: TFolder): Promise<void> {
     try {
-      const filters = await readBackupSheetFilters(await this.app.vault.readBinary(file));
-      if (!filters) {
+      const backup = await readBackupFilterPreferences(await this.app.vault.readBinary(file));
+      if (!backup) {
         new Notice(t("sheetFilters.noBackupFilters"));
         return;
       }
@@ -7211,9 +7220,15 @@ class FeuilletsPlugin extends Plugin {
         t("sheetFilters.restore"), async () => {
           if (this.app.vault.getAbstractFileByPath(project.path) !== project) return;
           const meta = this.settings.projectMeta[project.path] ??= {};
-          meta.sheetFilters = filters;
+          meta.sheetFilters = { ...meta.sheetFilters, ...backup.filters };
+          if (backup.continu) applyBackupContinuPreferences(this.app, project, meta, backup.continu);
           await this.saveSettings();
           this.renderAllViews(true);
+          for (const leaf of this.app.workspace.getLeavesOfType(VIEW_SCRIVENINGS)) {
+            if (leaf.view instanceof ScriveningsView && leaf.view.compileScope?.projectRoot === project.path) {
+              leaf.view.scheduleMetadataRefresh();
+            }
+          }
           new Notice(t("sheetFilters.restored"));
         }).open();
     } catch {

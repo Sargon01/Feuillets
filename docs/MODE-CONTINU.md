@@ -19,11 +19,23 @@ Chaque feuillet reste pourtant un vrai fichier Markdown séparé. Les séparatio
 
 ## Ouvrir Continu
 
-Depuis le Classeur :
+Depuis le Classeur ou le Plan :
 
 - cliquez sur un dossier ou utilisez **Ouvrir en continu** selon le contexte ;
 - une sélection peut former une portée commune ;
-- l’isolation d’un dossier permet de concentrer ensuite les autres actions sur ce sous-ensemble.
+- l’isolation d’un dossier permet de concentrer ensuite les autres actions sur ce sous-ensemble ;
+- depuis le **Plan** (menu des filtres ou options du Plan), ouvrez la portée courante — avec son filtre actif et son tri par date éventuel — directement en Continu.
+
+## Ordre chronologique et filtrage
+
+Les commandes **Filtrer les feuillets** et **Ordre d’affichage** sont accessibles depuis le **menu contextuel du Continu** (clic droit dans l’éditeur), le **menu natif de l’onglet** (clic droit sur l’onglet) ainsi que l’en-tête de la vue lorsqu’il est affiché :
+
+- **Ordre d’affichage** : **Ordre du Classeur** (par défaut), **Chronologique croissant** ou **Chronologique décroissant**, selon le même comparateur de dates que le Plan et la Chronologie (dates partielles, heures, dates historiques ; feuillets sans date ou à date invalide placés en fin dans l’ordre du Classeur).
+- **Filtres** : critères partagés (statut, étiquette, point de vue, progression, tag, filtres temporels dynamiques comme *Aujourd’hui*, *Cette semaine*, *Passées*, *À venir*, période personnalisée) et filtres enregistrés du projet.
+
+Le changement d’ordre est **strictement visuel** : il ne modifie ni le Classeur, ni les fichiers, ni l’ordre de compilation des exports. Tant qu’aucun filtre ni tri chronologique n’est actif, l’interface reste entièrement dégagée ; dès qu’un filtre ou un tri chronologique est appliqué, un bandeau compact rappelle les critères actifs, le nombre de feuillets affichés et propose une réinitialisation rapide. Lorsqu’aucun feuillet ne correspond, un état vide explicite permet d’ajuster ou réinitialiser les critères.
+
+Les préférences (ordre et filtres) sont mémorisées par projet et de manière indépendante pour chaque espace de travail déclaré, et conservées dans les sauvegardes `.zip` ainsi que les exports/imports `.feuil`. Tout changement de filtre ou d’ordre sauvegarde d’abord les modifications en attente (et s’interrompt sans perte en cas de conflit) ; une modification de propriété enregistrée actualise la sélection une fois les écritures du Continu terminées. La réinitialisation du bandeau efface les filtres et conserve le tri choisi.
 
 ## Éditer
 

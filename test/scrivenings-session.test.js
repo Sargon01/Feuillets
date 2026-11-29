@@ -249,3 +249,33 @@ test("destroy() annule un minuteur en attente sans écrire", () => {
   session.destroy();
   assert.equal(timers.scheduled.length, 0);
 });
+
+test("deux flush concurrents conservent la frappe arrivée pendant Vault.process", async () => {
+  const { session, document, files, vault } = createSession([["A.md", "Ancien"]]);
+  const process = vault.process.bind(vault);
+  let resume;
+  let started;
+  const writing = new Promise(resolve => { started = resolve; });
+  const gate = new Promise(resolve => { resume = resolve; });
+  let attempts = 0;
+  vault.process = async (...args) => {
+    const first = ++attempts === 1;
+    const result = await process(...args);
+    if (first) {
+      started();
+      await gate;
+    }
+    return result;
+  };
+  session.handleChanges([{ from: 0, to: document.segments[0].to, insert: "Première" }]);
+  const first = session.flush();
+  await writing;
+  session.handleChanges([{ from: 0, to: session.document.segments[0].to, insert: "Seconde" }]);
+  const second = session.flush();
+  await new Promise(resolve => setImmediate(resolve));
+  resume();
+  await Promise.all([first, second]);
+
+  assert.equal(await vault.read(files[0]), "Seconde");
+  assert.equal(session.dirtyCount, 0);
+});

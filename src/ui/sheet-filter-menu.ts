@@ -11,6 +11,7 @@ type FilterMenuContext = {
   scope: SheetFilterScope;
   options: SheetFilterOptions;
   read: () => SheetFilterState;
+  presets?: () => SavedSheetFilter[];
   save: (saved: SavedSheetFilter[]) => Promise<void>;
   apply: (criteria: SheetFilterCriteria) => Promise<void>;
   statusValue?: (value: string) => string;
@@ -149,7 +150,8 @@ export function progressFilterValues(): Map<string, string> {
 }
 
 export function addSheetFilterMenu(menu: Menu, origin: MouseEvent, context: FilterMenuContext): void {
-  const { saved, active } = context.read();
+  const { saved: ownFilters, active } = context.read();
+  const saved = context.presets?.() ?? ownFilters;
   const comparable = (criteria: SheetFilterCriteria) =>
     context.statusValue ? { ...criteria, status: context.statusValue(criteria.status) } : criteria;
   const selected = (filter: SavedSheetFilter) => sameSheetFilters(context.scope, comparable(filter.criteria), comparable(active));

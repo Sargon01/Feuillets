@@ -247,7 +247,7 @@ test("Test 2 — openScopeInContinuOnLeaf : an empty leaf (no note open) becomes
   assert.ok(leaf.view instanceof ScriveningsView, "the leaf's empty view is replaced by Continu");
   assert.deepEqual(leaf.view.getMemberPaths(), [project.a.path, project.b.path]);
   assert.equal(setViewStateCalls.length, 1, "setViewState is called exactly once");
-  assert.deepEqual(setViewStateCalls[0], { type: VIEW_SCRIVENINGS, active: false });
+  assert.deepEqual(setViewStateCalls[0], { type: VIEW_SCRIVENINGS, active: false, state: { scope: null } });
   assert.equal(focusedLeaf, leaf);
   assert.equal(revealedLeaf, leaf);
 });
@@ -436,15 +436,18 @@ test("§18B. addMembers([A,B]) sur A+B : aucun ajout réel, true sans reconstruc
   const { view, a, b, root } = buildView();
   await view.openScope(createSelectionScope(root.path, [a.path, b.path]));
 
-  let openScopeCalls = 0;
-  const realOpenScope = view.openScope.bind(view);
-  view.openScope = async (scope) => { openScopeCalls++; return realOpenScope(scope); };
+  let editorMounts = 0;
+  const mountEditor = view.mountEditor.bind(view);
+  view.mountEditor = () => {
+    editorMounts++;
+    mountEditor();
+  };
 
   const ok = await view.addMembers([a.path, b.path]);
 
   assert.equal(ok, true);
   assert.deepEqual(view.getMemberPaths(), [a.path, b.path]);
-  assert.equal(openScopeCalls, 0, "aucune reconstruction quand rien de nouveau n'est ajouté");
+  assert.equal(editorMounts, 0, "aucune reconstruction quand rien de nouveau n'est ajouté");
 });
 
 test("§18C. addMembers sérialisé avec toggleMember/collapseToSingleMember via mutationQueue : clics rapides jamais en course", async () => {

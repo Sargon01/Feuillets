@@ -4,7 +4,8 @@ import JSZip from "jszip";
 import { ensureFolder } from "./project-files.js";
 import { feuilletsAuxiliaryPath, isStructuredManuscriptRoot } from "./folder-structure.js";
 import { normalizeOutlineSort, type OutlineSort } from "../utils/outline-columns.js";
-import { readSheetFilterState } from "./sheet-filters.js";
+import { normalizeSheetFilters, readSheetFilterState } from "./sheet-filters.js";
+import { normalizeContinuOrder } from "./scrivenings-view-state.js";
 import { isFolderWorkspaceConfigEmpty, workspaceScopeToFolderPath } from "./folder-workspaces.js";
 
 /** Dossier des sauvegardes .zip automatiques d'un projet — même convention
@@ -13,6 +14,11 @@ import { isFolderWorkspaceConfigEmpty, workspaceScopeToFolderPath } from "./fold
 type BackupSettings = { backupKeepCount?: number; projectMeta?: Record<string, ProjectMeta> };
 const FILTERS_ENTRY = "feuillets-project-filters.json";
 const OUTLINE_ENTRY = "feuillets-outline-columns.json";
+
+export type BackupContinuPreferences = {
+  order: ContinuOrder;
+  workspaces: Record<string, { order?: ContinuOrder; filter?: SheetFilterCriteria }>;
+};
 
 type BackupOutlineColumnOrder = {
   project: string[];
@@ -68,16 +74,83 @@ export function applyBackupOutlineColumnOrder(app: App, root: TFolder, meta: Pro
   else delete meta.folderWorkspaces;
 }
 
-/** Filter metadata is carried by the existing ZIP independently of its
- * internal vault paths so the restored project can have a different name. */
-export async function readBackupSheetFilters(data: ArrayBuffer): Promise<ProjectSheetFilters | null> {
+/** Read the filter payload once, with the Continu section optional for old archives. */
+export async function readBackupFilterPreferences(data: ArrayBuffer): Promise<{
+  filters: ProjectSheetFilters;
+  continu: BackupContinuPreferences | null;
+} | null> {
   const zip = await JSZip.loadAsync(data);
   const json = await zip.file(FILTERS_ENTRY)?.async("text");
   if (!json) return null;
-  const payload = JSON.parse(json) as { version?: unknown; filters?: ProjectSheetFilters };
+  const payload = JSON.parse(json) as {
+    version?: unknown;
+    filters?: ProjectSheetFilters;
+    continu?: { order?: unknown; workspaces?: unknown };
+  };
   if (payload?.version !== 1 || !payload.filters || typeof payload.filters !== "object" || Array.isArray(payload.filters)) return null;
-  const { binder, board, arcs } = payload.filters;
-  return { binder: readSheetFilterState("binder", binder), board: readSheetFilterState("board", board), arcs: readSheetFilterState("arcs", arcs) };
+  const { binder, board, arcs, continu } = payload.filters;
+  const filters: ProjectSheetFilters = {
+    binder: readSheetFilterState("binder", binder),
+    board: readSheetFilterState("board", board),
+    arcs: readSheetFilterState("arcs", arcs),
+  };
+  if (continu !== undefined || payload.continu) filters.continu = readSheetFilterState("continu", continu);
+  return { filters, continu: parseBackupContinuPreferences(payload.continu) };
+}
+
+export async function readBackupSheetFilters(data: ArrayBuffer): Promise<ProjectSheetFilters | null> {
+  return (await readBackupFilterPreferences(data))?.filters ?? null;
+}
+
+function parseBackupContinuPreferences(value: unknown): BackupContinuPreferences | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const payload = value as { order?: unknown; workspaces?: unknown };
+  const rawWorkspaces = payload.workspaces;
+  const workspaces = new Map<string, BackupContinuPreferences["workspaces"][string]>();
+  if (rawWorkspaces && typeof rawWorkspaces === "object" && !Array.isArray(rawWorkspaces)) {
+    for (const [scope, entry] of Object.entries(rawWorkspaces)) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const record = entry as { order?: unknown; filter?: unknown };
+      const next: { order?: ContinuOrder; filter?: SheetFilterCriteria } = {};
+      if (record.order !== undefined) next.order = normalizeContinuOrder(record.order);
+      if (record.filter !== undefined && typeof record.filter === "object" && record.filter !== null && !Array.isArray(record.filter)) {
+        next.filter = normalizeSheetFilters("continu", record.filter);
+      }
+      if (next.order !== undefined || next.filter !== undefined) workspaces.set(scope, next);
+    }
+  }
+  return {
+    order: normalizeContinuOrder(payload.order),
+    workspaces: Object.fromEntries(workspaces),
+  };
+}
+
+export function applyBackupContinuPreferences(
+  app: App,
+  root: TFolder,
+  meta: ProjectMeta,
+  prefs: BackupContinuPreferences,
+): void {
+  if (prefs.order === "binder") delete meta.continuOrder;
+  else meta.continuOrder = prefs.order;
+
+  const workspaces = new Map(Object.entries(meta.folderWorkspaces ?? {}));
+  for (const [scope, config] of workspaces) {
+    if (!config || (config.continuOrder === undefined && config.continuFilter === undefined)) continue;
+    delete config.continuOrder;
+    delete config.continuFilter;
+    if (isFolderWorkspaceConfigEmpty(config)) workspaces.delete(scope);
+  }
+  for (const [scope, entry] of Object.entries(prefs.workspaces)) {
+    const path = workspaceScopeToFolderPath(root.path, scope);
+    if (!path || !(app.vault.getAbstractFileByPath(path) instanceof TFolder)) continue;
+    const config = workspaces.get(scope) ?? { version: 1 };
+    if (entry.order !== undefined) config.continuOrder = entry.order;
+    if (entry.filter !== undefined) config.continuFilter = entry.filter;
+    workspaces.set(scope, config);
+  }
+  if (workspaces.size) meta.folderWorkspaces = Object.fromEntries(workspaces);
+  else delete meta.folderWorkspaces;
 }
 
 /** Racine couverte par une sauvegarde. Seul le dossier Manuscrit d'un
@@ -133,7 +206,20 @@ export async function createProjectBackup(app: App, root: TFolder, settings: Bac
   if (settings.projectMeta) {
     const meta = settings.projectMeta[root.path];
     const filters = meta?.sheetFilters ?? {};
-    zip.file(FILTERS_ENTRY, JSON.stringify({ version: 1, filters }));
+    const continuWorkspaces = Object.fromEntries(Object.entries(meta?.folderWorkspaces ?? {}).flatMap(([scope, config]) => {
+      if (!config) return [];
+      const entry: { order?: ContinuOrder; filter?: SheetFilterCriteria } = {};
+      if (config.continuOrder !== undefined) entry.order = normalizeContinuOrder(config.continuOrder);
+      if (config.continuFilter !== undefined) {
+        entry.filter = normalizeSheetFilters("continu", config.continuFilter);
+      }
+      return entry.order !== undefined || entry.filter !== undefined ? [[scope, entry]] : [];
+    }));
+    const continu: BackupContinuPreferences = {
+      order: normalizeContinuOrder(meta?.continuOrder),
+      workspaces: continuWorkspaces,
+    };
+    zip.file(FILTERS_ENTRY, JSON.stringify({ version: 1, filters, continu }));
     const workspaces = Object.fromEntries(Object.entries(meta?.folderWorkspaces ?? {}).flatMap(([scope, config]) =>
       isColumnOrder(config?.outlineColumnOrder) ? [[scope, config.outlineColumnOrder]] : []));
     const project = isColumnOrder(meta?.outlineColumnOrder) ? meta.outlineColumnOrder : [];

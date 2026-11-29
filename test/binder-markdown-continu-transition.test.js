@@ -632,18 +632,18 @@ test("§17. Continu A+B, Maj+clic G : Continu A+B+C+D+E+F+G en UNE seule recompo
   h.getLeafForOpeningFileCalls.length = 0; // Continu A+B existe déjà, ne compter qu'à partir d'ici
 
   const continuView = h.workLeaf.view;
-  let openScopeCalls = 0;
-  const realOpenScope = continuView.openScope.bind(continuView);
-  continuView.openScope = async (scope) => {
-    openScopeCalls++;
-    return realOpenScope(scope);
+  let editorMounts = 0;
+  const mountEditor = continuView.mountEditor.bind(continuView);
+  continuView.mountEditor = () => {
+    editorMounts++;
+    mountEditor();
   };
 
   click(itemFor(h.contentEl, fixture.g.path), { shiftKey: true });
   await settle();
 
   assert.equal(h.workLeaf.view, continuView, "aucune nouvelle leaf");
-  assert.equal(openScopeCalls, 1, "une seule recomposition, jamais un toggle par fichier");
+  assert.equal(editorMounts, 1, "un seul remontage de l’éditeur pour la plage");
   assert.deepEqual(
     h.workLeaf.view.getMemberPaths(),
     [fixture.a.path, fixture.b.path, fixture.c.path, fixture.d.path, fixture.e.path, fixture.f.path, fixture.g.path],

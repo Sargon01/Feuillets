@@ -1,4 +1,6 @@
-import { normalizeSheetDateFilter } from "./sheet-date-filter.js";
+import { povOf } from "../utils/arc-fields.js";
+import { toValue } from "../utils/scene-fields.js";
+import { normalizeSheetDateFilter, sheetDateMatcher } from "./sheet-date-filter.js";
 import { canonicalLabelValue, canonicalStatusValue, normalizeFilterSentinel, type TaxonomyEntry } from "./project-taxonomy.js";
 
 function text(value: unknown): string {
@@ -11,7 +13,7 @@ function selection(value: unknown): string {
 
 export function normalizeSheetFilters(scope: SheetFilterScope, input: Partial<SheetFilterCriteria> = {}): SheetFilterCriteria {
   const binder = scope === "binder";
-  const board = scope === "board";
+  const boardLike = scope === "board" || scope === "continu";
   const arcs = scope === "arcs";
   const date = normalizeSheetDateFilter(input.date);
   return {
@@ -20,8 +22,8 @@ export function normalizeSheetFilters(scope: SheetFilterScope, input: Partial<Sh
     progress: arcs ? "all" : selection(input.progress),
     search: binder ? text(input.search) : "",
     searchContent: binder && input.searchContent !== false,
-    pov: board ? selection(input.pov) : "all",
-    tag: board ? text(input.tag).trim().replace(/^#/, "").toLowerCase() : "",
+    pov: boardLike ? selection(input.pov) : "all",
+    tag: boardLike ? text(input.tag).trim().replace(/^#/, "").toLowerCase() : "",
     arcLabel: arcs ? text(input.arcLabel) : "",
     arcCharacter: arcs ? text(input.arcCharacter) : "",
     arcThread: arcs ? text(input.arcThread) : "",
@@ -108,6 +110,35 @@ export function matchesSheetStatus(raw: string, status: string, palette: readonl
 
 export function matchesSheetLabel(values: readonly string[], label: string): boolean {
   return label === "all" || (label === "none" ? values.length === 0 : values.includes(label));
+}
+
+/** Matching used by the Plan, cards and Continu. Resolvers are lazy so unused
+ * criteria do not read frontmatter or taxonomy for every file. */
+export function createSheetMetadataMatcher(
+  active: SheetFilterCriteria,
+  expectedStatus: string,
+  language: string,
+  now?: Date,
+) {
+  const dateMatch = active.date ? sheetDateMatcher(active.date, language, now) : null;
+  return (fm: SceneFrontmatter, values: {
+    statuses(): readonly TaxonomyEntry[];
+    labels(): readonly string[];
+    tags(): readonly string[];
+  }): boolean => {
+    if (dateMatch && !dateMatch(fm.date)) return false;
+    if (expectedStatus !== "all" && !matchesSheetStatus(toValue(fm.status).trim(), expectedStatus, values.statuses())) return false;
+    if (active.label !== "all" && !matchesSheetLabel(values.labels(), active.label)) return false;
+    if (active.pov !== "all" && povOf(fm) !== (active.pov === "none" ? "" : active.pov)) return false;
+    return !active.tag || values.tags().some((tag) => tag.toLowerCase().includes(active.tag));
+  };
+}
+
+export function sheetProgressState(wc: number, goal: number, tolerance: number): "none" | "hit" | "over" | "under" {
+  if (goal <= 0) return "none";
+  if (wc >= goal - tolerance && wc <= goal + tolerance) return "hit";
+  if (wc > goal + tolerance) return "over";
+  return "under";
 }
 
 export type SheetFilterOptions = Partial<Record<keyof SheetFilterCriteria, ReadonlyMap<string, string>>>;

@@ -15,6 +15,7 @@ import {
 import { detectProjectStructureLocale } from "../src/services/folder-structure.js";
 import { projectCreationNames } from "../src/i18n/project-creation.js";
 import { uniqueBinaryPath, resolveOutputBaseName } from "../src/services/compile-export.js";
+import { BoardView } from "../src/views/board-view.js";
 import { resolveRevisedDocxOutputPath } from "../src/views/docx-review-view.js";
 import { duplicateExportTemplate } from "../src/services/export-templates-custom.js";
 import { duplicateProjectFolder } from "../src/services/project-files.js";
@@ -605,16 +606,19 @@ test("final i18n blocker 5: board-view POV filter migration and normalization", 
   assert.doesNotMatch(boardSource, /\[\s*["']Tous["']\s*,\s*\.\.\.sortedPovs/);
   assert.doesNotMatch(boardSource, /,\s*["']Sans POV["']\s*\]/);
   assert.match(boardSource, /filterValues\(povOptions, "board.filter.noPov"\)/);
-  assert.match(boardSource, /active.pov !== "all"/);
-  assert.match(boardSource, /active.pov === "none"/);
+  assert.match(boardSource, /createSheetMetadataMatcher\(/);
 
-  // 3. Filtering predicate logic:
+  // Exercise the production predicate with persisted legacy and canonical values.
   function evaluatePovFilter(storedFilter, filePov) {
-    const povFilter = normalizeFilterSentinel(storedFilter || "all");
-    if (povFilter && povFilter !== "all") {
-      if (povFilter === "none" ? filePov !== "" : filePov !== povFilter) return false;
-    }
-    return true;
+    const projectFolder = "Novel";
+    const settings = {
+      projectFolder,
+      projectMeta: { [projectFolder]: { sheetFilters: { board: { active: { pov: storedFilter } } } } },
+    };
+    return BoardView.prototype.passesFilter.call(
+      { plugin: { settings }, fm: () => ({ pov: filePov }) },
+      { path: "Novel/Sheet.md" },
+    );
   }
 
   // "all", undefined, legacy "Tous", legacy "All" allow all

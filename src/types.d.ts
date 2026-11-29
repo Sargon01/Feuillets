@@ -186,6 +186,8 @@ declare type FolderWorkspaceConfig = {
   outlineCols?: Record<string, boolean>;
   outlineColumnOrder?: string[];
   outlineSort?: import("./utils/outline-columns.js").OutlineSort;
+  continuOrder?: ContinuOrder;
+  continuFilter?: SheetFilterCriteria;
   indentParagraphs?: boolean;
   liveJustify?: boolean;
   liveEmptyLines?: "normal" | "reduit" | "invisible";
@@ -281,6 +283,7 @@ declare type ProjectMeta = {
   outlineCols?: Record<string, boolean>;
   outlineColumnOrder?: string[];
   outlineSort?: import("./utils/outline-columns.js").OutlineSort;
+  continuOrder?: ContinuOrder;
 
   /* Réglages globaux surchargeables par projet. Repli sur le réglage global
    * du même nom quand absent — voir services/project-settings.ts, seul
@@ -333,7 +336,8 @@ declare type SavedResearchFilter = {
   tag?: string;
 };
 
-declare type SheetFilterScope = "binder" | "board" | "arcs";
+declare type ContinuOrder = "binder" | "date-asc" | "date-desc";
+declare type SheetFilterScope = "binder" | "board" | "arcs" | "continu";
 
 declare type SheetFilterCriteria = {
   date?: import("./services/sheet-date-filter.js").SheetDateFilter;

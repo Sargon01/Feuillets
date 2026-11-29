@@ -107,6 +107,8 @@ Voir [Classeur et navigation](docs/CLASSEUR-ET-NAVIGATION.md).
 
 Le mode **Continu** assemble un fichier, un dossier, une sélection ou un projet dans **un seul éditeur continu**. Les séparations entre feuillets restent visibles et protégées ; chaque modification est redistribuée dans le fichier Markdown source correspondant.
 
+Il peut aussi filtrer la portée courante (statut, étiquette, point de vue, progression, tag, dates relatives ou période personnalisée, filtres enregistrés) et l’afficher selon trois ordres : **Ordre du Classeur** (par défaut), **Chronologique croissant** ou **Chronologique décroissant**. Cet ordre est strictement visuel : il ne modifie jamais le Classeur, les fichiers ni l’ordre des exports. Une sélection filtrée ou triée par date peut également être ouverte en Continu directement depuis le **Plan**.
+
 Il prend aussi en charge **Réorganiser le texte** à l’intérieur de chaque feuillet : paragraphes ou fragments contenus dans un seul paragraphe peuvent être déplacés, jamais à travers une frontière de feuillet.
 
 Aucun manuscrit composite n’est créé sur disque et aucun lot d’onglets Obsidian n’est ouvert. Continu et Aperçu peuvent rester synchronisés sur la même portée.

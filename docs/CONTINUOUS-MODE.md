@@ -19,7 +19,18 @@ Every sheet remains a separate Markdown file. Boundaries are visible and protect
 
 ## Opening Continuous
 
-Use the Binder to open a folder or scope continuously. A selection can form a common scope, and folder isolation can narrow the working context before opening or exporting.
+Use the Binder or the Outline to open a folder or scope continuously. A selection can form a common scope, and folder isolation can narrow the working context before opening or exporting. From the **Outline** (Filter menu or Outline options), you can also open the current scope — including its active filter and chronological date sort — directly in Continuous mode.
+
+## Chronological order and filtering
+
+The **Filter sheets** and **Display order** commands are available from the **Continuous context menu** (right-click in the editor), the **native tab menu** (right-click on the tab), and the view header actions when shown:
+
+- **Display order**: **Binder order** (default), **Chronological (oldest first)**, or **Chronological (newest first)**, reusing the shared comparator from Outline and Timeline (partial dates, times, historical dates; undated or invalid-date sheets placed at the end in Binder order).
+- **Filters**: shared criteria (status, label, POV, progress, tag, dynamic relative date filters such as *Today*, *This week*, *Past*, *Upcoming*, custom ranges) and project saved filters.
+
+Changing the display order is **display-only**: it never alters Binder order, source files, or export compilation order. When unfiltered and in Binder order, Continuous keeps its clean distraction-free layout; whenever a filter or chronological order is active, a compact status strip shows the active state, sheet count, and a quick reset action. When no sheets match, an explicit empty state lets you adjust or clear the filter.
+
+Preferences (order and filters) are persisted per project and independently per declared workspace, and preserved across `.zip` backups and `.feuil` exports/imports. Changing filters or display order flushes unsaved edits first (aborting without data loss on conflict); committed property changes refresh the selection once pending Continuous writes settle. The reset in the strip clears the filters and keeps the display order.
 
 ## Editing
 

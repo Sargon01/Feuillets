@@ -10253,9 +10253,164 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
   overflow: hidden;
 }
 
+.feuillets-scrivenings-container.feuillets-continu-has-bar {
+  display: flex;
+  flex-direction: column;
+}
+
 .feuillets-scrivenings-view {
   height: 100%;
   overflow-y: auto;
+}
+
+.feuillets-scrivenings-container.feuillets-continu-has-bar > .feuillets-scrivenings-view {
+  flex: 1 1 auto;
+  /* Les marges auto du réglage de largeur empêchent l’étirement transversal. */
+  inline-size: 100%;
+  min-height: 0;
+  height: auto;
+}
+
+.view-action.feuillets-continu-action-active {
+  color: var(--interactive-accent);
+}
+
+.feuillets-continu-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  font-size: var(--font-ui-smaller, 12px);
+  color: var(--text-muted);
+  min-height: 30px;
+}
+
+.feuillets-continu-bar-left,
+.feuillets-continu-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.feuillets-continu-bar-left {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+}
+
+.feuillets-continu-bar-right {
+  flex: 0 0 auto;
+}
+
+.feuillets-continu-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s, 4px);
+  background: var(--background-primary);
+  color: var(--text-normal);
+  font-size: inherit;
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.feuillets-continu-pill:hover {
+  background: var(--background-modifier-hover);
+}
+
+.feuillets-continu-pill-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-accent);
+  flex-shrink: 0;
+}
+
+.feuillets-continu-pill-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.feuillets-continu-count {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.feuillets-continu-reset {
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-s, 4px);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.feuillets-continu-reset:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+  border-color: var(--background-modifier-border);
+}
+
+.feuillets-continu-empty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  padding: 32px 20px;
+  color: var(--text-muted);
+}
+
+.feuillets-continu-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--background-secondary);
+  color: var(--text-muted);
+}
+
+.feuillets-continu-empty-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.feuillets-continu-empty-title {
+  margin: 0;
+  font-size: var(--font-ui-medium, 15px);
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.feuillets-continu-empty-hint {
+  margin: 0;
+  max-width: 360px;
+  font-size: var(--font-ui-small, 13px);
+  line-height: 1.45;
+}
+
+.feuillets-continu-empty-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
 }
 
 /* Formatting marks decorate CM source only. Generated content never enters

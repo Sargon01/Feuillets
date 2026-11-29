@@ -45,10 +45,14 @@ test("les deux surfaces comparent les valeurs via l’état de filtrage du proje
   const service = readSource("src/services/sheet-filters.ts");
   assert.match(board, /activeSheetFilters/);
   assert.match(binder, /bindProjectSheetFilters/);
-  for (const source of [board, binder]) {
-    assert.match(source, /matchesSheetLabel/);
-    assert.match(source, /matchesSheetStatus/);
-    assert.match(source, /projectSheetStatusValue/);
+  assert.match(board, /createSheetMetadataMatcher\(/);
+  assert.match(board, /projectSheetStatusValue\(/);
+  assert.match(binder, /projectSheetStatusValue\(/);
+  for (const matcher of ["matchesSheetLabel", "matchesSheetStatus"]) {
+    const directCall = new RegExp(String.raw`\b${matcher}\(`);
+    assert.match(binder, directCall);
+    const sharedMatcher = service.slice(service.indexOf("export function createSheetMetadataMatcher"), service.indexOf("export function sheetProgressState"));
+    assert.match(sharedMatcher, directCall);
   }
   assert.match(service, /normalizeFilterSentinel/);
 });

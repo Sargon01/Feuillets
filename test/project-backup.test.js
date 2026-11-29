@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { TFile, TFolder } from "obsidian";
 import JSZip from "jszip";
 import { createFakeVault } from "./helpers/fake-vault.js";
-import { applyBackupOutlineColumnOrder, createProjectBackup, getBackupsRoot, readBackupOutlineColumnOrder, readBackupSheetFilters } from "../src/services/project-backup.js";
+import { applyBackupContinuPreferences, applyBackupOutlineColumnOrder, createProjectBackup, getBackupsRoot, readBackupFilterPreferences, readBackupOutlineColumnOrder, readBackupSheetFilters } from "../src/services/project-backup.js";
 import { normalizeSheetFilters } from "../src/services/sheet-filters.js";
 
 async function archiveEntries(vault, path) {
@@ -139,4 +139,56 @@ test("ZIP restores root and relative workspace column orders under a different p
   assert.deepEqual(meta.outlineSort, { column: "date", direction: "desc" });
   assert.deepEqual(meta.folderWorkspaces, { Partie: { version: 1, wordGoal: 4500, outlineColumnOrder: [], outlineSort: null } });
   assert.equal(meta.sheetFilters, sheetFilters);
+});
+
+test("ZIP restores Continu filters, chronological order and workspace overrides under a renamed project", async () => {
+  const source = new TFolder("Source");
+  const target = new TFolder("Projet Renommé");
+  const ws = new TFolder("Projet Renommé/Partie");
+  const { vault, fileManager } = createFakeVault([source, target, ws]);
+  const app = { vault, fileManager };
+  const continuActive = normalizeSheetFilters("continu", { status: "draft", date: { kind: "upcoming" } });
+  const continuSaved = [{ name: "À venir", criteria: continuActive }];
+  const wsFilter = normalizeSheetFilters("continu", { pov: "Alice" });
+  const archivePath = await createProjectBackup(app, source, {
+    projectMeta: {
+      Source: {
+        continuOrder: "date-asc",
+        sheetFilters: {
+          continu: { active: continuActive, saved: continuSaved },
+        },
+        folderWorkspaces: {
+          Partie: { version: 1, continuOrder: "date-desc", continuFilter: wsFilter },
+          Absente: { version: 1, continuOrder: "date-asc" },
+        },
+      },
+    },
+  });
+  const bytes = await vault.readBinary(vault.getAbstractFileByPath(archivePath));
+  const filters = await readBackupSheetFilters(bytes);
+  const { continu: continuPrefs } = await readBackupFilterPreferences(bytes);
+  assert.deepEqual(filters.continu.active, continuActive);
+  assert.deepEqual(filters.continu.saved, continuSaved);
+  assert.equal(continuPrefs.order, "date-asc");
+
+  const meta = {
+    folderWorkspaces: {
+      Partie: { version: 1, wordGoal: 2000 },
+      Obsolete: { version: 1, continuOrder: "date-asc" },
+    },
+  };
+  applyBackupContinuPreferences(app, target, meta, continuPrefs);
+  assert.equal(meta.continuOrder, "date-asc");
+  assert.deepEqual(meta.folderWorkspaces, {
+    Partie: { version: 1, wordGoal: 2000, continuOrder: "date-desc", continuFilter: wsFilter },
+  });
+});
+
+test("a ZIP from before Continu has no Continu preference update", async () => {
+  const zip = new JSZip();
+  zip.file("feuillets-project-filters.json", JSON.stringify({ version: 1, filters: { board: { active: { status: "draft" } } } }));
+  const backup = await readBackupFilterPreferences(await zip.generateAsync({ type: "arraybuffer" }));
+  assert.equal(backup.continu, null);
+  assert.equal(Object.hasOwn(backup.filters, "continu"), false);
+  assert.equal(backup.filters.board.active.status, "draft");
 });

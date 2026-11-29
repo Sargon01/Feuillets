@@ -1,3 +1,4 @@
+import { sheetProgressState } from "../services/sheet-filters.js";
 import { VIEW_SCRIVENINGS } from "../constants.js";
 import { workspaceTolerance, workspaceWordGoalDefault } from "../services/folder-workspaces.js";
 import { writeLogicalFrontmatterField, isMappableField } from "../services/frontmatter.js";
@@ -4363,11 +4364,7 @@ export abstract class BaseFeuilletsView extends ItemView {
   }
 
   ringState(wc: number, goal: number, folder: TFolder | null = null): "none" | "hit" | "over" | "under" {
-    const tol = workspaceTolerance(this.app, this.plugin.settings, folder);
-    if (goal <= 0) return "none";
-    if (wc >= goal - tol && wc <= goal + tol) return "hit";
-    if (wc > goal + tol) return "over";
-    return "under";
+    return sheetProgressState(wc, goal, workspaceTolerance(this.app, this.plugin.settings, folder));
   }
 
   fillRing(ring: HTMLElement, wc: number, goal: number, folder: TFolder | null = null): void {
