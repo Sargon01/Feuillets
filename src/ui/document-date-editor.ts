@@ -185,17 +185,23 @@ export function createDocumentDateEditor(
   }
   const ariaControl: HTMLElement = trigger ?? input;
 
+  const setClass = (el: HTMLElement, cls: string, active: boolean): void => {
+    if (typeof el.toggleClass === "function") el.toggleClass(cls, active);
+    else if (active && typeof el.addClass === "function") el.addClass(cls);
+    else if (!active && typeof el.removeClass === "function") el.removeClass(cls);
+    else el.classList?.toggle(cls, active);
+  };
+
   const applyPresentation = (doc: DocumentDate, showRaw: boolean): void => {
     const nextText = showRaw ? draftRaw : formatDisplayValue(doc);
     if (input.value !== nextText) input.value = nextText;
-    if (!showRaw && !doc.raw) field.addClass("is-empty");
-    else field.removeClass("is-empty");
+    setClass(field, "is-empty", !showRaw && !doc.raw);
     if (doc.kind === "invalid") {
-      field.addClass("is-invalid");
-      input.setAttr("title", t("sheetFilters.date.invalid"));
+      setClass(field, "is-invalid", true);
+      input.title = t("sheetFilters.date.invalid");
     } else {
-      field.removeClass("is-invalid");
-      input.setAttr("title", formatDisplayValue(doc));
+      setClass(field, "is-invalid", false);
+      input.title = formatDisplayValue(doc);
     }
   };
 

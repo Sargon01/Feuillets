@@ -468,7 +468,8 @@ test("Plan — édition inline de la date (cellule date, placeholder —)", asyn
   const cell = findFirst(table, (el) => el.classes.has("feuillets-cell-date"));
   assert.ok(cell, "cellule date attendue");
   const editArea = findFirst(cell, (el) => el.classes.has("feuillets-flat-text-cell"));
-  assert.equal(editArea.text, "14 juillet 1789");
+  assert.equal(editArea.value, "14 juillet 1789");
+  assert.equal(editArea.attributes.placeholder, "—");
 });
 
 test("Plan — date vide : placeholder « — »", async () => {
@@ -482,7 +483,8 @@ test("Plan — date vide : placeholder « — »", async () => {
 
   const cell = findFirst(table, (el) => el.classes.has("feuillets-cell-date"));
   const editArea = findFirst(cell, (el) => el.classes.has("feuillets-flat-text-cell"));
-  assert.equal(editArea.text, "—");
+  assert.equal(editArea.value, "");
+  assert.equal(editArea.attributes.placeholder, "—");
 });
 
 test("Plan — pov vide : grammaire « — » (LOT 4)", async () => {
@@ -838,9 +840,9 @@ test("Plan LOT 1 — la date affichée est naturelle, l’éditeur garde le text
   const cell = findFirst(table, (el) => el.classes.has("feuillets-cell-date"));
   assert.ok(cell, "cellule date du Plan trouvée");
   const editArea = findFirst(cell, (el) => el.classes.has("feuillets-flat-text-cell"));
-  assert.equal(editArea.text, "14 juillet 1789");
-  await editArea.trigger("click");
-  assert.equal(findFirst(cell, (el) => el.tag === "textarea").value, "1789-07-14");
+  assert.equal(editArea.value, "14 juillet 1789");
+  await editArea.trigger("focus");
+  assert.equal(editArea.value, "1789-07-14");
 });
 
 /* ===================== HELPER makeClickToEditFmArea (LOT 4) ===================== */
