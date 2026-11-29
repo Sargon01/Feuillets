@@ -5,6 +5,7 @@ import { BaseFeuilletsView } from "./base-feuillets-view.js";
 import { foldAccents } from "../utils/core.js";
 import { openFileActivating } from "../utils/dom.js";
 import { buildTagTree, collectFiles, sortTagNodes } from "../utils/tag-tree.js";
+import { createDocumentDateEditor } from "../ui/document-date-editor.js";
 import { ConfirmModal } from "../ui/basic-modals.js";
 import { t, getLocale } from "../i18n/index.js";
 import { toValue } from "../utils/scene-fields.js";
@@ -201,10 +202,14 @@ export class PropertiesView extends BaseFeuilletsView {
     const row = list.createDiv({ cls: "feuillets-properties-row" });
     row.setAttr("data-key", key);
     const iconEl = row.createSpan({ cls: "feuillets-cell-icon" });
-    setIcon(iconEl, TYPE_ICONS[type] || "text");
+    setIcon(iconEl, TYPE_ICONS[key === "date" ? "date" : type] || "text");
     row.createSpan({ cls: "feuillets-properties-key" }).setText(key);
 
-    if (type === "checkbox") {
+    if (key === "date") {
+      createDocumentDateEditor(row, value, (raw) => this.setFm(file, "date", raw), {
+        cls: "feuillets-properties-value", placeholder: "—",
+      });
+    } else if (type === "checkbox") {
       const cb = row.createEl("input", { type: "checkbox" });
       cb.checked = !!value;
       cb.addEventListener("change", () => {

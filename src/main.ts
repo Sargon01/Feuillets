@@ -111,6 +111,8 @@ import { initScenesEditor, type ScenesEditorPlugin } from "./scenes-editor.js";
 import { folderNoteFor, getOrCreateFolderNote } from "./services/folder-notes.js";
 import { fmOf, rawFrontmatterOf, titleFor, shortTitleFor, compiledTitleFor, tagsOf, labelsOf, folderGoal } from "./services/frontmatter.js";
 import { canonicalLabelValue } from "./services/project-taxonomy.js";
+import { isRelativeSheetDate } from "./services/sheet-date-filter.js";
+import { localCalendarDate } from "./utils/document-date.js";
 import { migrateLegacySheetFilters } from "./services/sheet-filters.js";
 import { getProjectFolder, getProjectRoot, projectDisplayName, depthOf, isFrontMatter, roleOfFolder, roleOfFile, getOrderedChildren, flattenFiles, chapterCount, getChapters, detectProjectStructureLocale } from "./services/folder-structure.js";
 import { resolveEditorialRoot, isOuvrageRoot } from "./services/editorial-roots.js";
@@ -914,6 +916,7 @@ class FeuilletsPlugin extends Plugin {
     this.patchTabTitles();
     this.registerSwipeGestures();
     this.registerAutoBackup();
+    this.registerSheetDateRefresh();
     this.registerEditorExtension(searchHighlightField);
     this.registerEvent(this.app.workspace.on("editor-change", () => {
       if (this._searchReplaceBar?.containerEl) this._searchReplaceBar.scheduleSearch(false);
@@ -1880,17 +1883,10 @@ class FeuilletsPlugin extends Plugin {
   }
 
   registerVaultEvents() {
+    // Folder moves may emit child events before the project root is remapped.
+    // The explicit delete listener handles removing the active project.
     const refresh = () => {
-      if (!this.isLayoutReady) return;
-      if (this.settings.projectFolder && !this.getProjectFolder()) {
-        const af = this.app.vault.getAbstractFileByPath(this.settings.projectFolder);
-        if (!af) {
-          this.settings.projectFolder = "";
-          void this.saveSettings();
-          void this.updateStatusBar();
-        }
-      }
-      this.refreshView();
+      if (this.isLayoutReady) this.refreshView();
     };
     const knownProjectContexts = (): FeuilletsSettings[] => {
       const paths = new Set<string>();
@@ -1962,10 +1958,6 @@ class FeuilletsPlugin extends Plugin {
       if (isRewriteHistoryPath(oldPath) && isRewriteHistoryPath(file.path)) return;
       notifyCrossReferenceEditors(this.app, CROSS_REFERENCE_DEBOUNCE_MS);
       if (file instanceof TFile) this.projectDraftAutoRenamer?.handleRename(file, oldPath);
-      if (this.isLayoutReady) {
-        refresh();
-        this.scheduleJournalStatsUpdate();
-      }
       void this.maybeAutoInitializeResearchFile(file);
       /* Un renommage/déplacement dans le coffre rend obsolètes les chemins
          mémorisés des associations Binder→Recherche : on les remappe pour
@@ -2019,6 +2011,12 @@ class FeuilletsPlugin extends Plugin {
            Recherche lié (linkedResearchFolderPath change) — jamais un nouveau
            Canvas créé ici, seul le refresh du lifecycle existant recalcule. */
         this.carnetLifecycle?.refresh();
+      }
+      // The previous path no longer resolves when Obsidian emits rename.
+      // Remap it before refresh can clear the active project.
+      if (this.isLayoutReady) {
+        refresh();
+        this.scheduleJournalStatsUpdate();
       }
     }));
     this.registerEvent(this.app.vault.on("modify", (file) => {
@@ -7097,6 +7095,35 @@ class FeuilletsPlugin extends Plugin {
       editor.setCursor({ line: cursor.line, ch: cursor.ch + text.length });
     }
     new Notice(t("main.notice.contentInserted"));
+  }
+
+  registerSheetDateRefresh(): void {
+    let day = localCalendarDate(new Date());
+    let timer: number | undefined;
+    const refresh = (): void => {
+      window.clearTimeout(timer);
+      const now = new Date();
+      const currentDay = localCalendarDate(now);
+      if (currentDay !== day) {
+        day = currentDay;
+        const filters = this.settings.projectMeta?.[this.settings.projectFolder ?? ""]?.sheetFilters;
+        if (isRelativeSheetDate(filters?.binder?.active?.date)) this.refreshBinderViews();
+        if (isRelativeSheetDate(filters?.board?.active?.date) || isRelativeSheetDate(filters?.arcs?.active?.date)) {
+          for (const leaf of this.app.workspace.getLeavesOfType(VIEW_BOARD)) {
+            const view = leaf.view as StaleableView;
+            if (!this.leafVisible(leaf)) view._stale = true;
+            else if (typeof view.render === "function") void view.render();
+          }
+        }
+      }
+      const midnight = new Date(now);
+      midnight.setHours(24, 0, 0, 0);
+      timer = window.setTimeout(refresh, midnight.getTime() - now.getTime() + 50);
+    };
+    this.registerDomEvent(window, "focus", refresh);
+    this.registerDomEvent(document, "visibilitychange", refresh);
+    this.register(() => window.clearTimeout(timer));
+    refresh();
   }
 
   /** Sauvegarde automatique périodique (.zip de tout le projet actif dans

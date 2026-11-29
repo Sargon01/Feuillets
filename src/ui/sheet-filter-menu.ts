@@ -1,4 +1,5 @@
-import { Modal, Notice, Setting, type App, type Menu } from "obsidian";
+import { SHEET_DATE_PRESETS, normalizeSheetDateFilter, type SheetDateFilter } from "../services/sheet-date-filter.js";
+import { Modal, Notice, Setting, Menu, type App } from "obsidian";
 import { t } from "../i18n/index.js";
 import {
   filterNameKey, missingSheetFilterValues, sameSheetFilters, type SheetFilterOptions,
@@ -115,4 +116,69 @@ export function addSheetFilterMenu(menu: Menu, context: FilterMenuContext): void
   }
   menu.addItem((item) => item.setTitle(t("sheetFilters.save")).setIcon("bookmark-plus").onClick(() => saveCurrentFilters(context)));
   menu.addItem((item) => item.setTitle(t("sheetFilters.manage")).setIcon("settings-2").onClick(() => new ManageSheetFiltersModal(context).open()));
+}
+
+class CustomSheetDateModal extends Modal {
+  constructor(app: App, private readonly current: SheetDateFilter | undefined, private readonly apply: (filter: SheetDateFilter) => Promise<void>) {
+    super(app);
+    this.setTitle(t("sheetFilters.date.custom"));
+  }
+
+  onOpen(): void {
+    const form = this.contentEl.createEl("form");
+    form.createEl("p", { text: t("sheetFilters.date.periodHelp") });
+    const makeBound = (label: string, value: string): HTMLInputElement => {
+      const row = form.createDiv({ cls: "feuillets-date-range-bound" });
+      const input = row.createEl("label", { text: label }).createEl("input", { type: "text" });
+      input.value = value;
+      return input;
+    };
+    const current = this.current?.kind === "custom" ? this.current : undefined;
+    const from = makeBound(t("sheetFilters.date.from"), current?.from ?? "");
+    const to = makeBound(t("sheetFilters.date.to"), current?.to ?? "");
+    const buttons = form.createDiv({ cls: "feuillets-modal-buttons" });
+    buttons.createEl("button", { type: "button", text: t("shared.cancel") })
+      .addEventListener("click", () => this.close());
+    buttons.createEl("button", { text: t("sheetFilters.date.apply"), type: "submit", cls: "mod-cta" });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const filter = normalizeSheetDateFilter({ kind: "custom", from: from.value, to: to.value });
+      if (!filter) {
+        new Notice(t("sheetFilters.date.invalidPeriod"));
+        return;
+      }
+      this.close();
+      void this.apply(filter);
+    });
+    from.focus();
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+  }
+}
+
+export function addDateFilterMenu(
+  menu: Menu, app: App, origin: MouseEvent, current: SheetDateFilter | undefined,
+  apply: (filter: SheetDateFilter | undefined) => Promise<void>,
+): void {
+  const populate = (choices: Menu): void => {
+    choices.addItem((item) => item.setTitle(t("sheetFilters.date.all")).setChecked(!current).onClick(() => apply(undefined)));
+    for (const kind of SHEET_DATE_PRESETS) {
+      choices.addItem((item) => item.setTitle(t(`sheetFilters.date.${kind}`))
+        .setChecked(current?.kind === kind).onClick(() => apply({ kind })));
+    }
+    choices.addItem((item) => item.setTitle(t("sheetFilters.date.custom")).setChecked(current?.kind === "custom")
+      .onClick(() => new CustomSheetDateModal(app, current, apply).open()));
+  };
+  menu.addSeparator();
+  menu.addItem((item) => {
+    const label = t("board.col.date");
+    item.setIcon("calendar").setTitle(current ? `${label} · ${t(`sheetFilters.date.${current.kind}`)}` : label);
+    item.onClick(() => {
+      const choices = new Menu();
+      populate(choices);
+      choices.showAtMouseEvent(origin);
+    });
+  });
 }

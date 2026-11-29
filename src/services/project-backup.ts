@@ -3,6 +3,7 @@ import type { App } from "obsidian";
 import JSZip from "jszip";
 import { ensureFolder } from "./project-files.js";
 import { feuilletsAuxiliaryPath, isStructuredManuscriptRoot } from "./folder-structure.js";
+import { normalizeOutlineSort, type OutlineSort } from "../utils/outline-columns.js";
 import { readSheetFilterState } from "./sheet-filters.js";
 import { isFolderWorkspaceConfigEmpty, workspaceScopeToFolderPath } from "./folder-workspaces.js";
 
@@ -16,6 +17,7 @@ const OUTLINE_ENTRY = "feuillets-outline-columns.json";
 type BackupOutlineColumnOrder = {
   project: string[];
   workspaces: Record<string, string[]>;
+  sort?: { project: OutlineSort; workspaces: Record<string, OutlineSort> };
 };
 
 function isColumnOrder(value: unknown): value is string[] {
@@ -26,13 +28,19 @@ export async function readBackupOutlineColumnOrder(data: ArrayBuffer): Promise<B
   const zip = await JSZip.loadAsync(data);
   const json = await zip.file(OUTLINE_ENTRY)?.async("text");
   if (!json) return null;
-  const payload = JSON.parse(json) as { version?: unknown; project?: unknown; workspaces?: unknown } | null;
+  const payload = JSON.parse(json) as { version?: unknown; project?: unknown; workspaces?: unknown; sort?: BackupOutlineColumnOrder["sort"] } | null;
   if (payload?.version !== 1 || !isColumnOrder(payload.project)) return null;
   const { workspaces } = payload;
   if (!workspaces || typeof workspaces !== "object" || Array.isArray(workspaces)) return null;
+  const sort = payload.sort;
   return {
     project: payload.project,
     workspaces: Object.fromEntries(Object.entries(workspaces).filter(([, order]) => isColumnOrder(order))),
+    ...(sort && typeof sort === "object" && sort.workspaces && typeof sort.workspaces === "object" && !Array.isArray(sort.workspaces)
+      ? { sort: {
+        project: normalizeOutlineSort(sort.project),
+        workspaces: Object.fromEntries(Object.entries(sort.workspaces).map(([scope, value]) => [scope, normalizeOutlineSort(value)])),
+      } } : {}),
   };
 }
 
@@ -40,15 +48,20 @@ export function applyBackupOutlineColumnOrder(app: App, root: TFolder, meta: Pro
   meta.outlineColumnOrder = [...order.project];
   const workspaces = new Map(Object.entries(meta.folderWorkspaces ?? {}));
   for (const [scope, config] of workspaces) {
-    if (config?.outlineColumnOrder === undefined) continue;
+    if (!config || (config.outlineColumnOrder === undefined && (!order.sort || config.outlineSort === undefined))) continue;
     delete config.outlineColumnOrder;
+    if (order.sort) delete config.outlineSort;
     if (isFolderWorkspaceConfigEmpty(config)) workspaces.delete(scope);
   }
-  for (const [scope, localOrder] of Object.entries(order.workspaces)) {
+  const localSorts = new Map(Object.entries(order.sort?.workspaces ?? {}));
+  if (order.sort) meta.outlineSort = order.sort.project;
+  for (const scope of new Set([...Object.keys(order.workspaces), ...localSorts.keys()])) {
     const path = workspaceScopeToFolderPath(root.path, scope);
     if (!path || !(app.vault.getAbstractFileByPath(path) instanceof TFolder)) continue;
     const config = workspaces.get(scope) ?? { version: 1 };
-    config.outlineColumnOrder = [...localOrder];
+    if (Object.prototype.hasOwnProperty.call(order.workspaces, scope)) config.outlineColumnOrder = [...order.workspaces[scope]];
+    const sort = localSorts.get(scope);
+    if (sort !== undefined) config.outlineSort = sort;
     workspaces.set(scope, config);
   }
   if (workspaces.size) meta.folderWorkspaces = Object.fromEntries(workspaces);
@@ -124,7 +137,12 @@ export async function createProjectBackup(app: App, root: TFolder, settings: Bac
     const workspaces = Object.fromEntries(Object.entries(meta?.folderWorkspaces ?? {}).flatMap(([scope, config]) =>
       isColumnOrder(config?.outlineColumnOrder) ? [[scope, config.outlineColumnOrder]] : []));
     const project = isColumnOrder(meta?.outlineColumnOrder) ? meta.outlineColumnOrder : [];
-    zip.file(OUTLINE_ENTRY, JSON.stringify({ version: 1, project, workspaces }));
+    const sort = {
+      project: normalizeOutlineSort(meta?.outlineSort),
+      workspaces: Object.fromEntries(Object.entries(meta?.folderWorkspaces ?? {}).flatMap(([scope, config]) =>
+        config?.outlineSort === undefined ? [] : [[scope, normalizeOutlineSort(config.outlineSort)]])),
+    };
+    zip.file(OUTLINE_ENTRY, JSON.stringify({ version: 1, project, workspaces, sort }));
   }
   const data = await zip.generateAsync({ type: "arraybuffer" });
 

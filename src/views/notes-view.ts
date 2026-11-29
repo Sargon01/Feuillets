@@ -1,3 +1,4 @@
+import { createDocumentDateEditor } from "../ui/document-date-editor.js";
 import { mountRewriteHistoryEntries, rewriteHistorySummary } from "../ui/rewrite-history-section.js";
 import { isRewriteHistoryPath } from "../services/rewrite-history-store.js";
 import type { RewriteHistory } from "../services/rewrite-history.js";
@@ -1556,10 +1557,14 @@ export class NotesView extends BaseFeuilletsView {
     const row = list.createDiv({ cls: "feuillets-properties-row" });
     row.setAttr("data-key", key);
     const iconEl = row.createSpan({ cls: "feuillets-cell-icon" });
-    setIcon(iconEl, TYPE_ICONS[type] || "text");
+    setIcon(iconEl, TYPE_ICONS[key === "date" ? "date" : type] || "text");
     row.createSpan({ cls: "feuillets-properties-key" }).setText(key);
 
-    if (type === "checkbox" && typeof value === "boolean") {
+    if (key === "date") {
+      createDocumentDateEditor(row, value, (raw) => this.setFm(file, "date", raw), {
+        cls: "feuillets-properties-value", placeholder: "—",
+      });
+    } else if (type === "checkbox" && typeof value === "boolean") {
       const cb = row.createEl("input", { type: "checkbox" });
       cb.checked = value;
       cb.addEventListener("change", () => {

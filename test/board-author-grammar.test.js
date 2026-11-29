@@ -468,7 +468,7 @@ test("Plan — édition inline de la date (cellule date, placeholder —)", asyn
   const cell = findFirst(table, (el) => el.classes.has("feuillets-cell-date"));
   assert.ok(cell, "cellule date attendue");
   const editArea = findFirst(cell, (el) => el.classes.has("feuillets-flat-text-cell"));
-  assert.equal(editArea.text, "1789-07-14");
+  assert.equal(editArea.text, "14 juillet 1789");
 });
 
 test("Plan — date vide : placeholder « — »", async () => {
@@ -826,7 +826,7 @@ test("Menu Plan — bascule « Retour à la ligne des textes longs » : coche l'
   assert.equal(item2.checked, true, "préférence restaurée à partir de settings.outlineWrapLongText");
 });
 
-test("Plan LOT 1 — comportement d'édition de date dans le Plan reste inchangé", async () => {
+test("Plan LOT 1 — la date affichée est naturelle, l’éditeur garde le texte source", async () => {
   const file = new TFile("Projet/Manuscrit/Scène.md");
   file.__fm = { date: "1789-07-14" };
   const { view, root } = buildOutlineHarness({ children: [file] });
@@ -838,7 +838,9 @@ test("Plan LOT 1 — comportement d'édition de date dans le Plan reste inchang�
   const cell = findFirst(table, (el) => el.classes.has("feuillets-cell-date"));
   assert.ok(cell, "cellule date du Plan trouvée");
   const editArea = findFirst(cell, (el) => el.classes.has("feuillets-flat-text-cell"));
-  assert.equal(editArea.text, "1789-07-14", "valeur YAML affichée dans le Plan");
+  assert.equal(editArea.text, "14 juillet 1789");
+  await editArea.trigger("click");
+  assert.equal(findFirst(cell, (el) => el.tag === "textarea").value, "1789-07-14");
 });
 
 /* ===================== HELPER makeClickToEditFmArea (LOT 4) ===================== */
@@ -3951,7 +3953,7 @@ test("Plan — Fil : même contrat vers thread", async () => {
   assert.deepEqual(saved[0].value, ["Intrigue A", "Intrigue B"]);
 });
 
-/* ===================== PLAN — tri visuel session-only (§8-16/§21) ===================== */
+/* ===================== PLAN — tri visuel (§8-16/§21) ===================== */
 
 function buildOutlineSortHarness({ children, wc = {}, outlineColumns } = {}) {
   const root = new TFolder("Projet/Manuscrit");
@@ -5059,4 +5061,37 @@ test("Création — le « + » n'appelle JAMAIS vault.create ni vault.createFold
   menu.items[1].callback();
   assert.equal(created.length, 2, "exactement deux créations (feuillet + dossier)");
   assert.deepEqual(created.map((c) => c.kind), ["sheet", "folder"], "uniquement via le moteur du Binder — vault.create/vault.createFolder jamais appelés");
+});
+
+test("Le tri Date du Plan est restauré et suspendu si sa colonne est masquée", async () => {
+  const files = [
+    ["Soir", "September 15, 2026 at 9 PM"],
+    ["Minuit", "2026-09-15T00:00"],
+    ["Jour", "15 septembre 2026"],
+  ].map(([name, date]) => {
+    const file = new TFile(`Projet/Manuscrit/${name}.md`);
+    file.__fm = { date };
+    return file;
+  });
+  const { view, root, plugin } = buildOutlineSortHarness({ children: files });
+  const meta = plugin.settings.projectMeta = { [root.path]: {} };
+  const preferences = { project: root, workspace: null };
+  const render = async () => {
+    const container = new FakeElement();
+    await view.renderOutline(container, root, () => {}, 1, preferences);
+    return container;
+  };
+  await headCellByLabel(await render(), "Date").trigger("click");
+  assert.deepEqual(meta[root.path].outlineSort, { column: "date", direction: "asc" });
+  assert.deepEqual(outlineSceneTitles(await render()), ["Jour", "Minuit", "Soir"]);
+
+  view.outlineColumns.date = false;
+  assert.deepEqual(outlineSceneTitles(await render()), ["Soir", "Minuit", "Jour"]);
+  assert.equal(meta[root.path].outlineSort.direction, "asc");
+  view.outlineColumns.date = true;
+  assert.deepEqual(outlineSceneTitles(await render()), ["Jour", "Minuit", "Soir"]);
+  await headCellByLabel(await render(), "Date").trigger("click");
+  assert.equal(meta[root.path].outlineSort.direction, "desc");
+  await headCellByLabel(await render(), "Date").trigger("click");
+  assert.equal(meta[root.path].outlineSort, null);
 });

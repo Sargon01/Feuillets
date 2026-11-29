@@ -36,14 +36,16 @@ import {
   labelFilterOptions,
 } from "../services/project-taxonomy.js";
 import { activeSheetFilters, bindProjectSheetFilters, matchesSheetLabel, normalizeSheetFilters } from "../services/sheet-filters.js";
-import { addSheetFilterMenu } from "../ui/sheet-filter-menu.js";
+import { addDateFilterMenu, addSheetFilterMenu } from "../ui/sheet-filter-menu.js";
+import { createDocumentDateEditor } from "../ui/document-date-editor.js";
+import { sheetDateMatcher } from "../services/sheet-date-filter.js";
 import { toValue } from "../utils/scene-fields.js";
 import { workspaceLabels, workspaceStatuses } from "../services/folder-workspaces.js";
 import { resolveWorkspaceResearchFolder } from "../services/workspace-research.js";
 import { buildBoardTimelineOptionsMenu, renderBoardTimeline } from "./board-timeline.js";
 import { resolveBoardFolderScope } from "./board-scope.js";
 import { renderBoardOutline, type OutlineRenderContext } from "./board-outline.js";
-import { OUTLINE_DEFAULT_WIDTH, OUTLINE_MIN_WIDTH } from "../utils/outline-columns.js";
+import { OUTLINE_DEFAULT_WIDTH, OUTLINE_MIN_WIDTH, normalizeOutlineSort, type OutlineSort } from "../utils/outline-columns.js";
 
 type ProjectNode = TFile | TFolder;
 export type BoardModeKey = "board" | "outline" | "arcs" | "timeline";
@@ -380,6 +382,7 @@ export class BoardView extends BaseFeuilletsView {
 
   passesFilter(file: TFile): boolean {
     const active = activeSheetFilters(this.plugin.settings, this.plugin.settings.projectFolder ?? "", "board");
+    if (active.date && !sheetDateMatcher(active.date, getLocale())(this.fm(file).date)) return false;
     if (active.status !== "all") {
       const status = toValue(this.fm(file).status).trim();
       if (active.status === "none" ? status !== "" : status !== active.status) return false;
@@ -399,8 +402,8 @@ export class BoardView extends BaseFeuilletsView {
   }
 
   filterActive(): boolean {
-    const { status, label, progress, pov, tag } = activeSheetFilters(this.plugin.settings, this.plugin.settings.projectFolder ?? "", "board");
-    return status !== "all" || label !== "all" || progress !== "all" || pov !== "all" || !!tag;
+    const { status, label, progress, pov, tag, date } = activeSheetFilters(this.plugin.settings, this.plugin.settings.projectFolder ?? "", "board");
+    return status !== "all" || label !== "all" || progress !== "all" || pov !== "all" || !!tag || !!date;
   }
 
   gridStyle(el: HTMLElement): void {
@@ -545,15 +548,15 @@ export class BoardView extends BaseFeuilletsView {
     const presetsScope = trame ? "arcs" : "board";
     const presets = trame ? bindProjectSheetFilters(S, () => manuscriptRoot.path, "arcs", () => this.plugin.saveSettings()) : filters;
     const applyPreset = async (criteria: SheetFilterCriteria) => {
-      await presets.update(criteria);
+      await presets.update({ ...criteria, date: criteria.date });
       if (this.getProjectFolder()?.path === manuscriptRoot.path) await this.render(true);
     };
     const applyFilters = async (criteria: Partial<SheetFilterCriteria>) => {
       await filters.update(criteria);
       if (this.getProjectFolder()?.path === manuscriptRoot.path) await this.render(true);
     };
-    const { arcLabel, arcCharacter, arcThread, arcPov } = presets.read().active;
-    const filterActive = trame ? Boolean(arcLabel || arcCharacter || arcThread || arcPov) : this.filterActive();
+    const { arcLabel, arcCharacter, arcThread, arcPov, date: arcDate } = presets.read().active;
+    const filterActive = trame ? Boolean(arcLabel || arcCharacter || arcThread || arcPov || arcDate) : this.filterActive();
     this.iconBtn(bar, filterActive ? "filter" : "list-filter", t("board.filter.tooltip"), (e: MouseEvent) => {
       const menu = new Menu();
       const { active } = filters.read();
@@ -612,6 +615,8 @@ export class BoardView extends BaseFeuilletsView {
       menu.addItem((item) => item.setTitle(t("board.filter.tagPrompt")).setIcon("tag").onClick(() => {
         new TagFilterModal(this.app, active.tag, (tag) => applyFilters({ tag })).open();
       }));
+      addDateFilterMenu(menu, this.app, e, trame ? arcDate : active.date, (date) =>
+        trame ? presets.update({ date }).then(() => this.render(true)) : applyFilters({ date }));
       addSheetFilterMenu(menu, {
         app: this.app, scope: presetsScope, read: presets.read, save: presets.save, apply: applyPreset,
         options: trame ? {
@@ -1310,6 +1315,12 @@ export class BoardView extends BaseFeuilletsView {
 
   makeClickToEditFmArea(parent: HTMLElement, file: TFile, key: string, placeholder: string, maxLines = 6, afterSave?: () => void | Promise<void>): HTMLElement {
     const fm = this.fm(file);
+    if (key === "date") {
+      return createDocumentDateEditor(parent, fm.date, async (raw) => {
+        await this.setFm(file, "date", raw);
+        await this.render(true);
+      }, { cls: "feuillets-flat-text-cell", placeholder, maxLines });
+    }
     const val = toValue(fm[key]);
     /* Texte affiché par la cellule : valeur brute si non vide, sinon
        placeholder. Le textarea, lui, reçoit TOUJOURS la valeur brute
@@ -1639,7 +1650,8 @@ export class BoardView extends BaseFeuilletsView {
     const S = this.plugin.settings;
     const project = this.plugin.getProjectFolder?.();
     const filters = bindProjectSheetFilters(S, () => project?.path ?? S.projectFolder ?? "", "arcs", () => this.plugin.saveSettings());
-    const { arcLabel, arcCharacter, arcThread, arcPov } = filters.read().active;
+    const { arcLabel, arcCharacter, arcThread, arcPov, date } = filters.read().active;
+    const matchesDate = sheetDateMatcher(date, getLocale());
     const applyArcFilter = async (criteria: Partial<SheetFilterCriteria>) => {
       await filters.update(criteria);
       if (this.plugin.getProjectFolder() === project) await this.render(true);
@@ -1769,14 +1781,14 @@ export class BoardView extends BaseFeuilletsView {
 
     const activeLabels = filterLabel ? [filterLabel] : sortedLabels;
     const activeFils = filterFil ? [filterFil] : sortedFils;
-    const matchedSet = (filterLabel || filterFil || filterPerso || filterPov)
+    const matchedSet = (filterLabel || filterFil || filterPerso || filterPov || date)
       ? new Set(fileItems.filter((i) => {
           const path = i.file.path;
           if (filterLabel && !(labelMap.get(path) || []).includes(filterLabel)) return false;
           if (filterFil && !(filsMap.get(path) || []).includes(filterFil)) return false;
           if (filterPerso && !(personnagesMap.get(path) || []).includes(filterPerso)) return false;
           if (filterPov && povMap.get(path) !== filterPov) return false;
-          return true;
+          return matchesDate(this.fm(i.file).date);
         }).map((i) => i.file.path))
       : null;
 
@@ -2378,8 +2390,8 @@ export class BoardView extends BaseFeuilletsView {
      3e retour à l'ordre Binder, puis on recommence. Cliquer une AUTRE colonne
      abandonne immédiatement la précédente et active la nouvelle en ascendant.
      Le nom de colonne lui-même est la commande de tri — jamais de menu ni de
-     toolbar supplémentaire. État session-only, aucune persistance. */
-  cycleOutlineSort(colId: string): void {
+     toolbar supplémentaire. */
+  cycleOutlineSort(colId: string, persist?: (sort: OutlineSort) => void): void {
     if (this.outlineSortColumn !== colId) {
       this.outlineSortColumn = colId;
       this.outlineSortDirection = "asc";
@@ -2389,6 +2401,7 @@ export class BoardView extends BaseFeuilletsView {
       this.outlineSortColumn = null;
       this.outlineSortDirection = null;
     }
+    persist?.(normalizeOutlineSort({ column: this.outlineSortColumn, direction: this.outlineSortDirection }));
     void this.render(true);
   }
 
@@ -2427,22 +2440,35 @@ export class BoardView extends BaseFeuilletsView {
       ? resolveFolderWorkspaceValue(meta, project.path, local.path, "outlineColumnOrder", meta?.outlineColumnOrder).value
       : meta?.outlineColumnOrder;
 
+    if (project) {
+      const sort = normalizeOutlineSort(local
+        ? resolveFolderWorkspaceValue(meta, project.path, local.path, "outlineSort", meta?.outlineSort).value
+        : meta?.outlineSort);
+      this.outlineSortColumn = sort?.column ?? null;
+      this.outlineSortDirection = sort?.direction ?? null;
+    }
+    const targetPreferences = () => {
+      if (!project || this._renderGen !== gen) return null;
+      return local
+        ? ensureExactFolderWorkspaceConfig(this.app, settings, local)
+        : settings.projectMeta[project.path] ??= {};
+    };
+    const outlineColumns = this.outlineColumns || settings.outlineCols;
+    const sortColumn = this.outlineSortColumn;
+    const sortVisible = sortColumn === "title" || (sortColumn !== null && !!outlineColumns[sortColumn]);
     const ctx: OutlineRenderContext = {
       settings,
-      outlineColumns: this.outlineColumns || settings.outlineCols,
+      outlineColumns,
       outlineColumnOrder,
       saveColumnOrder: (order) => {
-        if (!project || this._renderGen !== gen) return;
-        const target = local
-          ? ensureExactFolderWorkspaceConfig(this.app, settings, local)
-          : settings.projectMeta[project.path] ??= {};
+        const target = targetPreferences();
         if (!target) return;
         target.outlineColumnOrder = order;
         void this.plugin.saveSettings();
         void this.render(true);
       },
-      outlineSortColumn: this.outlineSortColumn,
-      outlineSortDirection: this.outlineSortDirection,
+      outlineSortColumn: sortVisible ? sortColumn : null,
+      outlineSortDirection: sortVisible ? this.outlineSortDirection : null,
       outlineDblClickDelayMs: this.outlineDblClickDelayMs,
       wcMap: this.wcMap || new Map<string, number>(),
       generation: gen,
@@ -2457,7 +2483,12 @@ export class BoardView extends BaseFeuilletsView {
       saveSettings: () => this.plugin.saveSettings(),
       rerender: () => { void this.render(true); },
       onFocusFolder: (folder) => this.focusBoardFolder(folder),
-      cycleSort: (column) => this.cycleOutlineSort(column),
+      cycleSort: (column) => this.cycleOutlineSort(column, (sort) => {
+        const target = targetPreferences();
+        if (!target) return;
+        target.outlineSort = sort;
+        void this.plugin.saveSettings();
+      }),
       attachColumnResize: (resizer, column, updateGrid) => this.attachColumnResize(resizer, column, updateGrid),
       isMultiSelected: (file) => !!this.plugin._binderMultiSelect?.has(file.path),
       isEditableContextTarget: (event) => this.isEditableContextTarget(event),

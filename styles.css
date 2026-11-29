@@ -12985,3 +12985,28 @@ body.feuillets-writing-colors .workspace-leaf-content[data-type="feuillets-scriv
   align-items: center;
   gap: var(--size-4-2);
 }
+
+.feuillets-document-date-editor {
+  display: grid;
+  justify-items: start;
+  gap: var(--size-4-1);
+  width: 100%;
+  min-width: 0;
+}
+
+.feuillets-document-date-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--size-4-1);
+}
+
+.feuillets-document-date-controls label,
+.feuillets-date-range-bound label {
+  display: grid;
+  gap: var(--size-4-1);
+}
+
+.feuillets-date-range-bound {
+  margin-bottom: var(--size-4-2);
+}

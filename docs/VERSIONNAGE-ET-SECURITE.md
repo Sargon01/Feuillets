@@ -18,9 +18,9 @@ Dans Markdown et Continu, utilisez le menu contextuel de l’éditeur pour **Aff
 
 Les sauvegardes ZIP protègent les fichiers du projet. Un dossier utilisé tel quel est sauvegardé dans son propre périmètre ; un projet structuré autour de `Manuscrit` peut couvrir le dossier projet qui contient ce manuscrit. Le dossier de sauvegarde est exclu de sa propre archive.
 
-Les sauvegardes ZIP récentes emportent aussi les critères actifs et les filtres enregistrés. Après avoir récupéré les fichiers du projet, ouvrez ce projet, rendez le ZIP accessible dans le coffre et lancez **Restaurer les filtres du projet depuis une sauvegarde ZIP**. Choisissez l’archive puis confirmez le remplacement. Les ZIP créés avant cette fonction restent utilisables pour récupérer les fichiers.
+Les sauvegardes ZIP récentes emportent aussi les critères actifs et les filtres enregistrés, y compris les critères temporels relatifs. Après avoir récupéré les fichiers du projet, ouvrez ce projet, rendez le ZIP accessible dans le coffre et lancez **Restaurer les filtres du projet depuis une sauvegarde ZIP**. Choisissez l’archive puis confirmez le remplacement. Les ZIP créés avant cette fonction restent utilisables pour récupérer les fichiers.
 
-Les sauvegardes ZIP incluent aussi l’ordre des colonnes du Plan pour le projet et ses espaces de travail. Pour le récupérer, ouvrez le projet et lancez **Restaurer l’ordre des colonnes depuis une sauvegarde ZIP**. Choisissez un ZIP dans le coffre, puis confirmez.
+Les sauvegardes ZIP incluent aussi l’ordre des colonnes et le tri du Plan pour le projet et ses espaces de travail. Pour le récupérer, ouvrez le projet et lancez **Restaurer l’ordre des colonnes et le tri depuis une sauvegarde ZIP**. Choisissez un ZIP dans le coffre, puis confirmez.
 
 ## Instantanés
 

@@ -18,9 +18,9 @@ In a Markdown or Continuous editor, use **Show invisible characters** or **Hide 
 
 ZIP backups protect project files. An as-is folder is backed up within its own scope; a structured project around `Manuscrit` may cover the surrounding project folder. The backup destination is excluded from its own archive.
 
-New ZIP backups also include active criteria and saved filters. After recovering the project files, open that project, make the ZIP available in the vault and run **Restore project filters from a ZIP backup**. Choose the archive and confirm replacement. Older ZIPs can still be used to recover files.
+New ZIP backups also include active criteria and saved filters, including relative date criteria. After recovering the project files, open that project, make the ZIP available in the vault and run **Restore project filters from a ZIP backup**. Choose the archive and confirm replacement. Older ZIPs can still be used to recover files.
 
-ZIP backups also include the Outline column order for the project and its workspaces. To recover it, open the project and run **Restore column order from a ZIP backup**. Select a ZIP in the vault, then confirm.
+ZIP backups also include the Outline column order and sort for the project and its workspaces. To recover it, open the project and run **Restore column order and sorting from a ZIP backup**. Select a ZIP in the vault, then confirm.
 
 ## Snapshots
 

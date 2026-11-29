@@ -1,5 +1,5 @@
 import { TFile, TFolder } from "obsidian";
-import { parseStoryDate } from "../utils/core.js";
+import { compareDocumentDates, readDocumentDate } from "../utils/document-date.js";
 import { t } from "../i18n/index.js";
 import { toValue } from "../utils/scene-fields.js";
 import { filsOf, povOf } from "../utils/arc-fields.js";
@@ -74,7 +74,6 @@ function sortValue(ctx: OutlineRenderContext, file: TFile, column: string): stri
     case "label": return ctx.labelOf(file);
     case "status": return String(toValue(frontmatter.status) || "");
     case "tags": return ctx.tagsOf(file).join(", ");
-    case "date": return parseStoryDate(frontmatter.date)?.sort ?? "";
     case "words": return ctx.wcMap.get(file.path) || 0;
     case "goal": {
       const raw = frontmatter.goal;
@@ -249,8 +248,15 @@ export async function renderBoardOutline(container: HTMLElement, scopeFolder: TF
   const sortDirection = ctx.outlineSortDirection;
   if (sortColumn && sortDirection) {
     const entries = collectFiles(ctx, scopeFolder).filter((entry) => ctx.passesFilter(entry.file));
+    const dates = sortColumn === "date"
+      ? new Map(entries.map(({ file }) => [file, readDocumentDate(ctx.fm(file).date)]))
+      : null;
     const sorted = entries.sort((a, b) => {
-      const result = compareValues(ctx, a.file, b.file, sortColumn, sortDirection);
+      const left = dates?.get(a.file);
+      const right = dates?.get(b.file);
+      const result = left && right
+        ? compareDocumentDates(left, right, sortDirection)
+        : compareValues(ctx, a.file, b.file, sortColumn, sortDirection);
       return result || a.binderFlatIndex - b.binderFlatIndex;
     });
     for (const entry of sorted) {

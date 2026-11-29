@@ -168,6 +168,11 @@ function createSourceWarpiFixture() {
         name: "WARPI",
         type: "fiction",
         outlineColumnOrder: ["date", "words", "title"],
+        outlineSort: { column: "date", direction: "asc" },
+        sheetFilters: { board: {
+          active: { date: { kind: "thisWeek" } },
+          saved: [{ name: "Archives", criteria: { date: { kind: "custom", from: "44 BCE", to: "1 AD" } } }],
+        } },
         composition: {
           summary: true,
           tables: false,
@@ -179,6 +184,7 @@ function createSourceWarpiFixture() {
           NEFES: {
             wordGoal: 45000,
             outlineColumnOrder: ["words", "title", "date"],
+            outlineSort: null,
             ouvrage: {
               version: 1,
               composition: nefesLocalComposition,
@@ -317,6 +323,10 @@ test("Aller-retour .feuil complet : transport fidèle des ouvrages, compositions
   // AUTRE_TOME reste hérité : aucune ouvrage.composition ne lui est ajoutée
   const importedMeta = destSettings.projectMeta["Imports/WARPI"];
   assert.deepEqual(importedMeta.outlineColumnOrder, ["date", "words", "title"]);
+  assert.deepEqual(importedMeta.outlineSort, { column: "date", direction: "asc" });
+  assert.equal(importedMeta.folderWorkspaces.NEFES.outlineSort, null);
+  assert.deepEqual(importedMeta.sheetFilters.board.active.date, { kind: "thisWeek" });
+  assert.deepEqual(importedMeta.sheetFilters.board.saved[0].criteria.date, { kind: "custom", from: "44 BCE", to: "1 AD" });
   assert.deepEqual(importedMeta.folderWorkspaces.NEFES.outlineColumnOrder, ["words", "title", "date"]);
   const autreTomeConfig = importedMeta.folderWorkspaces.AUTRE_TOME;
   assert.equal(autreTomeConfig.ouvrage.composition, undefined);

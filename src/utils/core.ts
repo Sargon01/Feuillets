@@ -161,7 +161,7 @@ const LEADING_ZERO_YEAR = /^0\d/;
  * accepte l'ANCIEN format ISO[-like] déjà compatible (`AAAA[-MM[-JJ]]`,
  * éventuellement négatif pour une ancienne convention avant J.-C., et
  * `AAAA-MM-JJ HH:MM`/`AAAA-MM-JJTHH:MM` pour l'ancien usage avec heure) ET,
- * en repli, le français naturel (« 12 mars 765 », « 44 av. J.-C. »…, voir
+ * en repli, les dates naturelles françaises et anglaises (« 12 mars 765 », « 44 av. J.-C. »…, voir
  * utils/natural-date.ts). Aucune propriété `type` n'est jamais nécessaire
  * pour qu'une date soit reconnue — seule la valeur compte.
  *
@@ -214,7 +214,7 @@ export function parseStoryDate(
     };
   }
 
-  // 2) Repli : français naturel.
+  // 2) Repli : date naturelle.
   const natural = parseNaturalDate(str);
   if (natural) {
     const mo = natural.precision === "year" ? 0 : natural.month;

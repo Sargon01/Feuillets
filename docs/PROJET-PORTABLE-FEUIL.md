@@ -37,8 +37,8 @@ Le manifeste de l’archive conserve également les informations nécessaires po
 - le rôle structurel du premier niveau ;
 - la composition effective du projet au moment de l’export ;
 - les métadonnées propres au projet prises en charge, y compris les ouvrages imbriqués et leurs réglages locaux de dossier ;
-- les filtres actifs et enregistrés du Classeur, du Tableau et de la Trame ;
-- l’ordre des colonnes du Plan pour le projet et ses espaces de travail ;
+- les filtres actifs et enregistrés du Classeur, du Tableau et de la Trame, dont les critères temporels relatifs ;
+- l’ordre des colonnes et le tri du Plan pour le projet et ses espaces de travail ;
 - l’ordre enregistré des dossiers et feuillets ;
 - les positions et objectifs de dossiers enregistrés ;
 - l’état narratif lié aux fils utilisé par le projet ;

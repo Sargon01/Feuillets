@@ -161,6 +161,45 @@ test("le cycle de vie du vault transmet les événements au renommeur de brouill
 
 });
 
+test("Un déplacement remappe le projet actif avant de rafraîchir ses vues", () => {
+  const oldPath = "Carnet/Manuscrit";
+  const newPath = "Archives/Carnet/Manuscrit";
+  const folder = new TFolder("Archives/Carnet");
+  const manuscript = new TFolder(newPath);
+  const handlers = new Map();
+  const refreshed = [];
+  const on = (event, callback) => { handlers.set(event, callback); return {}; };
+  const sort = { column: "date", direction: "desc" };
+  const filters = { board: { active: { date: { kind: "today" } }, saved: [] } };
+  const plugin = {
+    app: {
+      vault: { on, getAbstractFileByPath: (path) => path === newPath ? manuscript : null },
+      metadataCache: { on },
+      workspace: { on },
+    },
+    settings: {
+      projectFolder: oldPath,
+      projects: [oldPath],
+      projectMeta: { [oldPath]: { outlineSort: sort, sheetFilters: filters } },
+    },
+    registerEvent() {},
+    isLayoutReady: true,
+    getProjectFolder() { return this.app.vault.getAbstractFileByPath(this.settings.projectFolder); },
+    refreshView() { refreshed.push(this.settings.projectFolder); },
+    scheduleJournalStatsUpdate() {},
+    async maybeAutoInitializeResearchFile() {},
+    async saveSettings() {},
+    async updateStatusBar() {},
+  };
+  FeuilletsPlugin.prototype.registerVaultEvents.call(plugin);
+  handlers.get("rename")(new TFile(newPath + "/Feuillet.md"), oldPath + "/Feuillet.md");
+  assert.equal(plugin.settings.projectFolder, oldPath);
+  handlers.get("rename")(folder, "Carnet");
+  assert.deepEqual(refreshed, [oldPath, newPath]);
+  assert.equal(plugin.settings.projectFolder, newPath);
+  assert.deepEqual(plugin.settings.projectMeta[newPath], { outlineSort: sort, sheetFilters: filters });
+});
+
 test("l'initialisation de production nettoie l'instance du renommeur", () => {
   const cleanups = [];
   const plugin = Object.create(FeuilletsPlugin.prototype);

@@ -26,8 +26,12 @@ class FakeElement {
   hide() { this.hidden = true; }
   show() { this.hidden = false; }
   setText(value) { this.text = String(value); return this; }
+  setAttr() {}
   addEventListener(type, callback) { this.events.set(type, callback); }
-  async trigger(type, event = {}) { await this.events.get(type)?.({ stopPropagation: () => {}, ...event }); }
+  async trigger(type, event = {}) {
+    await this.events.get(type)?.({ stopPropagation: () => {}, ...event });
+    await Promise.resolve();
+  }
   focus() {}
   empty() { this.children = []; }
   remove() { if (this.parentNode && Array.isArray(this.parentNode.children)) { const index = this.parentNode.children.indexOf(this); if (index >= 0) this.parentNode.children.splice(index, 1); } }
@@ -110,7 +114,7 @@ test("Timeline — date utilise la valeur YAML brute et sauvegarde seulement si 
   assert.ok(textarea.classes.has("feuillets-flat-textarea"), "textarea a classe feuillets-flat-textarea");
   assert.ok(textarea.classes.has("feuillets-autosize"), "textarea a classe feuillets-autosize");
   textarea.value = "1812-12-25";
-  await textarea.trigger("blur");
+  await textarea.parentNode.trigger("focusout");
   assert.deepEqual(calls.map(({ key, value }) => ({ key, value })), [{ key: "date", value: "1812-12-25" }]);
   assert.deepEqual(renders, [true]);
 });
@@ -122,7 +126,7 @@ test("Timeline — date inchangée ne rerend pas", async () => {
   const container = await render(harness);
   const dateContainer = findFirst(container, (element) => element.classes.has("feuillets-timeline-date"));
   await findFirst(dateContainer, (element) => element.classes.has("feuillets-timeline-date-display")).trigger("click");
-  await findFirst(dateContainer, (element) => element.tag === "textarea").trigger("blur");
+  await findFirst(dateContainer, (element) => element.tag === "textarea").parentNode.trigger("focusout");
   assert.deepEqual(renders, []);
 });
 

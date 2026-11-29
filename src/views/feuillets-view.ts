@@ -27,7 +27,8 @@ import {
   labelFilterOptions,
 } from "../services/project-taxonomy.js";
 import { bindProjectSheetFilters, matchesSheetLabel, normalizeSheetFilters } from "../services/sheet-filters.js";
-import { addSheetFilterMenu } from "../ui/sheet-filter-menu.js";
+import { addDateFilterMenu, addSheetFilterMenu } from "../ui/sheet-filter-menu.js";
+import { sheetDateMatcher } from "../services/sheet-date-filter.js";
 import { openScopeInContinu, openScopeInContinuOnLeaf } from "./scrivenings-view.js";
 import { createProjectScope, createFileScope, createFolderScope, createSelectionScope, resolveCompileScopeFiles, type CompileScope } from "../services/compile-scope.js";
 import { getDraftsFolder, isProjectDraft } from "../services/project-drafts.js";
@@ -1704,7 +1705,7 @@ export class FeuilletsView extends BaseFeuilletsView {
     if (searchIsOpen) searchBtn.addClass("feuillets-mode-active");
 
     /* Les critères du Classeur se combinent et restent indépendants du Tableau. */
-    const binderFilterIsActive = active.status !== "all" || active.label !== "all" || active.progress !== "all";
+    const binderFilterIsActive = active.status !== "all" || active.label !== "all" || active.progress !== "all" || !!active.date;
 
     const filterBtn = this.iconBtn(
       filterBar,
@@ -1785,19 +1786,20 @@ export class FeuilletsView extends BaseFeuilletsView {
         );
       }
 
+      addDateFilterMenu(menu, this.app, e, active.date, (date) => applyFilters({ date }));
       addSheetFilterMenu(menu, {
         app: this.app, scope: "binder", read: filters.read, save: filters.save,
-        apply: applyFilters,
+        apply: (criteria) => applyFilters({ ...criteria, date: criteria.date }),
         options: { status: statusOptions, label: labelDisplayByValue, progress: new Map(progress.map((value) => [value, value])) },
       });
       menu.addSeparator();
       menu.addItem((item) => item.setTitle(t("binder.filter.reset")).setIcon("filter-x")
         .setDisabled(!binderFilterIsActive)
-        .onClick(() => applyFilters({ status: "all", label: "all", progress: "all" })));
+        .onClick(() => applyFilters({ status: "all", label: "all", progress: "all", date: undefined })));
       if (active.search.trim()) {
         menu.addItem((item) => item.setTitle(t("binder.filter.resetSearchAndFilters")).setIcon("x").onClick(async () => {
           this._binderSearchOpen = false;
-          await applyFilters({ ...normalizeSheetFilters("binder"), searchContent: active.searchContent });
+          await applyFilters({ ...normalizeSheetFilters("binder"), date: undefined, searchContent: active.searchContent });
         }));
       }
       menu.showAtMouseEvent(e);
@@ -1886,7 +1888,9 @@ export class FeuilletsView extends BaseFeuilletsView {
       if (this._renderGen !== myGen) return;
     }
 
+    const matchesDate = sheetDateMatcher(active.date, getLocale());
     const passesBinderFilter = (file: TFile): boolean => {
+      if (active.date && !matchesDate(this.fm(file).date)) return false;
       const search = searchTerm;
       if (search) {
         const hay = foldAccents(

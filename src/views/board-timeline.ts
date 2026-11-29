@@ -1,10 +1,12 @@
 import { Menu, TFile, TFolder } from "obsidian";
-import { parseStoryDate, stripMarkdown } from "../utils/core.js";
+import { stripMarkdown } from "../utils/core.js";
+import { compareDocumentDates, datePrecisionKey, displayDocumentDate, readDocumentDate, type DocumentDate } from "../utils/document-date.js";
+import { createDocumentDateEditor } from "../ui/document-date-editor.js";
 import { parseChronologyProjection } from "../services/chronology-import.js";
-import { t } from "../i18n/index.js";
-import { toValue } from "../utils/scene-fields.js";
+import { getLocale, t } from "../i18n/index.js";
 
-export type TimelineItem = NonNullable<ReturnType<typeof parseStoryDate>> & {
+export type TimelineItem = {
+  date: DocumentDate;
   file: TFile;
   milestone?: boolean;
   virtualEntry?: Readonly<{
@@ -44,8 +46,7 @@ async function collectTimelineItems(ctx: TimelineRenderContext, folder: TFolder)
   const files = ctx.flattenFiles(folder).filter((file) => ctx.passesFilter(file) && !ctx.isFrontMatter(file));
   const items: TimelineItem[] = [];
   for (const file of files) {
-    const dateObj = parseStoryDate(ctx.fm(file).date, file);
-    if (dateObj) items.push({ file, ...dateObj });
+    items.push({ file, date: readDocumentDate(ctx.fm(file).date) });
   }
 
   const seenResearchFilePaths = new Set<string>();
@@ -63,14 +64,14 @@ async function collectTimelineItems(ctx: TimelineRenderContext, folder: TFolder)
             const projection = parseChronologyProjection(source);
             if (projection.ok) {
               for (const block of projection.blocks) {
-                const dateObj = parseStoryDate(block.date, null);
-                if (dateObj) items.push({ file: child, milestone: true, virtualEntry: block, ...dateObj });
+                const date = readDocumentDate(block.date);
+                if (date.kind === "valid") items.push({ file: child, milestone: true, virtualEntry: block, date });
               }
               continue;
             }
           }
-          const dateObj = parseStoryDate(ctx.fm(child).date, child);
-          if (dateObj) items.push({ file: child, milestone: true, ...dateObj });
+          const date = readDocumentDate(ctx.fm(child).date);
+          if (date.kind !== "missing") items.push({ file: child, milestone: true, date });
         }
       }
     };
@@ -84,7 +85,7 @@ function sortTimelineItems(items: TimelineItem[], files: TFile[], order: Feuille
     const orderedItems = orderTimelineItemsNarratively(items, files);
     items.splice(0, items.length, ...orderedItems);
   } else {
-    items.sort(timelineChronologicalCompare);
+    items.sort((a, b) => compareDocumentDates(a.date, b.date));
   }
 }
 
@@ -101,16 +102,17 @@ function orderTimelineItemsNarratively(items: TimelineItem[], files: TFile[]): T
   }
 
   const manuscriptDays = new Set<number>();
-  for (const item of manuscriptItems) manuscriptDays.add(item.sort);
+  for (const { date } of manuscriptItems) if (date.kind === "valid") manuscriptDays.add(datePrecisionKey(date.value));
 
   const anchoredMilestones = new Map<number, TimelineItem[]>();
   const unanchoredMilestones: TimelineItem[] = [];
   for (const item of items) {
     if (!item.milestone) continue;
-    if (manuscriptDays.has(item.sort)) {
-      const milestones = anchoredMilestones.get(item.sort) ?? [];
+    const key = item.date.kind === "valid" ? datePrecisionKey(item.date.value) : null;
+    if (key !== null && manuscriptDays.has(key)) {
+      const milestones = anchoredMilestones.get(key) ?? [];
       milestones.push(item);
-      anchoredMilestones.set(item.sort, milestones);
+      anchoredMilestones.set(key, milestones);
     } else {
       unanchoredMilestones.push(item);
     }
@@ -120,24 +122,15 @@ function orderTimelineItemsNarratively(items: TimelineItem[], files: TFile[]): T
   const seenDays = new Set<number>();
   for (const item of manuscriptItems) {
     result.push(item);
-    if (!seenDays.has(item.sort)) {
-      result.push(...(anchoredMilestones.get(item.sort) ?? []));
-      seenDays.add(item.sort);
+    if (item.date.kind !== "valid") continue;
+    const key = datePrecisionKey(item.date.value);
+    if (!seenDays.has(key)) {
+      result.push(...(anchoredMilestones.get(key) ?? []));
+      seenDays.add(key);
     }
   }
   result.push(...unanchoredMilestones);
   return result;
-}
-
-function timelineChronologicalCompare(a: TimelineItem, b: TimelineItem): number {
-  const dayOrder = a.sort - b.sort;
-  if (dayOrder !== 0) return dayOrder;
-  if (a.hour === undefined && b.hour === undefined) return 0;
-  if (a.hour === undefined) return -1;
-  if (b.hour === undefined) return 1;
-  const hourOrder = a.hour - b.hour;
-  if (hourOrder !== 0) return hourOrder;
-  return (a.minute ?? 0) - (b.minute ?? 0);
 }
 
 type TimelineScale = "siecle" | "annee" | "mois" | "jour" | "aucune";
@@ -149,35 +142,39 @@ function timelineScalePeriod(item: TimelineItem, scaleValue: string | undefined)
       ? "annee"
       : "aucune";
   if (scale === "aucune") return null;
+  if (item.date.kind !== "valid") return { key: item.date.kind, label: t(`sheetFilters.date.${item.date.kind}`) };
+  const { year, month, day, precision } = item.date.value;
+  const mo = precision === "year" ? 0 : month;
+  const d = precision === "day" ? day : 0;
   if (scale === "annee") {
-    const label = String(item.y);
+    const label = String(year);
     return { key: `year:${label}`, label };
   }
   if (scale === "mois") {
-    if (item.mo > 0) {
-      const label = `${item.y}-${String(item.mo).padStart(2, "0")}`;
+    if (mo > 0) {
+      const label = `${year}-${String(mo).padStart(2, "0")}`;
       return { key: `month:${label}`, label };
     }
-    const label = String(item.y);
+    const label = String(year);
     return { key: `year:${label}`, label };
   }
   if (scale === "jour") {
-    if (item.mo === 0) {
-      const label = String(item.y);
+    if (mo === 0) {
+      const label = String(year);
       return { key: `year:${label}`, label };
     }
-    const month = `${item.y}-${String(item.mo).padStart(2, "0")}`;
-    if (item.d === 0) return { key: `month:${month}`, label: month };
-    const label = `${month}-${String(item.d).padStart(2, "0")}`;
+    const month = `${year}-${String(mo).padStart(2, "0")}`;
+    if (d === 0) return { key: `month:${month}`, label: month };
+    const label = `${month}-${String(d).padStart(2, "0")}`;
     return { key: `day:${label}`, label };
   }
-  if (item.y > 0) {
-    const start = Math.floor((item.y - 1) / 100) * 100 + 1;
+  if (year > 0) {
+    const start = Math.floor((year - 1) / 100) * 100 + 1;
     const end = start + 99;
     const label = `${start}–${end}`;
     return { key: `century:${start}`, label };
   }
-  const end = Math.ceil(item.y / 100) * 100 - 1;
+  const end = Math.ceil(year / 100) * 100 - 1;
   const start = end - 99;
   const label = `${start}–${end}`;
   return { key: `century:${start}`, label };
@@ -202,32 +199,14 @@ export async function renderBoardTimeline(container: HTMLElement, folder: TFolde
     }
     const row = timeline.createDiv({ cls: item.milestone ? "feuillets-timeline-item feuillets-timeline-milestone" : "feuillets-timeline-item" });
     const dateContainer = row.createDiv({ cls: "feuillets-timeline-date" });
-    const dateDisplay = dateContainer.createDiv({ cls: "feuillets-timeline-date-display", text: item.display });
-    if (!item.virtualEntry) {
-      dateDisplay.addEventListener("click", (event) => {
-        event.stopPropagation();
-        dateDisplay.hide();
-        const textarea = dateContainer.createEl("textarea", { cls: "feuillets-flat-textarea feuillets-autosize" });
-        textarea.value = toValue(ctx.fm(item.file).date);
-        textarea.focus();
-        textarea.style.removeProperty("height");
-        textarea.style.height = `${textarea.scrollHeight}px`;
-        const saveDateEdit = async (): Promise<void> => {
-          if (textarea.parentNode) {
-            const raw = textarea.value.trim();
-            if (raw !== toValue(ctx.fm(item.file).date)) {
-              await ctx.setFm(item.file, "date", raw);
-              await ctx.rerenderAfterDateEdit();
-            }
-            textarea.remove();
-            dateDisplay.show();
-          }
-        };
-        textarea.addEventListener("blur", () => { void saveDateEdit(); });
-        textarea.addEventListener("keydown", (evt) => {
-          if (evt.key === "Escape" || (evt.key === "Enter" && (evt.metaKey || evt.ctrlKey))) textarea.blur();
-        });
-      });
+    const cls = "feuillets-timeline-date-display";
+    if (item.virtualEntry) {
+      dateContainer.createDiv({ cls, text: displayDocumentDate(item.date, getLocale()) });
+    } else {
+      createDocumentDateEditor(dateContainer, ctx.fm(item.file).date, async (raw) => {
+        await ctx.setFm(item.file, "date", raw);
+        await ctx.rerenderAfterDateEdit();
+      }, { cls, placeholder: t("sheetFilters.date.missing") });
     }
 
     row.createDiv({ cls: "feuillets-timeline-dot" });

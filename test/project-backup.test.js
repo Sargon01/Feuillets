@@ -90,8 +90,8 @@ test("le ZIP restitue uniquement les filtres actifs et enregistrés du projet sa
   const root = new TFolder("Roman");
   root.children = [];
   const { vault, fileManager } = createFakeVault([root]);
-  const active = normalizeSheetFilters("board", { label: "blue", pov: "Deli" });
-  const arcs = { active: normalizeSheetFilters("arcs", { arcThread: "Fuite" }), saved: [] };
+  const active = normalizeSheetFilters("board", { label: "blue", pov: "Deli", date: { kind: "thisWeek" } });
+  const arcs = { active: normalizeSheetFilters("arcs", { arcThread: "Fuite", date: { kind: "custom", from: "March 44 BCE", to: "" } }), saved: [] };
   const board = { active, saved: [{ name: "Deli", criteria: active }] };
   const path = await createProjectBackup({ vault, fileManager }, root, {
     projectMeta: {
@@ -115,8 +115,9 @@ test("ZIP restores root and relative workspace column orders under a different p
     projectMeta: {
       Source: {
         outlineColumnOrder: ["date", "title", "future"],
+        outlineSort: { column: "date", direction: "desc" },
         folderWorkspaces: {
-          Partie: { version: 1, outlineColumnOrder: [] },
+          Partie: { version: 1, outlineColumnOrder: [], outlineSort: null },
           Absente: { version: 1, outlineColumnOrder: ["title"] },
         },
       },
@@ -130,11 +131,12 @@ test("ZIP restores root and relative workspace column orders under a different p
     outlineColumnOrder: ["words", "title"],
     folderWorkspaces: {
       Partie: { version: 1, wordGoal: 4500 },
-      Ancienne: { version: 1, outlineColumnOrder: ["words"] },
+      Ancienne: { version: 1, outlineColumnOrder: ["words"], outlineSort: { column: "words", direction: "asc" } },
     },
   };
   applyBackupOutlineColumnOrder(app, target, meta, order);
   assert.deepEqual(meta.outlineColumnOrder, ["date", "title", "future"]);
-  assert.deepEqual(meta.folderWorkspaces, { Partie: { version: 1, wordGoal: 4500, outlineColumnOrder: [] } });
+  assert.deepEqual(meta.outlineSort, { column: "date", direction: "desc" });
+  assert.deepEqual(meta.folderWorkspaces, { Partie: { version: 1, wordGoal: 4500, outlineColumnOrder: [], outlineSort: null } });
   assert.equal(meta.sheetFilters, sheetFilters);
 });

@@ -99,6 +99,14 @@ L’ordre est mémorisé par projet, même si vous masquez puis réaffichez une 
 
 Le Classeur reste la structure de travail ; le Tableau en propose plusieurs lectures des mêmes fichiers. Les fils peuvent suivre un objet, une promesse, un conflit ou un motif à travers plusieurs feuillets, sans imposer une interprétation unique des couloirs.
 
+### Dates documentaires
+
+La propriété YAML `date` accepte les formes françaises, anglaises et ISO dans un même projet. Exemples : `44 av. J.-C.`, `circa March 15, 44 BCE`, `septembre 2026`, `15 September 2026 at 09:30` et `2026-09-15T09:30`. Le Plan et la Chronologie affichent les dates dans la langue de l’interface. L’anglais suit la préférence régionale du système ou du navigateur quand elle est disponible. Ouvrez une date pour modifier son texte ou utiliser les sélecteurs, avec une heure facultative et le raccourci **Aujourd’hui**. Le texte YAML est conservé jusqu’à une modification explicite.
+
+En tri chronologique, une année seule précède les mois qu’elle contient, et un mois seul précède ses jours. Une date sans heure précède minuit pour le même jour. Les égalités gardent l’ordre du Classeur. Les dates absentes, puis les dates non reconnues, restent après les dates valides, quel que soit le sens du tri du Plan. Le Plan mémorise la colonne, le sens ou le retour à l’ordre du Classeur par projet et espace de travail. Masquer la colonne suspend son tri jusqu’à ce qu’elle soit réaffichée.
+
+Dans le menu des filtres du Classeur, du Tableau ou de la Trame, combinez **Date** avec les critères disponibles dans cette vue. Les filtres enregistrés tels que **Cette semaine** se recalculent à partir du calendrier local. Les semaines suivent la convention régionale. Aujourd’hui, Hier et Demain exigent un jour précis. Les semaines, le mois courant et une période personnalisée incluent les dates partielles dont l’étendue recoupe la période. Par exemple, `44 av. J.-C.` recoupe les journées de mars 44 av. J.-C. Une période personnalisée accepte une ou deux bornes inclusives, historiques, naturelles ou ISO. Les filtres comparent des jours civils. Les heures et les minutes servent au tri. **Passées** et **À venir** retiennent les périodes entièrement avant ou après aujourd’hui. Une date approximative conserve sa précision écrite. **Sans date** et **Date non reconnue** sont deux critères distincts.
+
 ## Espaces et portées
 
 - isolation d’un dossier comme portée de travail sans déplacement ni copie des fichiers ;

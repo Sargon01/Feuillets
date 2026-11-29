@@ -185,6 +185,7 @@ declare type FolderWorkspaceConfig = {
   hiddenBoardModes?: string[];
   outlineCols?: Record<string, boolean>;
   outlineColumnOrder?: string[];
+  outlineSort?: import("./utils/outline-columns.js").OutlineSort;
   indentParagraphs?: boolean;
   liveJustify?: boolean;
   liveEmptyLines?: "normal" | "reduit" | "invisible";
@@ -279,6 +280,7 @@ declare type ProjectMeta = {
   /** Colonnes du Plan propres au projet. Absentes sur les projets legacy. */
   outlineCols?: Record<string, boolean>;
   outlineColumnOrder?: string[];
+  outlineSort?: import("./utils/outline-columns.js").OutlineSort;
 
   /* Réglages globaux surchargeables par projet. Repli sur le réglage global
    * du même nom quand absent — voir services/project-settings.ts, seul
@@ -334,6 +336,7 @@ declare type SavedResearchFilter = {
 declare type SheetFilterScope = "binder" | "board" | "arcs";
 
 declare type SheetFilterCriteria = {
+  date?: import("./services/sheet-date-filter.js").SheetDateFilter;
   status: string;
   label: string;
   progress: string;

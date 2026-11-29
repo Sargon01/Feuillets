@@ -1,3 +1,4 @@
+import { normalizeSheetDateFilter } from "./sheet-date-filter.js";
 import { canonicalLabelValue, normalizeFilterSentinel, type TaxonomyEntry } from "./project-taxonomy.js";
 
 function text(value: unknown): string {
@@ -12,6 +13,7 @@ export function normalizeSheetFilters(scope: SheetFilterScope, input: Partial<Sh
   const binder = scope === "binder";
   const board = scope === "board";
   const arcs = scope === "arcs";
+  const date = normalizeSheetDateFilter(input.date);
   return {
     status: arcs ? "all" : selection(input.status),
     label: arcs ? "all" : selection(input.label),
@@ -24,6 +26,7 @@ export function normalizeSheetFilters(scope: SheetFilterScope, input: Partial<Sh
     arcCharacter: arcs ? text(input.arcCharacter) : "",
     arcThread: arcs ? text(input.arcThread) : "",
     arcPov: arcs ? text(input.arcPov) : "",
+    ...(date ? { date } : {}),
   };
 }
 

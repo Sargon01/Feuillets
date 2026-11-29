@@ -99,6 +99,14 @@ Each project remembers its column order, including when you hide and show column
 
 The Binder remains the working structure; the Board offers several readings of the same files. Threads can follow an object, promise, conflict or motif across several sheets without imposing one interpretation of the lanes.
 
+### Document dates
+
+The YAML `date` property accepts French, English and ISO forms in the same project. Examples include `44 av. J.-C.`, `circa March 15, 44 BCE`, `September 2026`, `15 September 2026 at 09:30` and `2026-09-15T09:30`. Outline and Timeline display dates in the interface language. English follows the regional system or browser preference when available. Open a date to edit its text or use the pickers, with an optional time and a **Today** shortcut. YAML text is preserved until you edit it.
+
+In chronological order, a year comes before its months, and a month before its days. A date without a time precedes midnight on the same day. Ties follow Binder order. Missing dates, then unrecognised dates, follow valid dates in either Outline sort direction. Outline remembers the column, direction or Binder order for each project and workspace. Hiding a column suspends its sort until you show it again.
+
+In the Binder, Board or Story arcs filter menu, combine **Date** with the criteria available in that view. Saved filters such as **This week** recalculate using the local calendar. Weeks follow regional conventions. Today, Yesterday and Tomorrow require a known day. Week, month and custom ranges include partial dates whose span overlaps the range. For example, `44 BCE` overlaps dates in March 44 BCE. A custom range accepts one or two inclusive historical, natural or ISO bounds. Filters compare civil days. Hours and minutes affect sorting. **Past** and **Upcoming** apply to spans wholly before or after today. Approximate dates retain their written precision. **No date** and **Unrecognised date** are separate choices.
+
 ## Workspaces and scopes
 
 - folder isolation as a working scope without moving or copying files;

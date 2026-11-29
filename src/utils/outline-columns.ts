@@ -23,9 +23,22 @@ export const OUTLINE_DEFAULT_WIDTH = 120;
 export const OUTLINE_MIN_WIDTH = 60;
 const OUTLINE_HANDLE_WIDTH = 22;
 
+export type OutlineSort = { column: OutlineColumnKey; direction: "asc" | "desc" } | null;
+
+export function isOutlineColumnKey(id: unknown): id is OutlineColumnKey {
+  return typeof id === "string" && DEFAULT_ORDER.includes(id as OutlineColumnKey);
+}
+
+export function normalizeOutlineSort(sort: unknown): OutlineSort {
+  if (!sort || typeof sort !== "object") return null;
+  const { column, direction } = sort as Partial<NonNullable<OutlineSort>>;
+  return isOutlineColumnKey(column) && (direction === "asc" || direction === "desc")
+    ? { column, direction }
+    : null;
+}
+
 export function resolveOutlineColumnOrder(stored: unknown): OutlineColumnKey[] {
-  const ids = Array.isArray(stored) ? stored.filter((id): id is OutlineColumnKey =>
-    typeof id === "string" && DEFAULT_ORDER.includes(id as OutlineColumnKey)) : [];
+  const ids = Array.isArray(stored) ? stored.filter(isOutlineColumnKey) : [];
   return [...new Set([...ids, ...DEFAULT_ORDER])];
 }
 

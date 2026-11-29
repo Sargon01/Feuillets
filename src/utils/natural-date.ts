@@ -1,22 +1,6 @@
 /**
- * Dates historiques en français naturel — moteur PUR (aucune dépendance à
- * Obsidian), partagé par le parseur de date de scène (utils/core.ts) et,
- * pour la normalisation des valeurs YAML brutes, par tout appelant qui lit
- * une propriété de frontmatter potentiellement typée par Obsidian (nombre,
- * objet `Date`…) plutôt que laissée en chaîne.
- *
- * Formats ACCEPTÉS en entrée, en plus des anciens formats ISO déjà
- * compatibles (`YYYY`, `YYYY-MM`, `YYYY-MM-DD`, éventuellement précédé
- * d'un `-` pour une ancienne convention avant J.-C., et `YYYY-MM-DD HH:MM`
- * / `YYYY-MM-DDTHH:MM` pour l'ancien usage avec heure) :
- *   - `765` (année seule)
- *   - `12 mars 765` (jour + mois + année)
- *   - `mars 765` (mois + année)
- *   - `1er novembre 1755` (jour ordinal + mois + année)
- *   - `1er novembre 1755 à 9 h 30` (+ heure)
- *   - `44 av. J.-C.` / `15 mars 44 av. J.-C.` (avant J.-C.)
- *   - `1 apr. J.-C.` (après J.-C., explicite)
- *   - `vers 450 av. J.-C.` (approximatif)
+ * Moteur pur des dates historiques, naturelles et ISO. La lecture essaie
+ * toutes les grammaires indépendamment de la langue d’affichage.
  *
  * Convention interne pour les années avant J.-C. : négation NAÏVE, sans
  * décalage astronomique (« 44 av. J.-C. » vaut simplement l'année -44) —
@@ -49,33 +33,42 @@ export interface NaturalDate {
    * c'est un simple indicateur d'affichage, à disposition d'un futur
    * appelant qui voudrait assouplir son propre seuil. */
   approx: boolean;
-  /** Heure/minute — PUREMENT informatives : jamais utilisées pour trier ou
-   * comparer des dates (voir parseStoryDate, utils/core.ts, dont le `sort`
-   * ne dépend que de year/month/day). `hour` seul sans `minute` vaut une
-   * heure ronde (« à 9 h »). */
+  /** Une heure absente reste distincte de minuit. */
   hour?: number;
   minute?: number;
 }
 
-const MONTHS_FR = [
-  "janvier", "fevrier", "mars", "avril", "mai", "juin",
-  "juillet", "aout", "septembre", "octobre", "novembre", "decembre",
-];
-
-/** Noms de mois pour l'AFFICHAGE — accents complets, jamais ceux de
- * MONTHS_FR (repliés, utilisés uniquement pour la RECONNAISSANCE). */
-const MONTHS_DISPLAY = [
-  "janvier", "février", "mars", "avril", "mai", "juin",
-  "juillet", "août", "septembre", "octobre", "novembre", "décembre",
-];
+const GRAMMARS = {
+  fr: {
+    months: ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"],
+    approximate: /^vers\s+/,
+    bc: /\s+(?:av\.?\s*j\.?-?\s*c\.?|avant\s+j\.?-?\s*c\.?)$/,
+    ad: /\s+(?:apr?\.?\s*j\.?-?\s*c\.?|apres\s+j\.?-?\s*c\.?)$/,
+    time: /\s+a\s+(?<hour>\d{1,2})(?:\s*h\s*(?<minute>\d{1,2})?|:(?<clockMinute>\d{1,2}))$/,
+    dayFirst: /^(\d{1,2})(?:er)?\s+([a-z]+)\s+(\d{1,4})$/,
+    monthFirst: null,
+    abbreviated: false,
+  },
+  en: {
+    months: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+    approximate: /^(?:(?:circa|about|around|approximately|approx\.?|c\.)\s+|c\.\s*)/,
+    bc: /\s+b\.?\s*c\.?(?:\s*e\.?)?$/,
+    ad: /\s+(?:a\.?\s*d\.?|c\.?\s*e\.?)$/,
+    time: /\s+(?:at\s+)?(?<hour>\d{1,2})(?::(?<minute>\d{1,2})\s*(?<ampm>[ap]\.?m\.?)?|\s*(?<hourAmPm>[ap]\.?m\.?))$/,
+    dayFirst: /^(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]+)\.?[,]?\s+(\d{1,4})$/,
+    monthFirst: /^([a-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{1,4})$/,
+    abbreviated: true,
+  },
+};
 
 function foldLower(s: string): string {
   return s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }
 
-function monthIndexFromFolded(word: string): number | null {
-  const idx = MONTHS_FR.indexOf(word);
-  return idx >= 0 ? idx + 1 : null;
+export function dateLocale(language: string, preferences: readonly string[] = typeof navigator === "undefined" ? [] : navigator.languages): string {
+  const base = language.split("-")[0];
+  if (language.includes("-")) return language;
+  return preferences.find((locale) => locale.startsWith(base + "-")) ?? (base === "fr" ? "fr-FR" : "en-GB");
 }
 
 function isLeapYear(year: number): boolean {
@@ -88,7 +81,7 @@ const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 /** Nombre de jours du mois — `year` peut être négatif (avant J.-C.),
  * le calcul bissextile retombe alors sur sa valeur absolue (approximation
  * assumée : aucun besoin exprimé de calendrier proleptique exact ici). */
-function daysInMonth(year: number, month: number): number {
+export function daysInMonth(year: number, month: number): number {
   if (month === 2 && isLeapYear(year)) return 29;
   return DAYS_IN_MONTH[month - 1] ?? 31;
 }
@@ -141,126 +134,101 @@ export function parseIsoDate(raw: string | undefined | null): NaturalDate | null
   return { year, month, day, precision: "day", era, approx: false, hour, minute };
 }
 
-/**
- * Analyse une date en français naturel — voir les formats acceptés en
- * tête de fichier. `null` si la chaîne ne correspond à aucun d'entre eux.
- * N'essaie PAS les formats ISO (voir parseIsoDate) : utiliser
- * parseFlexibleDate() pour accepter les deux.
- */
+/** Analyse les formes naturelles des langues prises en charge. */
 export function parseNaturalDate(raw: string | undefined | null): NaturalDate | null {
-  if (typeof raw !== "string") return null;
-  const original = raw.trim();
-  if (!original) return null;
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const source = foldLower(raw.trim()).replace(/[–‑]/g, "-");
+  for (const [language, grammar] of Object.entries(GRAMMARS)) {
+    let working = source;
+    const approximate = grammar.approximate.exec(working);
+    if (approximate) working = working.slice(approximate[0].length);
 
-  let working = foldLower(original);
-
-  let approx = false;
-  const versMatch = working.match(/^vers\s+/);
-  if (versMatch) {
-    approx = true;
-    working = working.slice(versMatch[0].length).trim();
-  }
-
-  let era: DateEra = null;
-  const bcMatch = working.match(/\s+(?:av\.?\s*j\.?-?\s*c\.?|avant\s+j\.?-?\s*c\.?)\s*$/);
-  if (bcMatch && bcMatch.index !== undefined) {
-    era = "BC";
-    working = working.slice(0, bcMatch.index).trim();
-  } else {
-    const adMatch = working.match(/\s+(?:apr\.?\s*j\.?-?\s*c\.?|ap\.?\s*j\.?-?\s*c\.?|apres\s+j\.?-?\s*c\.?)\s*$/);
-    if (adMatch && adMatch.index !== undefined) {
-      era = "AD";
-      working = working.slice(0, adMatch.index).trim();
+    let era: DateEra = null;
+    let hour: number | undefined;
+    let minute: number | undefined;
+    // Accept the era both before and after the time.
+    for (let pass = 0; pass < 2; pass++) {
+      const bc = grammar.bc.exec(working);
+      const ad = grammar.ad.exec(working);
+      const suffix = bc ?? ad;
+      if (suffix && era === null) {
+        era = bc ? "BC" : "AD";
+        working = working.slice(0, suffix.index).trimEnd();
+      }
+      const time = grammar.time.exec(working);
+      if (!time?.groups || hour !== undefined) continue;
+      const ampm = time.groups.ampm ?? time.groups.hourAmPm;
+      hour = Number(time.groups.hour);
+      minute = Number(time.groups.minute ?? time.groups.clockMinute ?? 0);
+      if (ampm) {
+        if (hour < 1 || hour > 12) { hour = NaN; break; }
+        hour = (hour % 12) + (ampm.startsWith("p") ? 12 : 0);
+      }
+      if (!isValidTime(hour, minute)) { hour = NaN; break; }
+      working = working.slice(0, time.index).trimEnd();
     }
+    if (hour !== undefined && !Number.isFinite(hour)) continue;
+    if (language === "en" && era === null) {
+      const adPrefix = /(?:^|\s)a\.?\s*d\.?\s+(?=\d{1,4}$)/.exec(working);
+      if (adPrefix) {
+        era = "AD";
+        working = working.slice(0, adPrefix.index) + (adPrefix.index ? " " : "") + working.slice(adPrefix.index + adPrefix[0].length);
+      }
+    }
+
+    const dayFirst = grammar.dayFirst.exec(working);
+    const monthFirst = grammar.monthFirst?.exec(working);
+    const monthOnly = /^([a-z]+)\.?\s+(\d{1,4})$/.exec(working);
+    const yearOnly = /^\d{1,4}$/.exec(working);
+    const year = Number(dayFirst?.[3] ?? monthFirst?.[3] ?? monthOnly?.[2] ?? yearOnly?.[0]);
+    if (!year) continue;
+    const monthName = dayFirst?.[2] ?? monthFirst?.[1] ?? monthOnly?.[1];
+    const month = monthName ? grammar.months.findIndex((name) => {
+      const folded = foldLower(name);
+      return folded === monthName || (grammar.abbreviated && (folded.slice(0, 3) === monthName || (folded === "september" && monthName === "sept")));
+    }) + 1 : 1;
+    const day = Number(dayFirst?.[1] ?? monthFirst?.[2] ?? 1);
+    if (!month || day < 1 || day > daysInMonth(year, month)) continue;
+    const precision = dayFirst || monthFirst ? "day" : monthOnly ? "month" : "year";
+    if (precision !== "day" && hour !== undefined) {
+      // The original French grammar accepted time at reduced precision.
+      if (language !== "fr") continue;
+    }
+    return { year: era === "BC" ? -year : year, month, day, precision, era, approx: Boolean(approximate), hour, minute };
   }
-
-  let hour: number | undefined;
-  let minute: number | undefined;
-  const timeMatch = working.match(/\s+a\s+(\d{1,2})\s*h\s*(\d{1,2})?\s*$/);
-  if (timeMatch && timeMatch.index !== undefined) {
-    hour = parseInt(timeMatch[1], 10);
-    minute = timeMatch[2] ? parseInt(timeMatch[2], 10) : 0;
-    if (!isValidTime(hour, minute)) return null;
-    working = working.slice(0, timeMatch.index).trim();
-  }
-
-  if (!working) return null;
-
-  // Jour (+ « er » ordinal facultatif) + mois + année — « 12 mars 765 »,
-  // « 1er novembre 1755 ».
-  let m = working.match(/^(\d{1,2})(?:er)?\s+([a-z]+)\s+(\d{1,4})$/);
-  if (m) {
-    const day = parseInt(m[1], 10);
-    const month = monthIndexFromFolded(m[2]);
-    let year = parseInt(m[3], 10);
-    if (!month || day < 1 || day > daysInMonth(year, month) || year === 0) return null;
-    if (era === "BC") year = -year;
-    return { year, month, day, precision: "day", era, approx, hour, minute };
-  }
-
-  // Mois + année — « mars 765 ».
-  m = working.match(/^([a-z]+)\s+(\d{1,4})$/);
-  if (m) {
-    const month = monthIndexFromFolded(m[1]);
-    let year = parseInt(m[2], 10);
-    if (!month || year === 0) return null;
-    if (era === "BC") year = -year;
-    return { year, month, day: 1, precision: "month", era, approx, hour, minute };
-  }
-
-  // Année seule — « 765 », « 44 » (avec ou sans ère explicite).
-  m = working.match(/^(\d{1,4})$/);
-  if (m) {
-    let year = parseInt(m[1], 10);
-    if (year === 0) return null;
-    if (era === "BC") year = -year;
-    return { year, month: 1, day: 1, precision: "year", era, approx, hour, minute };
-  }
-
   return null;
 }
 
-/** Essaie l'ISO déjà compatible en premier, puis le français naturel —
- * le parseur unique à utiliser côté appelants (chronology-matcher,
- * formatage d'affichage). */
 export function parseFlexibleDate(raw: string | undefined | null): NaturalDate | null {
   return parseIsoDate(raw) ?? parseNaturalDate(raw);
 }
 
-/**
- * Formate une date déjà analysée en français naturel — jamais de valeur
- * technique ou brute (pas de zéro de tête, pas de tiret ISO, pas d'année
- * 0 — déjà impossible ici puisque les parseurs ci-dessus la rejettent en
- * amont). Retourne `null` si la date ne peut pas être formatée proprement
- * (mois hors bornes…) : l'appelant ne doit alors jamais afficher la
- * valeur brute à la place (voir les appelants de cette fonction).
- */
-export function formatNaturalDate(parsed: NaturalDate | null | undefined): string | null {
+export function formatNaturalDate(parsed: NaturalDate | null | undefined, locale = "fr"): string | null {
   if (!parsed || !Number.isFinite(parsed.year) || parsed.year === 0) return null;
   const { year, month, day, precision, era, approx, hour, minute } = parsed;
+  const french = locale.startsWith("fr");
+  const american = /^en-(?:US|PH)(?:-|$)/i.test(locale);
   const displayYear = Math.abs(year);
+  const monthName = GRAMMARS[french ? "fr" : "en"].months[month - 1];
+  if (precision !== "year" && !monthName) return null;
+  if (precision === "day" && (day < 1 || day > 31)) return null;
 
-  let core: string;
+  let out = String(displayYear);
+  if (precision === "month") out = `${monthName} ${displayYear}`;
   if (precision === "day") {
-    if (!month || month < 1 || month > 12) return null;
-    if (!day || day < 1 || day > 31) return null;
-    const dayStr = day === 1 ? "1er" : String(day);
-    core = `${dayStr} ${MONTHS_DISPLAY[month - 1]} ${displayYear}`;
-  } else if (precision === "month") {
-    if (!month || month < 1 || month > 12) return null;
-    core = `${MONTHS_DISPLAY[month - 1]} ${displayYear}`;
-  } else {
-    core = String(displayYear);
+    const displayDay = french && day === 1 ? "1er" : String(day);
+    out = american ? `${monthName} ${displayDay}, ${displayYear}` : `${displayDay} ${monthName} ${displayYear}`;
   }
-
-  let out = approx ? `vers ${core}` : core;
-  if (era === "BC" || year < 0) out += " av. J.-C.";
-  else if (era === "AD") out += " apr. J.-C.";
+  if (approx) out = `${french ? "vers" : "circa"} ${out}`;
+  if (era === "BC" || year < 0) out += french ? " av. J.-C." : " BC";
+  else if (era === "AD") out += french ? " apr. J.-C." : " AD";
 
   if (hour !== undefined && Number.isFinite(hour)) {
-    out += minute ? ` à ${hour} h ${String(minute).padStart(2, "0")}` : ` à ${hour} h`;
+    const minutes = String(minute ?? 0).padStart(2, "0");
+    if (french) out += minute ? ` à ${hour} h ${minutes}` : ` à ${hour} h`;
+    else if (american) out += ` at ${hour % 12 || 12}:${minutes} ${hour < 12 ? "AM" : "PM"}`;
+    else out += ` at ${String(hour).padStart(2, "0")}:${minutes}`;
   }
-
   return out;
 }
 
