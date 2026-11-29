@@ -82,7 +82,11 @@ Le Classeur permet de sélectionner plusieurs feuillets ou dossiers pour les op�
 
 La recherche du Classeur peut porter sur les titres et, selon le réglage, le contenu des feuillets. Les filtres peuvent combiner statut, label et progression.
 
-Les anciennes valeurs YAML des labels de couleur sont reconnues dans les deux langues.
+Chaque projet retrouve ses filtres après un changement de projet, la réouverture d’une vue ou le redémarrage d’Obsidian. Les critères du Classeur restent indépendants de ceux du Tableau et du Plan. Le menu du Tableau comprend aussi le point de vue et les tags. La Trame conserve ses propres critères et filtres enregistrés. Les anciennes valeurs YAML des labels de couleur sont reconnues dans les deux langues.
+
+Dans le menu **Filtres**, choisissez **Enregistrer les filtres actuels…** pour nommer la combinaison. La rubrique **Filtres enregistrés** permet de la réappliquer en un clic. Une coche indique que les critères actifs correspondent. Les résultats suivent les métadonnées des feuillets. Quand une valeur n’est plus disponible, le menu le signale et garde la combinaison.
+
+**Gérer les filtres enregistrés…** permet de renommer une combinaison, de la mettre à jour depuis les critères actifs ou de la supprimer. Les remplacements demandent confirmation. La réinitialisation efface les critères actifs, et le Classeur propose aussi une action pour effacer la recherche et les filtres ensemble.
 
 Ces outils concernent le manuscrit. Ils ne transforment pas la zone **Coffre** en moteur de recherche global du vault.
 

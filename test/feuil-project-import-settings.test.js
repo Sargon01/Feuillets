@@ -47,3 +47,12 @@ test("le .feuil restaure le dossier éditorial dans le nouvel emplacement", () =
   assert.deepEqual(value.editorialPackets.map(({ projectRoot, sources, letterSource, excerpt }) =>
     [projectRoot, sources, letterSource, excerpt]), [["Projet/Manuscrit", ["Projet/Edition/Pitch.md"], "Projet/Edition/Lettre.md", "Projet/Manuscrit/01.md"]]);
 });
+
+test("les filtres importés appartiennent au nouvel emplacement du projet", () => {
+  const settingsWithFilters = settings();
+  const project = result();
+  project.settingsPatch.projectMeta.sheetFilters = { board: { active: { pov: "Deli" }, saved: [{ name: "Deli", criteria: { pov: "Deli" } }] } };
+  applyFeuilProjectImportSettings(settingsWithFilters, project);
+  assert.equal(settingsWithFilters.projectMeta["Projet/Manuscrit"].sheetFilters.board.saved[0].criteria.pov, "Deli");
+  assert.equal(settingsWithFilters.projectMeta["Ancien/Manuscrit"]?.sheetFilters, undefined);
+});

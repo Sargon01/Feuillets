@@ -279,7 +279,7 @@ test("Binder : Recherche et Filtres sont des actions indépendantes, sans icône
     globalThis.window = originalWindow;
   }
 
-  settings.binderStatusFilter = "Atteint";
+  (settings.projectMeta[root.path] ??= {}).sheetFilters = { binder: { active: { status: "Atteint" } } };
   buttons.length = 0;
   await FeuilletsView.prototype.render.call(view, true);
   assert.ok(buttons.some((button) => button.icon === "filter"), "Filtres utilise l'icône filter lorsqu'un filtre est actif");
@@ -1272,7 +1272,7 @@ test("Binder : le filtre de progression utilise le nombre de mots de l'entrée d
     ["Atteint", [hit.basename]],
     ["Dépassé", [over.basename]],
   ]) {
-    settings.binderProgressFilter = filter;
+    (settings.projectMeta[root.path] ??= {}).sheetFilters = { binder: { active: { progress: filter } } };
     await view.render(true);
     const names = findElements(contentEl, (el) => el.classes.has("feuillets-item-name"))
       .map((el) => el.text.trim());
@@ -1334,7 +1334,7 @@ test("Binder : les filtres de labels reconnaissent tous les labels d'un feuillet
     ["Sans label", [none.basename]],
     ["Unique", [single.basename]],
   ]) {
-    settings.binderLabelFilter = filter;
+    (settings.projectMeta[root.path] ??= {}).sheetFilters = { binder: { active: { label: filter } } };
     await view.render(true);
     const names = findElements(contentEl, (el) => el.classes.has("feuillets-item-name"))
       .map((el) => el.text.trim());

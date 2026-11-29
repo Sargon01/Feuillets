@@ -251,6 +251,7 @@ declare type ProjectMeta = {
   citekeyCslPath?: string;
   /** Filtres Recherche sauvegardés — ui/entity-modals.ts ManageSavedFiltersModal. */
   savedResearchFilters?: SavedResearchFilter[];
+  sheetFilters?: ProjectSheetFilters;
   /** Association dossier Binder (clé : chemin du dossier manuscrit) → dossier
    *  Recherche (valeur : chemin du dossier de recherche associé). Persistée par
    *  projet dans ProjectMeta ; maintenue par main.ts
@@ -327,6 +328,26 @@ declare type SavedResearchFilter = {
   search?: string;
   tag?: string;
 };
+
+declare type SheetFilterScope = "binder" | "board" | "arcs";
+
+declare type SheetFilterCriteria = {
+  status: string;
+  label: string;
+  progress: string;
+  search: string;
+  searchContent: boolean;
+  pov: string;
+  tag: string;
+  arcLabel: string;
+  arcCharacter: string;
+  arcThread: string;
+  arcPov: string;
+};
+
+declare type SavedSheetFilter = { name: string; criteria: SheetFilterCriteria };
+declare type SheetFilterState = { active: SheetFilterCriteria; saved: SavedSheetFilter[] };
+declare type ProjectSheetFilters = Partial<Record<SheetFilterScope, SheetFilterState>>;
 
 /** Marges en centimètres, forme normalisée renvoyée par marginsFor(). */
 declare type Margins = {

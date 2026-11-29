@@ -26,6 +26,8 @@ import {
   statusDisplayLabel,
   labelFilterOptions,
 } from "../services/project-taxonomy.js";
+import { bindProjectSheetFilters, matchesSheetLabel, normalizeSheetFilters } from "../services/sheet-filters.js";
+import { addSheetFilterMenu } from "../ui/sheet-filter-menu.js";
 import { openScopeInContinu, openScopeInContinuOnLeaf } from "./scrivenings-view.js";
 import { createProjectScope, createFileScope, createFolderScope, createSelectionScope, resolveCompileScopeFiles, type CompileScope } from "../services/compile-scope.js";
 import { getDraftsFolder, isProjectDraft } from "../services/project-drafts.js";
@@ -1562,6 +1564,14 @@ export class FeuilletsView extends BaseFeuilletsView {
 
     const folder = this.getProjectFolder();
     const S = this.plugin.settings;
+    const projectPath = folder?.path ?? "";
+    const filters = bindProjectSheetFilters(S, () => folder?.path ?? "", "binder", () => this.plugin.saveSettings());
+    const { active } = filters.read();
+    const isCurrentProject = () => this.getProjectFolder() === folder;
+    const applyFilters = async (criteria: Partial<SheetFilterCriteria>) => {
+      await filters.update(criteria);
+      if (isCurrentProject()) await this.render(true);
+    };
     const binderPreviewSemantic = this.getBinderPreviewSemanticField();
     /* Racine de travail (projet complet, ou dossier isolé — voir
        scope partagé) calculée UNE SEULE FOIS ici et réutilisée plus bas pour
@@ -1677,14 +1687,13 @@ export class FeuilletsView extends BaseFeuilletsView {
     const filterBar = header.createDiv({ cls: "feuillets-binder-filters" });
 
     const searchIsOpen =
-      this._binderSearchOpen || !!(S.binderSearch || "").trim();
+      this._binderSearchOpen || !!(active.search || "").trim();
     const searchBtn = this.iconBtn(filterBar, "search", t("binder.search.tooltip"));
     searchBtn.addEventListener("click", () => { void (async () => {
       if (editorialMode) await this.setBinderMode("binder");
-      this._binderSearchOpen = editorialMode || !this._binderSearchOpen;
+      this._binderSearchOpen = editorialMode || !searchIsOpen;
       if (!this._binderSearchOpen) {
-        S.binderSearch = "";
-        void this.plugin.saveSettings().then(() => { void this.render(true); });
+        await applyFilters({ search: "" });
       } else {
         void this.render(true);
         window.setTimeout(() => {
@@ -1694,21 +1703,15 @@ export class FeuilletsView extends BaseFeuilletsView {
     })(); });
     if (searchIsOpen) searchBtn.addClass("feuillets-mode-active");
 
-    /* Filtres combinés (ET logique) : statut × label × progression —
-       même patron que le menu "Filtres" du Tableau/plan (board-view.js),
-       propres au binder (réglages binderStatusFilter/binderLabelFilter/
-       binderProgressFilter, indépendants de ceux du Tableau/plan). */
-    const binderFilterIsActive = () =>
-      !!((S.binderStatusFilter && normalizeFilterSentinel(S.binderStatusFilter) !== "all") ||
-      (S.binderLabelFilter && normalizeFilterSentinel(S.binderLabelFilter) !== "all") ||
-      (S.binderProgressFilter && normalizeFilterSentinel(S.binderProgressFilter) !== "all"));
+    /* Les critères du Classeur se combinent et restent indépendants du Tableau. */
+    const binderFilterIsActive = active.status !== "all" || active.label !== "all" || active.progress !== "all";
 
     const filterBtn = this.iconBtn(
       filterBar,
-      binderFilterIsActive() ? "filter" : "list-filter",
+      binderFilterIsActive ? "filter" : "list-filter",
       t("binder.filter.tooltip")
     );
-    if (binderFilterIsActive()) filterBtn.addClass("feuillets-mode-active");
+    if (binderFilterIsActive) filterBtn.addClass("feuillets-mode-active");
     /* Accepts a legacy French sentinel, its legacy English equivalent, or
        an already-stable id (services/project-taxonomy.ts normalizeFilter-
        Sentinel) — a real status/label/progress value passes through
@@ -1725,116 +1728,76 @@ export class FeuilletsView extends BaseFeuilletsView {
       return v;
     };
     filterBtn.addEventListener("click", (e: MouseEvent) => {
+      if (!projectPath) return;
       const draftFiles = draftsFolder ? this.plugin.flattenFiles(draftsFolder) : [];
       const menu = new Menu();
 
-      menu.addItem((item) => item.setTitle(t("binder.filter.statusHeader")).setDisabled(true));
-      /* The stored/compared filter value is always statusStoredValue(entry):
-         the stable id for a built-in status, the literal name for a
-         legacy/custom one — matching whatever a scene's own `status:`
-         frontmatter actually contains once assigned through
-         makeStatusSelect/the context menu (base-feuillets-view.ts) or the
-         card menu (board-view.ts). Only the menu item's text is
-         translated (statusDisplayLabel); a legacy/custom entry keeps
-         showing and storing its own name unchanged. draftFiles' own
-         scanned status values are already the exact stored form — no
-         transformation needed. */
-      const statusDisplayByValue = new Map<string, string>();
+      const activeLabels = new Set<string>();
+      const statusOptions = new Map<string, string>();
       for (const status of workspaceStatuses(this.app, S, folder)) {
         const value = statusStoredValue(status).trim();
-        if (value) statusDisplayByValue.set(value, statusDisplayLabel(status, getLocale()));
+        if (value && value !== "all" && value !== "none") statusOptions.set(value, statusDisplayLabel(status));
       }
-      const effectiveStatuses = [...new Set([
-        ...workspaceStatuses(this.app, S, folder).map((status) => statusStoredValue(status).trim()),
-        ...draftFiles.map((file) => toValue(this.fm(file).status).trim()),
-      ])].filter(Boolean);
-      for (const s of ["all", ...effectiveStatuses, "none"]) {
-        menu.addItem((item) =>
-          item
-            .setTitle(statusDisplayByValue.get(s) ?? filterSentinelLabel(s, "binder.filter.noStatus"))
-            .setChecked(normalizeFilterSentinel(S.binderStatusFilter || "all") === s)
-            .onClick(async () => {
-              S.binderStatusFilter = s;
-              await this.plugin.saveSettings();
-              void this.render(true);
-            })
-        );
+      const collect = (file: TFile) => {
+        const status = toValue(this.fm(file).status).trim();
+        if (status && status !== "all" && status !== "none" && !statusOptions.has(status)) statusOptions.set(status, status);
+        for (const label of this.plugin.labelsOf(file)) activeLabels.add(label);
+      };
+      const walk = (parent: TFolder) => {
+        for (const child of this.plugin.getOrderedChildren(parent)) {
+          if (child instanceof TFolder) walk(child);
+          else if (child instanceof TFile) collect(child);
+        }
+      };
+      if (folder) walk(folder);
+      for (const file of draftFiles) collect(file);
+
+      menu.addItem((item) => item.setTitle(t("binder.filter.statusHeader")).setDisabled(true));
+      for (const status of ["all", ...statusOptions.keys(), "none"]) {
+        menu.addItem((item) => item
+          .setTitle(statusOptions.get(status) ?? filterSentinelLabel(status, "binder.filter.noStatus"))
+          .setChecked(active.status === status)
+          .onClick(() => applyFilters({ status })));
       }
       menu.addSeparator();
 
-      const activeLabels = new Set<string>();
-      const walkLabels = (f: TFolder) => {
-        for (const child of this.plugin.getOrderedChildren(f)) {
-          if (child instanceof TFile) {
-            for (const label of this.plugin.labelsOf(child)) activeLabels.add(label);
-          } else if (child instanceof TFolder) {
-            walkLabels(child);
-          }
-        }
-      };
-      if (folder) walkLabels(folder);
-      for (const file of draftFiles) {
-        for (const label of this.plugin.labelsOf(file)) activeLabels.add(label);
-      }
-      const palette = workspaceLabels(this.app, S, folder);
-      const labelDisplayByValue = labelFilterOptions(palette, activeLabels);
+      const labelDisplayByValue = labelFilterOptions(workspaceLabels(this.app, S, folder), activeLabels);
       const labelList = [...labelDisplayByValue.keys()].filter((value) => value !== "all" && value !== "none");
-
       menu.addItem((item) => item.setTitle(t("binder.filter.labelHeader")).setDisabled(true));
       for (const lb of ["all", ...labelList, "none"]) {
         menu.addItem((item) =>
           item
             .setTitle(lb === "all" || lb === "none" ? filterSentinelLabel(lb, "binder.filter.noLabel") : labelDisplayByValue.get(lb) ?? lb)
-            .setChecked(normalizeFilterSentinel(S.binderLabelFilter || "all") === lb)
-            .onClick(async () => {
-              S.binderLabelFilter = lb;
-              await this.plugin.saveSettings();
-              void this.render(true);
-            })
+            .setChecked(active.label === lb)
+            .onClick(() => applyFilters({ label: lb }))
         );
       }
       menu.addSeparator();
 
       menu.addItem((item) => item.setTitle(t("binder.filter.progressHeader")).setDisabled(true));
-      for (const pr of ["all", "hit", "under", "over"] as const) {
+      const progress = ["all", "hit", "under", "over"] as const;
+      for (const pr of progress) {
         menu.addItem((item) =>
           item
             .setTitle(filterSentinelLabel(pr))
-            .setChecked(normalizeFilterSentinel(S.binderProgressFilter || "all") === pr)
-            .onClick(async () => {
-              S.binderProgressFilter = pr;
-              await this.plugin.saveSettings();
-              void this.render(true);
-            })
+            .setChecked(active.progress === pr)
+            .onClick(() => applyFilters({ progress: pr }))
         );
       }
 
-      if (binderFilterIsActive()) {
-        menu.addSeparator();
-        menu.addItem((item) =>
-          item
-            .setTitle(t("binder.filter.reset"))
-            .setIcon("filter-x")
-            .onClick(async () => {
-              S.binderStatusFilter = "all";
-              S.binderLabelFilter = "all";
-              S.binderProgressFilter = "all";
-              await this.plugin.saveSettings();
-              void this.render(true);
-            })
-        );
-      }
-
-      if ((S.binderSearch || "").trim() || binderFilterIsActive()) {
-        menu.addSeparator();
-        menu.addItem(item => item.setTitle(t("binder.filter.resetSearchAndFilters")).setIcon("x").onClick(async () => {
-          S.binderSearch = "";
-          S.binderStatusFilter = "all";
-          S.binderLabelFilter = "all";
-          S.binderProgressFilter = "all";
+      addSheetFilterMenu(menu, {
+        app: this.app, scope: "binder", read: filters.read, save: filters.save,
+        apply: applyFilters,
+        options: { status: statusOptions, label: labelDisplayByValue, progress: new Map(progress.map((value) => [value, value])) },
+      });
+      menu.addSeparator();
+      menu.addItem((item) => item.setTitle(t("binder.filter.reset")).setIcon("filter-x")
+        .setDisabled(!binderFilterIsActive)
+        .onClick(() => applyFilters({ status: "all", label: "all", progress: "all" })));
+      if (active.search.trim()) {
+        menu.addItem((item) => item.setTitle(t("binder.filter.resetSearchAndFilters")).setIcon("x").onClick(async () => {
           this._binderSearchOpen = false;
-          await this.plugin.saveSettings();
-          await this.render(true);
+          await applyFilters({ ...normalizeSheetFilters("binder"), searchContent: active.searchContent });
         }));
       }
       menu.showAtMouseEvent(e);
@@ -1859,16 +1822,15 @@ export class FeuilletsView extends BaseFeuilletsView {
         cls: "feuillets-binder-search",
         attr: { placeholder: t("binder.search.placeholder") },
       });
-      searchInput.value = S.binderSearch || "";
+      searchInput.value = active.search || "";
       let searchTimer: number;
       searchInput.addEventListener("input", () => {
         window.clearTimeout(searchTimer);
         const caret = searchInput.selectionStart;
         searchTimer = window.setTimeout(() => {
           void (async () => {
-            S.binderSearch = searchInput.value;
-            await this.plugin.saveSettings();
-            await this.render(true);
+            await applyFilters({ search: searchInput.value });
+            if (!isCurrentProject()) return;
             const fresh = this.contentEl.querySelector<HTMLInputElement>(".feuillets-binder-search");
             if (fresh) {
               fresh.focus();
@@ -1888,40 +1850,36 @@ export class FeuilletsView extends BaseFeuilletsView {
           this._suppressSearchBlurClose = false;
           return;
         }
-        if (!searchInput.value.trim()) {
+        if (isCurrentProject() && !searchInput.value.trim()) {
           this._binderSearchOpen = false;
           void this.render(true);
         }
       });
 
-      /* Sélecteur de contexte : titre seul ou titre + contenu du texte
-         (S.binderSearchContent existait déjà comme réglage caché, jamais
-         exposé dans l'UI avant ce bouton). */
+      /* Titre seul ou titre et contenu. */
       const contentToggle = this.iconBtn(
         searchRow,
-        S.binderSearchContent ? "file-search" : "file",
-        S.binderSearchContent ? t("binder.search.contentToggle.on") : t("binder.search.contentToggle.off")
+        active.searchContent ? "file-search" : "file",
+        active.searchContent ? t("binder.search.contentToggle.on") : t("binder.search.contentToggle.off")
       );
-      if (S.binderSearchContent) contentToggle.addClass("feuillets-mode-active");
+      if (active.searchContent) contentToggle.addClass("feuillets-mode-active");
       contentToggle.addEventListener("mousedown", (e: MouseEvent) => e.preventDefault());
       contentToggle.addEventListener("click", () => {
         void (async () => {
           this._suppressSearchBlurClose = true;
-          S.binderSearchContent = !S.binderSearchContent;
-          await this.plugin.saveSettings();
-          void this.render(true);
+          await applyFilters({ searchContent: !active.searchContent });
         })();
       });
     }
 
-    const searchTerm = foldAccents((S.binderSearch || "").trim());
+    const searchTerm = foldAccents((active.search || "").trim());
     let contentIndex: Map<string, { text: string }> | null = null;
     const projectFiles = folder ? this.plugin.flattenFiles(folder) : [];
 
     const binderFiles = [...new Map(
       [...projectFiles, ...draftFiles].map((file) => [file.path, file])
     ).values()];
-    if (searchTerm && S.binderSearchContent && folder) {
+    if (searchTerm && active.searchContent && folder) {
       contentIndex = await this.buildSearchIndex(
         binderFiles
       );
@@ -1941,30 +1899,17 @@ export class FeuilletsView extends BaseFeuilletsView {
         }
         if (!found) return false;
       }
-      /* normalizeFilterSentinel is a no-op for a real status/label/progress
-         value — it only recognizes the "all"/"none"/"hit"/"under"/"over"
-         sentinels and their legacy French/English spellings — so this
-         still compares the exact stored value against frontmatter for a
-         genuine choice, unchanged from before. */
-      const sf = normalizeFilterSentinel(S.binderStatusFilter || "all");
-      if (sf && sf !== "all") {
-        const st = toValue(this.fm(file).status);
-        if (sf === "none" ? st !== "" : st !== sf) return false;
+      if (active.status !== "all") {
+        const status = toValue(this.fm(file).status).trim();
+        if (active.status === "none" ? status !== "" : status !== active.status) return false;
       }
-      const lf = normalizeFilterSentinel(S.binderLabelFilter || "all");
-      if (lf && lf !== "all") {
-        const labels = this.plugin.labelsOf(file);
-        if (lf === "none" ? labels.length !== 0 : !labels.includes(lf)) return false;
-      }
-      const pf = normalizeFilterSentinel(S.binderProgressFilter || "all");
+      if (active.label !== "all" && !matchesSheetLabel(this.plugin.labelsOf(file), active.label)) return false;
+      const pf = active.progress;
       if (pf && pf !== "all") {
         const entry = wcCache.get(file.path);
         const goal = this.goalFor(file);
         if (entry !== undefined && goal > 0) {
-          const state = this.ringState(entry.wc, goal, file.parent);
-          if (pf === "hit" && state !== "hit") return false;
-          if (pf === "under" && state !== "under") return false;
-          if (pf === "over" && state !== "over") return false;
+          if (this.ringState(entry.wc, goal, file.parent) !== pf) return false;
         } else if (goal <= 0) {
           return false;
         }
@@ -1973,7 +1918,7 @@ export class FeuilletsView extends BaseFeuilletsView {
     };
 
     const binderFilterActive =
-      (S.binderSearch || "").trim() !== "" || binderFilterIsActive();
+      (active.search || "").trim() !== "" || binderFilterIsActive;
 
     const folderHasMatch = (f: TFolder): boolean => {
       for (const file of this.plugin.flattenFiles(f)) {

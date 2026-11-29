@@ -82,7 +82,11 @@ The Binder can select several sheets or folders for operations that accept a mul
 
 Binder search can cover titles and, depending on the setting, sheet contents. Filters can combine status, label and progress.
 
-Historical YAML values for colour labels are recognised in both languages.
+Each project restores its active filters when you switch projects, reopen a view or restart Obsidian. Binder criteria are independent of the Board and Outline. The Board menu also offers POV and tags. Story Arc keeps its own criteria and saved filters. Historical YAML values for colour labels are recognised in both languages.
+
+In **Filters**, choose **Save current filters…** to name the combination. Select it under **Saved filters** to apply it in one click. A check mark indicates an exact match with the current criteria. Results follow the sheets’ metadata. When a value becomes unavailable, the menu flags it and keeps the saved combination.
+
+Use **Manage saved filters…** to rename a combination, update it with the current criteria or delete it. Replacing criteria requires confirmation. Reset clears the active filters, and the Binder also has an action to clear search and filters together.
 
 These tools concern the manuscript. They do not turn the **Vault** area into a global vault search engine.
 

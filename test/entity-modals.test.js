@@ -182,7 +182,7 @@ test("BoardView : les filtres de labels reconnaissent tous les labels d'une cart
     [single.path, ["Unique"]],
   ]);
   const plugin = {
-    settings: { labelFilter: "Tous", tagFilter: "" },
+    settings: { projectFolder: "Projet", projectMeta: { Projet: { sheetFilters: { board: { active: {} } } } } },
     fmOf: () => ({}),
     labelsOf: (file) => labels.get(file.path) || [],
     tagsOf: () => [],
@@ -196,7 +196,7 @@ test("BoardView : les filtres de labels reconnaissent tous les labels d'une cart
     ["Sans label", none, true],
     ["Unique", single, true],
   ]) {
-    plugin.settings.labelFilter = filter;
+    plugin.settings.projectMeta.Projet.sheetFilters.board.active.label = filter;
     assert.equal(view.passesFilter(file), expected);
   }
 });
@@ -231,6 +231,7 @@ test("BoardView : le menu de labels liste chaque label multiple une seule fois",
     settings,
     getProjectFolder: () => root,
     getOrderedChildren: (folder) => folder.children,
+    tagsOf: () => [],
     labelsOf: (file) => labels.get(file.path) || [],
     fmOf: () => ({}),
   };

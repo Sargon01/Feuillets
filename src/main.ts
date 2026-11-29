@@ -111,6 +111,7 @@ import { initScenesEditor, type ScenesEditorPlugin } from "./scenes-editor.js";
 import { folderNoteFor, getOrCreateFolderNote } from "./services/folder-notes.js";
 import { fmOf, rawFrontmatterOf, titleFor, shortTitleFor, compiledTitleFor, tagsOf, labelsOf, folderGoal } from "./services/frontmatter.js";
 import { canonicalLabelValue } from "./services/project-taxonomy.js";
+import { migrateLegacySheetFilters } from "./services/sheet-filters.js";
 import { getProjectFolder, getProjectRoot, projectDisplayName, depthOf, isFrontMatter, roleOfFolder, roleOfFile, getOrderedChildren, flattenFiles, chapterCount, getChapters, detectProjectStructureLocale } from "./services/folder-structure.js";
 import { resolveEditorialRoot, isOuvrageRoot } from "./services/editorial-roots.js";
 import { resolveReferenceContextRoot, resolveReferenceTarget } from "./services/research-reference-search.js";
@@ -188,7 +189,8 @@ import { CanvasChapterModal } from "./ui/canvas-chapter-modal.js";
 import type { BridgeMode } from "./services/canvas-bridge.js";
 import { registerAdvancedCanvasIntegration, runMindmapBranchAction } from "./integrations/advanced-canvas.js";
 import { ensureFolder, snapshotFile, listSnapshotFiles, initProjectStructure, newFolder, newSheet, createSheetFile, duplicateProjectFolder, getVersionsRoot, sheetFrontmatter, type NewSheetOptions } from "./services/project-files.js";
-import { createProjectBackup } from "./services/project-backup.js";
+import { createProjectBackup, readBackupSheetFilters } from "./services/project-backup.js";
+import { BackupFilterModal } from "./ui/backup-filter-modal.js";
 import { exportBuiltInTemplates } from "./services/export-templates-custom.js";
 import { activePresetConfig, getOutputFolder, compile, projectMetaFor, listCompiledFilePaths } from "./services/compile-export.js";
 import { ensureDayEntry, compileJournal } from "./services/journal.js";
@@ -1475,6 +1477,16 @@ class FeuilletsPlugin extends Plugin {
       id: "backup-project-now",
       name: t("main.cmd.backupProjectNow"),
       callback: () => this.backupProjectNow(),
+    });
+    this.addCommand({
+      id: "restore-sheet-filters-from-backup",
+      name: t("sheetFilters.restoreCommand"),
+      checkCallback: (checking) => {
+        const root = this.getProjectFolder();
+        if (!root) return false;
+        if (!checking) new BackupFilterModal(this.app, (file) => this.restoreSheetFilters(file, root)).open();
+        return true;
+      },
     });
     this.addCommand({
       id: "next-sheet",
@@ -4090,13 +4102,9 @@ class FeuilletsPlugin extends Plugin {
        migrateLegacyTaxonomyEntries, services/project-settings.ts. Saved
        only when it actually changed something, never on every load. */
     const taxonomyMigrated = migrateLegacyTaxonomyEntries(this.settings);
-    const palette = this.app ? workspaceLabels(this.app, this.settings, this.getProjectFolder()) : this.settings.labels;
-    const binderLabel = canonicalLabelValue(this.settings.binderLabelFilter, palette);
-    const boardLabel = canonicalLabelValue(this.settings.labelFilter, palette);
-    const labelsMigrated = binderLabel !== this.settings.binderLabelFilter || boardLabel !== this.settings.labelFilter;
-    this.settings.binderLabelFilter = binderLabel;
-    this.settings.labelFilter = boardLabel;
-    if (taxonomyMigrated || labelsMigrated || writingColorsMigrated) {
+    const filtersMigrated = migrateLegacySheetFilters(this.settings, normalizePath(this.settings.projectFolder ?? ""),
+      () => this.app ? workspaceLabels(this.app, this.settings, this.getProjectFolder()) : this.settings.labels);
+    if (taxonomyMigrated || filtersMigrated || writingColorsMigrated) {
       await this.saveData(this.settings);
     }
   }
@@ -7091,7 +7099,7 @@ class FeuilletsPlugin extends Plugin {
       if (Date.now() - (this._lastBackupAt ?? 0) < intervalMs) return;
       this._lastBackupAt = Date.now();
       try {
-        await createProjectBackup(this.app, root, this.settings as unknown as Parameters<typeof createProjectBackup>[2]);
+        await createProjectBackup(this.app, root, this.settings);
       } catch (e) {
         console.error("Feuillets : sauvegarde automatique", e);
       }
@@ -7118,12 +7126,34 @@ class FeuilletsPlugin extends Plugin {
     }
     new Notice(t("main.notice.backupInProgress"));
     try {
-      const path = await createProjectBackup(this.app, root, this.settings as unknown as Parameters<typeof createProjectBackup>[2]);
+      const path = await createProjectBackup(this.app, root, this.settings);
       this._lastBackupAt = Date.now();
       new Notice(t("main.notice.backupCreated", { path }), 8000);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       new Notice(t("main.notice.backupFailed", { error: message.slice(0, 200) }));
+    }
+  }
+
+  async restoreSheetFilters(file: TFile, project: TFolder): Promise<void> {
+    try {
+      const filters = await readBackupSheetFilters(await this.app.vault.readBinary(file));
+      if (!filters) {
+        new Notice(t("sheetFilters.noBackupFilters"));
+        return;
+      }
+      new ConfirmModal(this.app, t("sheetFilters.restoreCommand"),
+        t("sheetFilters.restoreMessage", { project: this.projectDisplayName(project.path) }),
+        t("sheetFilters.restore"), async () => {
+          if (this.app.vault.getAbstractFileByPath(project.path) !== project) return;
+          const meta = this.settings.projectMeta[project.path] ??= {};
+          meta.sheetFilters = filters;
+          await this.saveSettings();
+          this.renderAllViews(true);
+          new Notice(t("sheetFilters.restored"));
+        }).open();
+    } catch {
+      new Notice(t("sheetFilters.backupUnreadable"));
     }
   }
 

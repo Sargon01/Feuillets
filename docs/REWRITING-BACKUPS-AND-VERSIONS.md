@@ -18,6 +18,8 @@ In a Markdown or Continuous editor, use **Show invisible characters** or **Hide 
 
 ZIP backups protect project files. An as-is folder is backed up within its own scope; a structured project around `Manuscrit` may cover the surrounding project folder. The backup destination is excluded from its own archive.
 
+New ZIP backups also include active criteria and saved filters. After recovering the project files, open that project, make the ZIP available in the vault and run **Restore project filters from a ZIP backup**. Choose the archive and confirm replacement. Older ZIPs can still be used to recover files.
+
 ## Snapshots
 
 A snapshot marks a precise state of one sheet or the project before risky rewriting. It is a comparison/restoration point.

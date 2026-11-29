@@ -2,9 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { TFile } from "obsidian";
 import FeuilletsPlugin from "../src/main.js";
+import { DEFAULT_SETTINGS } from "../src/default-settings.js";
 import { BoardView } from "../src/views/board-view.js";
+import { remapFeuilletsPathReferences } from "../src/carnet/core/path-reference-maintenance.js";
 import { builtinLabelDefaults, builtinLabelKey, canonicalLabelValue, labelFilterOptions } from "../src/services/project-taxonomy.js";
 import { translate } from "../src/i18n/index.js";
+import {
+  bindProjectSheetFilters, filterNameKey, migrateLegacySheetFilters, missingSheetFilterValues,
+  normalizeSheetFilters, projectSheetFilterState, sameSheetFilters,
+} from "../src/services/sheet-filters.js";
+
 test("les six labels français et anglais historiques partagent leur identifiant et leur option", () => {
   const palette = builtinLabelDefaults();
   const metadata = palette.flatMap(({ id }) => [id, translate("fr", builtinLabelKey(id)), translate("en", builtinLabelKey(id))]);
@@ -32,6 +39,8 @@ test("le Tableau filtre les anciens labels YAML et réévalue les critères quan
   const modern = new TFile("Roman/Beta.md");
   const custom = new TFile("Roman/Gamma.md");
   const plugin = Object.create(FeuilletsPlugin.prototype);
+  plugin.settings = structuredClone(DEFAULT_SETTINGS);
+  plugin.settings.projectFolder = "Roman";
   const data = new Map([
     [historical, { labels: ["Bleu", "Blue", "blue"], status: "draft", pov: "Deli" }],
     [modern, { label: "blue", status: "draft", pov: "Deli" }],
@@ -39,11 +48,10 @@ test("le Tableau filtre les anciens labels YAML et réévalue les critères quan
   ]);
   const app = { vault: { getAbstractFileByPath: () => null }, metadataCache: { getFileCache: (file) => ({ frontmatter: data.get(file) }) } };
   plugin.app = app;
-  plugin.loadData = async () => ({ projectFolder: "Roman", labelFilter: "Bleu", statusFilter: "draft", povFilter: "Deli" });
-  plugin.saveData = async () => {};
-  await plugin.loadSettings();
-  assert.equal(plugin.settings.labelFilter, "blue");
   const board = new BoardView({ app }, plugin);
+  const filters = bindProjectSheetFilters(plugin.settings, () => "Roman", "board", async () => {});
+  await filters.update({ label: "blue", status: "draft", pov: "Deli" });
+  await filters.save([{ name: "Deli", criteria: filters.read().active }]);
   assert.deepEqual(plugin.labelsOf(historical), ["blue"]);
   assert.deepEqual(data.get(historical).labels, ["Bleu", "Blue", "blue"]);
   assert.equal(board.passesFilter(historical), true);
@@ -51,4 +59,44 @@ test("le Tableau filtre les anciens labels YAML et réévalue les critères quan
   assert.equal(board.passesFilter(custom), false);
   data.get(historical).pov = "Mara";
   assert.equal(board.passesFilter(historical), false);
+  assert.equal(filters.read().saved[0].criteria.pov, "Deli");
+});
+
+test("la migration affecte le projet actif, puis les vues et projets persistent séparément après déplacement", async () => {
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  settings.projectFolder = "Roman/Manuscrit";
+  settings.labelFilter = "Blue";
+  settings.povFilter = "Sans POV";
+  settings.binderStatusFilter = "Sans statut";
+  assert.equal(migrateLegacySheetFilters(settings, settings.projectFolder, builtinLabelDefaults), true);
+  assert.equal(migrateLegacySheetFilters(settings, settings.projectFolder, builtinLabelDefaults), false);
+  const binder = bindProjectSheetFilters(settings, () => settings.projectFolder, "binder", async () => {});
+  const board = bindProjectSheetFilters(settings, () => settings.projectFolder, "board", async () => {});
+  assert.equal(binder.read().active.status, "none");
+  assert.deepEqual([board.read().active.status, board.read().active.label, board.read().active.pov], ["all", "blue", "none"]);
+  await binder.update({ search: "insécable", searchContent: false, progress: "under" });
+  await binder.save([{ name: "À revoir", criteria: binder.read().active }]);
+  const arcs = bindProjectSheetFilters(settings, () => settings.projectFolder, "arcs", async () => {});
+  await arcs.update({ arcCharacter: "Deli", arcThread: "Fuite" });
+  assert.equal(board.read().active.arcThread, "");
+  assert.equal(projectSheetFilterState(settings, "Autre", "board").active.label, "all");
+  assert.equal(projectSheetFilterState(settings, "Autre", "binder").saved.length, 0);
+  remapFeuilletsPathReferences(settings, "Roman", "Archive/Roman");
+  const reloaded = JSON.parse(JSON.stringify(settings));
+  assert.equal(projectSheetFilterState(reloaded, "Archive/Roman/Manuscrit", "binder").saved[0].criteria.search, "insécable");
+  assert.equal(projectSheetFilterState(reloaded, "Archive/Roman/Manuscrit", "arcs").active.arcThread, "Fuite");
+  assert.equal(projectSheetFilterState(reloaded, "Roman/Manuscrit", "binder").saved.length, 0);
+});
+
+test("l’égalité des critères, les noms et les valeurs manquantes suivent les règles du menu", () => {
+  const empty = normalizeSheetFilters("binder");
+  assert.equal(sameSheetFilters("binder", empty, { ...empty, searchContent: false }), true);
+  assert.equal(sameSheetFilters("binder", { ...empty, search: "passage" }, { ...empty, search: "passage", searchContent: false }), false);
+  assert.equal(filterNameKey("  Épreuve "), filterNameKey("e\u0301PREUVE"));
+  const criteria = normalizeSheetFilters("board", { label: "blue", status: "none", pov: "Deli", tag: "#ESS" });
+  const options = { label: new Map([["blue", "Bleu"]]), pov: new Map(), tag: new Map([["essai", "Essai"]]) };
+  assert.deepEqual(missingSheetFilterValues(criteria, options), ["Deli"]);
+  const arcs = normalizeSheetFilters("arcs", { arcThread: "Fuite" });
+  assert.deepEqual(missingSheetFilterValues(arcs, { arcThread: new Map() }), ["Fuite"]);
+  assert.equal(criteria.pov, "Deli");
 });

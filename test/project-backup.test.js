@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { TFile, TFolder } from "obsidian";
 import JSZip from "jszip";
 import { createFakeVault } from "./helpers/fake-vault.js";
-import { createProjectBackup, getBackupsRoot } from "../src/services/project-backup.js";
+import { createProjectBackup, getBackupsRoot, readBackupSheetFilters } from "../src/services/project-backup.js";
+import { normalizeSheetFilters } from "../src/services/sheet-filters.js";
 
 async function archiveEntries(vault, path) {
   const backup = vault.getAbstractFileByPath(path);
@@ -80,4 +81,24 @@ test("project backup : un dossier de premier niveau utilisé tel quel ne sauvega
   assert.equal(getBackupsRoot(app, article)?.path, "Article/_Feuillets/Backups");
   assert.ok(path.startsWith("Article/_Feuillets/Backups/Article "));
   assert.deepEqual(await archiveEntries(vault, path), ["Article/", "Article/Texte.md"]);
+  assert.equal(await readBackupSheetFilters(await vault.readBinary(vault.getAbstractFileByPath(path))), null);
+});
+
+test("le ZIP restitue uniquement les filtres actifs et enregistrés du projet sauvegardé", async () => {
+  const root = new TFolder("Roman");
+  root.children = [];
+  const { vault, fileManager } = createFakeVault([root]);
+  const active = normalizeSheetFilters("board", { label: "blue", pov: "Deli" });
+  const arcs = { active: normalizeSheetFilters("arcs", { arcThread: "Fuite" }), saved: [] };
+  const board = { active, saved: [{ name: "Deli", criteria: active }] };
+  const path = await createProjectBackup({ vault, fileManager }, root, {
+    projectMeta: {
+      Roman: { sheetFilters: { board, arcs } },
+      Autre: { sheetFilters: { board: { active, saved: [{ name: "Autre", criteria: active }] } } },
+    },
+  });
+  const filters = await readBackupSheetFilters(await vault.readBinary(vault.getAbstractFileByPath(path)));
+  assert.deepEqual(filters.board, board);
+  assert.deepEqual(filters.arcs, arcs);
+  assert.deepEqual(filters.binder.saved, []);
 });

@@ -604,16 +604,9 @@ test("final i18n blocker 5: board-view POV filter migration and normalization", 
   const boardSource = readFileSync(join(process.cwd(), "src/views/board-view.ts"), "utf-8");
   assert.doesNotMatch(boardSource, /\[\s*["']Tous["']\s*,\s*\.\.\.sortedPovs/);
   assert.doesNotMatch(boardSource, /,\s*["']Sans POV["']\s*\]/);
-  assert.match(boardSource, /for\s*\(\s*const pv of \[\s*"all",\s*\.\.\.sortedPovs,\s*"none"\s*\]\)/);
-  assert.match(boardSource, /normalizeFilterSentinel\(S\.povFilter \|\| "all"\) === pv/);
-  assert.match(boardSource, /S\.povFilter = pv/);
-  assert.match(boardSource, /S\.povFilter = "all"/);
-  assert.match(boardSource, /normalizeFilterSentinel\(S\.povFilter \|\| "all"\)/);
-  assert.match(boardSource, /normalizeFilterSentinel\(S\.povFilter\)/);
-  assert.doesNotMatch(boardSource, /S\.povFilter === ["']Tous["']/);
-  assert.doesNotMatch(boardSource, /S\.povFilter === ["']Sans POV["']/);
-  assert.doesNotMatch(boardSource, /S\.povFilter !== ["']Tous["']/);
-  assert.doesNotMatch(boardSource, /S\.povFilter !== ["']Sans POV["']/);
+  assert.match(boardSource, /addOptions\("pov",.*\["all", \.\.\.sorted, "none"\]/);
+  assert.match(boardSource, /active.pov !== "all"/);
+  assert.match(boardSource, /active.pov === "none"/);
 
   // 3. Filtering predicate logic:
   function evaluatePovFilter(storedFilter, filePov) {

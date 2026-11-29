@@ -916,7 +916,8 @@ function buildArcHarness({ children = [], labels = {} } = {}) {
   const plugin = {
     // Options d'affichage Story Arc (§13) actives par défaut, comme
     // DEFAULT_SETTINGS — les tests d'options les passent à false.
-    settings: { arcsShowSynopsis: true, arcsShowPov: true, arcsShowCharacters: true, arcsShowThreads: true },
+    settings: { projectFolder: root.path, projectMeta: { [root.path]: { sheetFilters: { arcs: { active: {} } } } }, arcsShowSynopsis: true, arcsShowPov: true, arcsShowCharacters: true, arcsShowThreads: true },
+    getProjectFolder: () => root,
     getOrderedChildren: (folder) => (folder === root ? children : []),
     isFrontMatter: () => false,
     roleOfFolder: () => "partie",
@@ -1719,7 +1720,7 @@ test("LOT4 final-v2 — filtre Pov obsolète : barre présente, bouton eye conse
   const file = new TFile("Projet/Manuscrit/Scène.md");
   file.__fm = {}; // plus aucun pov réel : Camille a été supprimé
   const { view, root } = buildArcHarness({ children: [file] });
-  view.selectedPov = "Camille"; // sélection devenue obsolète
+  view.plugin.settings.projectMeta[root.path].sheetFilters.arcs.active.arcPov = "Camille"; // sélection devenue obsolète
   const container = renderArc(view, root);
   assert.ok(findFirst(container, (el) => el.classes.has("feuillets-arcs-filter-bar")), "barre présente malgré zéro donnée filtrable");
   assert.deepEqual(filterButtonIcons(container), ["eye"]);
@@ -1732,7 +1733,7 @@ test("LOT4 final-v2 — filtre Personnage obsolète : bouton users conservé", (
   const file = new TFile("Projet/Manuscrit/Scène.md");
   file.__fm = {}; // plus aucun personnage réel
   const { view, root } = buildArcHarness({ children: [file] });
-  view.selectedPerso = "Alice";
+  view.plugin.settings.projectMeta[root.path].sheetFilters.arcs.active.arcCharacter = "Alice";
   const container = renderArc(view, root);
   assert.ok(findFirst(container, (el) => el.classes.has("feuillets-arcs-filter-bar")), "barre présente");
   assert.deepEqual(filterButtonIcons(container), ["users"]);
@@ -1742,7 +1743,7 @@ test("LOT4 final-v2 — filtre Fil obsolète : bouton route conservé", () => {
   const file = new TFile("Projet/Manuscrit/Scène.md");
   file.__fm = {}; // plus aucun fil réel
   const { view, root } = buildArcHarness({ children: [file] });
-  view.selectedFil = "filA";
+  view.plugin.settings.projectMeta[root.path].sheetFilters.arcs.active.arcThread = "filA";
   const container = renderArc(view, root);
   assert.ok(findFirst(container, (el) => el.classes.has("feuillets-arcs-filter-bar")), "barre présente");
   assert.deepEqual(filterButtonIcons(container), ["route"]);
@@ -1752,7 +1753,7 @@ test("LOT4 final-v2 — filtre Label obsolète : bouton map-pin conservé", () =
   const file = new TFile("Projet/Manuscrit/Scène.md");
   file.__fm = {}; // plus aucun label réel
   const { view, root } = buildArcHarness({ children: [file] });
-  view.selectedLabel = "rouge";
+  view.plugin.settings.projectMeta[root.path].sheetFilters.arcs.active.arcLabel = "rouge";
   const container = renderArc(view, root);
   assert.ok(findFirst(container, (el) => el.classes.has("feuillets-arcs-filter-bar")), "barre présente");
   assert.deepEqual(filterButtonIcons(container), ["map-pin"]);
@@ -1762,10 +1763,10 @@ test("LOT4 final-v2 — aucun filtre actif + aucune donnée filtrable : aucune b
   const file = new TFile("Projet/Manuscrit/Scène.md");
   file.__fm = {};
   const { view, root } = buildArcHarness({ children: [file] });
-  view.selectedPov = undefined;
-  view.selectedLabel = undefined;
-  view.selectedPerso = undefined;
-  view.selectedFil = undefined;
+  view.plugin.settings.projectMeta[root.path].sheetFilters.arcs.active.arcPov = undefined;
+  view.plugin.settings.projectMeta[root.path].sheetFilters.arcs.active.arcLabel = undefined;
+  view.plugin.settings.projectMeta[root.path].sheetFilters.arcs.active.arcCharacter = undefined;
+  view.plugin.settings.projectMeta[root.path].sheetFilters.arcs.active.arcThread = undefined;
   const container = renderArc(view, root);
   assert.equal(findAll(container, (el) => el.classes.has("feuillets-arcs-filter-bar")).length, 0, "pas de barre de filtres");
 });
@@ -1774,9 +1775,9 @@ test("LOT4 final-v2 — filtre obsolète remis à \"\" puis rendu sans données 
   const file = new TFile("Projet/Manuscrit/Scène.md");
   file.__fm = {};
   const { view, root } = buildArcHarness({ children: [file] });
-  view.selectedPov = "Camille";
+  view.plugin.settings.projectMeta[root.path].sheetFilters.arcs.active.arcPov = "Camille";
   assert.ok(findFirst(renderArc(view, root), (el) => el.classes.has("feuillets-arcs-filter-bar")), "barre présente tant que le filtre est actif");
-  view.selectedPov = ""; // « Tous » sélectionné : filtre retiré
+  view.plugin.settings.projectMeta[root.path].sheetFilters.arcs.active.arcPov = ""; // « Tous » sélectionné : filtre retiré
   const container = renderArc(view, root);
   assert.equal(findAll(container, (el) => el.classes.has("feuillets-arcs-filter-bar")).length, 0, "plus de barre sans données ni filtre actif");
 });
@@ -3102,17 +3103,16 @@ test("LOT5C — passesFilter() reste appliqué aux feuillets Couloirs", () => {
   assert.equal(cardTitle(cards[0]).text, "A");
 });
 
-test("LOT5C — les filtres locaux du Chemin de fer (selected*) ne filtrent PAS Couloirs", () => {
+test("LOT5C — les filtres locaux du Chemin de fer ne filtrent PAS Couloirs", () => {
   const files = [
     mkLaneFile("A", { pov: "Deli" }),
     mkLaneFile("B", { pov: "Kali" }),
   ];
   const { view, root } = buildLanesHarness({ files });
   view.laneAxis = "pov";  /* harnais : fil conducteur métier = axe Pov (le vrai défaut d'instance label est vérifié au-dessus) */
-  view.selectedLabel = "rouge";
-  view.selectedPerso = "Kemal";
-  view.selectedFil = "Enquête";
-  view.selectedPov = "Kali";
+  view.plugin.settings.projectMeta = {
+    [root.path]: { sheetFilters: { arcs: { active: { arcLabel: "rouge", arcCharacter: "Kemal", arcThread: "Enquête", arcPov: "Kali" } } } },
+  };
   const container = renderCouloirs(view, root);
   assert.deepEqual(lanesLabels(container), ["Deli", "Kali", "Sans pov"], "les deux couloirs rendus malgré les filtres locaux");
   assert.equal(findAll(container, (el) => el.classes.has("feuillets-lanes-card")).length, 2);

@@ -61,18 +61,14 @@ for (const file of ["src/views/board-view.ts", "src/views/feuillets-view.ts"]) {
   });
 }
 
-test("board-view.ts's passesFilter/filterActive normalize the stored filter before comparing, for status/label/progress", () => {
-  const source = readSource("src/views/board-view.ts");
-  assert.match(source, /normalizeFilterSentinel\(S\.statusFilter/);
-  assert.match(source, /normalizeFilterSentinel\(S\.labelFilter/);
-  assert.match(source, /normalizeFilterSentinel\(S\.progressFilter/);
-});
-
-test("feuillets-view.ts's Binder filter predicate normalizes the stored filter before comparing, for status/label/progress", () => {
-  const source = readSource("src/views/feuillets-view.ts");
-  assert.match(source, /normalizeFilterSentinel\(S\.binderStatusFilter/);
-  assert.match(source, /normalizeFilterSentinel\(S\.binderLabelFilter/);
-  assert.match(source, /normalizeFilterSentinel\(S\.binderProgressFilter/);
+test("les deux surfaces comparent les valeurs via l’état de filtrage du projet", () => {
+  const board = readSource("src/views/board-view.ts");
+  const binder = readSource("src/views/feuillets-view.ts");
+  const service = readSource("src/services/sheet-filters.ts");
+  assert.match(board, /activeSheetFilters/);
+  assert.match(binder, /bindProjectSheetFilters/);
+  for (const source of [board, binder]) assert.match(source, /matchesSheetLabel/);
+  assert.match(service, /normalizeFilterSentinel/);
 });
 
 test("status/label menu construction never writes a translated display string as the stored filter value — the click handler always stores the plain loop variable", () => {

@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { TFile, TFolder } from "obsidian";
 import { buildFeuilProjectExportPlan, FeuilProjectExportError } from "../src/services/feuil-project-export.js";
+import { createFeuilProjectPackage } from "../src/services/feuil-project-package.js";
+import { buildFeuilProjectImportPlan } from "../src/services/feuil-project-import-plan.js";
+import { normalizeSheetFilters } from "../src/services/sheet-filters.js";
 
 function folder(path, children = []) {
   const value = new TFolder(path); value.children = children;
@@ -52,6 +55,17 @@ test("construit un projet adopté et classe les recherches sans fuite", async ()
   assert.equal(plan.manifest.project.rootKind, "adopted"); assert.equal(plan.manifest.project.manuscriptPath, "."); assert.ok("project/Article.md" in plan.files);
   const external = plan.manifest.project.linkedResearch.find((link) => link.target.kind === "external"); assert.equal(external.target.kind, "external"); assert.equal(external.target.id, "research-001");
   assert.equal(JSON.stringify(plan.manifest).includes("Articles/"), false);
+});
+
+test("un paquet .feuil préserve les critères actifs et nommés, indépendamment des chemins du projet", async () => {
+  const { app, settings } = fixture();
+  const active = normalizeSheetFilters("binder", { status: "none", label: "blue", search: "retour" });
+  const filters = { binder: { active, saved: [{ name: "À revoir", criteria: active }] } };
+  settings.projectMeta[settings.projectFolder].sheetFilters = filters;
+  delete settings.projectMeta[settings.projectFolder].researchFolderLinks;
+  const exported = await buildFeuilProjectExportPlan(app, settings, "3.9.0", "p", "2026-11-29T00:00:00Z");
+  const plan = await buildFeuilProjectImportPlan(await createFeuilProjectPackage(exported.manifest, exported.files, exported.directories));
+  assert.deepEqual(plan.manifest.project.meta.sheetFilters, filters);
 });
 
 test("refuse un binder externe, projet absent et racine de coffre", async () => {

@@ -3,11 +3,25 @@ import type { App } from "obsidian";
 import JSZip from "jszip";
 import { ensureFolder } from "./project-files.js";
 import { feuilletsAuxiliaryPath, isStructuredManuscriptRoot } from "./folder-structure.js";
+import { readSheetFilterState } from "./sheet-filters.js";
 
 /** Dossier des sauvegardes .zip automatiques d'un projet — même convention
  * que _Recherche/_Versions/_Snapshots (voisin du dossier manuscrit s'il y
  * en a un, sinon enfant du dossier projet). */
-type BackupSettings = { backupKeepCount?: number };
+type BackupSettings = { backupKeepCount?: number; projectMeta?: Record<string, ProjectMeta> };
+const FILTERS_ENTRY = "feuillets-project-filters.json";
+
+/** Filter metadata is carried by the existing ZIP independently of its
+ * internal vault paths so the restored project can have a different name. */
+export async function readBackupSheetFilters(data: ArrayBuffer): Promise<ProjectSheetFilters | null> {
+  const zip = await JSZip.loadAsync(data);
+  const json = await zip.file(FILTERS_ENTRY)?.async("text");
+  if (!json) return null;
+  const payload = JSON.parse(json) as { version?: unknown; filters?: ProjectSheetFilters };
+  if (payload?.version !== 1 || !payload.filters || typeof payload.filters !== "object" || Array.isArray(payload.filters)) return null;
+  const { binder, board, arcs } = payload.filters;
+  return { binder: readSheetFilterState("binder", binder), board: readSheetFilterState("board", board), arcs: readSheetFilterState("arcs", arcs) };
+}
 
 /** Racine couverte par une sauvegarde. Seul le dossier Manuscrit d'un
  * projet Feuillets structuré remonte à son parent ; un dossier choisi tel
@@ -59,13 +73,17 @@ export async function createProjectBackup(app: App, root: TFolder, settings: Bac
 
   const zip = new JSZip();
   await addFolderToZip(app, zip, base, backupsPath);
-  const data = await zip.generateAsync({ type: "uint8array" });
+  if (settings.projectMeta) {
+    const filters = settings.projectMeta[root.path]?.sheetFilters ?? {};
+    zip.file(FILTERS_ENTRY, JSON.stringify({ version: 1, filters }));
+  }
+  const data = await zip.generateAsync({ type: "arraybuffer" });
 
   const d = new Date();
   const p = (n) => String(n).padStart(2, "0");
   const stamp = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}h${p(d.getMinutes())}`;
   const destPath = normalizePath(`${backupsPath}/${base.name} ${stamp}.zip`);
-  await app.vault.createBinary(destPath, data as unknown as ArrayBuffer);
+  await app.vault.createBinary(destPath, data);
 
   await rotateBackups(app, backupsPath, settings.backupKeepCount);
   return destPath;

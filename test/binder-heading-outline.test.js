@@ -442,7 +442,7 @@ test("heading rows stay virtual: no data-path, no tabindex, no role, never .feui
 
 test("a file filtered out by the Binder search leaves no orphan heading rows, even if requested", async () => {
   const fixture = buildFixture();
-  const { view, contentEl } = buildView(fixture, { settingsOverrides: { binderSearch: "alpha" } });
+  const { view, contentEl } = buildView(fixture, { settingsOverrides: { projectMeta: { [fixture.root.path]: { sheetFilters: { binder: { active: { search: "alpha", searchContent: false } } } } } } });
   view._visibleHeadingOutlinePaths.add(fixture.jump.path); // filtered out by the search below
   await view.render(true);
 
