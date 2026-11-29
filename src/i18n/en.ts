@@ -224,6 +224,7 @@ export const en = {
   "binder.filter.statusHeader": "— Status —",
   "binder.filter.labelHeader": "— Label —",
   "binder.filter.progressHeader": "— Progress —",
+  "sheetFilters.customLabel": "{label} (custom)",
   "binder.filter.all": "All",
   "binder.filter.noStatus": "No status",
   "binder.filter.noLabel": "No label",

@@ -82,6 +82,8 @@ The Binder can select several sheets or folders for operations that accept a mul
 
 Binder search can cover titles and, depending on the setting, sheet contents. Filters can combine status, label and progress.
 
+Historical YAML values for colour labels are recognised in both languages.
+
 These tools concern the manuscript. They do not turn the **Vault** area into a global vault search engine.
 
 ## Binder, Outline and Continuous

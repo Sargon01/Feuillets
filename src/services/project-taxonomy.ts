@@ -245,3 +245,30 @@ export function legacyBuiltinLabelId(entry: LegacyTaxonomyEntry): BuiltinLabelId
   if (!canonical || canonical.color !== entry.color) return null;
   return canonical.id;
 }
+
+/** Resolve historical YAML spellings without changing the file. A custom
+ * entry in the effective palette owns its exact spelling. */
+export function canonicalLabelValue(value: string, palette: readonly TaxonomyEntry[]): string {
+  const historical = LEGACY_LABEL_NAME_MAP.get(value);
+  if (!historical) return value;
+  const custom = palette.some((entry) => !entry.id && entry.name === value && !legacyBuiltinLabelId(entry));
+  return custom ? value : historical.id;
+}
+
+export function displayLabelValue(value: string, locale: Locale = getLocale()): string {
+  return isBuiltinLabelId(value) ? translate(locale, builtinLabelKey(value)) : value;
+}
+
+/** Observed values have already been resolved in the workspace of each file. */
+export function labelFilterOptions(palette: readonly TaxonomyEntry[], observed: Iterable<string>, locale: Locale = getLocale()): Map<string, string> {
+  const values = new Set([...Array.from(observed), ...palette.map((entry) => legacyBuiltinLabelId(entry) ?? labelStoredValue(entry))]);
+  values.delete("");
+  const names = new Set(Array.from(values).filter(isBuiltinLabelId).map((id) => displayLabelValue(id, locale)));
+  const options = Array.from(values, (value): [string, string] => {
+    const label = displayLabelValue(value, locale);
+    return [value, !isBuiltinLabelId(value) && names.has(label)
+      ? translate(locale, "sheetFilters.customLabel", { label })
+      : label];
+  });
+  return new Map(options.sort(([, a], [, b]) => a.localeCompare(b, locale)));
+}

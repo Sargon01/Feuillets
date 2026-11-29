@@ -30,6 +30,8 @@ import {
   statusDisplayLabel,
   labelStoredValue,
   labelDisplayLabel,
+  displayLabelValue,
+  labelFilterOptions,
 } from "../services/project-taxonomy.js";
 import { toValue } from "../utils/scene-fields.js";
 import { workspaceLabels, workspaceStatuses } from "../services/folder-workspaces.js";
@@ -606,11 +608,6 @@ export class BoardView extends BaseFeuilletsView {
         );
       }
       menu.addSeparator();
-      const labelDisplayByValue = new Map<string, string>();
-      for (const entry of workspaceLabels(this.app, S, workflowFolder)) {
-        const value = labelStoredValue(entry).trim();
-        if (value) labelDisplayByValue.set(value, labelDisplayLabel(entry, getLocale()));
-      }
       const labels = new Set<string>();
       const projectRoot = this.plugin.getProjectFolder();
       if (projectRoot) {
@@ -623,13 +620,14 @@ export class BoardView extends BaseFeuilletsView {
         };
         collect(projectRoot);
       }
-      for (const value of labelDisplayByValue.keys()) labels.add(value);
-      const sortedLabels = Array.from(labels).sort((a, b) => a.localeCompare(b, getLocale()));
+      const palette = workspaceLabels(this.app, S, workflowFolder);
+      const labelDisplayByValue = labelFilterOptions(palette, labels);
+      const sortedLabels = [...labelDisplayByValue.keys()].filter((value) => value !== "all" && value !== "none");
       menu.addItem((item) => item.setTitle(t("binder.filter.labelHeader")).setDisabled(true));
       for (const lb of ["all", ...sortedLabels, "none"]) {
         menu.addItem((item) =>
           item
-            .setTitle(labelDisplayByValue.get(lb) ?? this.filterSentinelLabel(lb, "binder.filter.noLabel"))
+            .setTitle(lb === "all" || lb === "none" ? this.filterSentinelLabel(lb, "binder.filter.noLabel") : labelDisplayByValue.get(lb) ?? lb)
             .setChecked(normalizeFilterSentinel(S.labelFilter || "all") === lb)
             .onClick(async () => {
               S.labelFilter = lb;
@@ -1751,7 +1749,8 @@ export class BoardView extends BaseFeuilletsView {
       if (pv) povSet.add(pv);
     }
 
-    const sortedLabels = Array.from(labelsSet).sort((a, b) => a.localeCompare(b, getLocale()));
+    const labelOptions = labelFilterOptions([], labelsSet);
+    const sortedLabels = [...labelOptions.keys()];
     const filsSet = new Set<string>();
     for (const arr of filsMap.values()) for (const f of arr) filsSet.add(f);
     const sortedFils = Array.from(filsSet).sort((a, b) => a.localeCompare(b, getLocale()));
@@ -1790,11 +1789,11 @@ export class BoardView extends BaseFeuilletsView {
     if (hasFilterData || hasActiveArcFilter) {
       const filterBar = wrap.createDiv({ cls: "feuillets-arcs-filter-bar" });
 
-      const buildFilterMenuBtn = (icon: string, name: string, options: string[], currentValue: string | undefined, onSelect: (v: string) => void) => {
+      const buildFilterMenuBtn = (icon: string, name: string, options: string[], currentValue: string | undefined, onSelect: (v: string) => void, display: (v: string) => string = (v) => v) => {
         const btn = filterBar.createEl("button", { cls: "clickable-icon feuillets-arcs-filter-btn" });
         setIcon(btn.createSpan(), icon);
-        btn.createSpan({ cls: "feuillets-arcs-filter-btn-label", text: currentValue || name });
-        setTooltip(btn, currentValue ? `${name} : ${currentValue}` : t("board.arcs.filterByTooltip", { name: name.toLowerCase() }));
+        btn.createSpan({ cls: "feuillets-arcs-filter-btn-label", text: currentValue ? display(currentValue) : name });
+        setTooltip(btn, currentValue ? `${name} : ${display(currentValue)}` : t("board.arcs.filterByTooltip", { name: name.toLowerCase() }));
         if (currentValue) btn.addClass("is-active");
         btn.addEventListener("click", (e) => {
           const menu = new Menu();
@@ -1805,7 +1804,7 @@ export class BoardView extends BaseFeuilletsView {
           menu.addSeparator();
           for (const opt of options) {
             menu.addItem((item) =>
-              item.setTitle(opt).setChecked(currentValue === opt).onClick(() => {
+              item.setTitle(display(opt)).setChecked(currentValue === opt).onClick(() => {
                 onSelect(opt);
                 void this.render(true);
               })
@@ -1821,7 +1820,7 @@ export class BoardView extends BaseFeuilletsView {
          être devenue obsolète après suppression de la dernière occurrence :
          le bouton reste cliquable pour revenir à « Tous »). */
       if (sortedLabels.length > 0 || this.selectedLabel) {
-        buildFilterMenuBtn("map-pin", t("board.arcs.labelFilterName"), sortedLabels, this.selectedLabel, (v) => { this.selectedLabel = v; });
+        buildFilterMenuBtn("map-pin", t("board.arcs.labelFilterName"), sortedLabels, this.selectedLabel, (v) => { this.selectedLabel = v; }, (value) => labelOptions.get(value) ?? displayLabelValue(value));
       }
       if (sortedPersonnages.length > 0 || this.selectedPerso) {
         buildFilterMenuBtn("users", t("board.arcs.characterFilterName"), sortedPersonnages, this.selectedPerso, (v) => { this.selectedPerso = v; });
@@ -1912,8 +1911,9 @@ export class BoardView extends BaseFeuilletsView {
 
       activeLabels.forEach((lb) => {
         const col = rails.createDiv({ cls: "feuillets-arcs-col" });
-        setTooltip(col, lb);
-        col.setAttr("title", lb);
+        const label = labelOptions.get(lb) ?? displayLabelValue(lb);
+        setTooltip(col, label);
+        col.setAttr("title", label);
         const color = this.plugin.labelColor(lb, file.parent) || "";
         col.style.setProperty("--arc-color", color);
         const hasLabel = currentLabels.includes(lb);
@@ -2227,7 +2227,7 @@ export class BoardView extends BaseFeuilletsView {
     horizScroll: HTMLElement,
     scrollArea: HTMLElement
   ): void {
-    const laneName = value || noValueLabel;
+    const laneName = value ? (this.laneAxis === "label" ? displayLabelValue(value) : value) : noValueLabel;
     const gutterLabel = gutter.createDiv({ cls: "feuillets-lanes-gutter-label", text: laneName });
     gutterLabel.setAttr("title", laneName);
     const row = canvas.createDiv({ cls: "feuillets-lanes-row" });
@@ -2609,7 +2609,7 @@ export class BoardView extends BaseFeuilletsView {
       passesFilter: (file) => this.passesFilter(file),
       fm: (file) => this.fm(file),
       shortTitleFor: (file) => this.plugin.shortTitleFor(file),
-      labelOf: (file) => String(this.plugin.labelOf?.(file) || ""),
+      labelOf: (file) => displayLabelValue(this.plugin.labelOf?.(file) || ""),
       tagsOf: (file) => this.plugin.tagsOf(file),
       saveSettings: () => this.plugin.saveSettings(),
       rerender: () => { void this.render(true); },

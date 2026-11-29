@@ -221,6 +221,7 @@ export const fr = {
   "binder.filter.statusHeader": "— Statut —",
   "binder.filter.labelHeader": "— Label —",
   "binder.filter.progressHeader": "— Progression —",
+  "sheetFilters.customLabel": "{label} (personnalisé)",
   "binder.filter.all": "Tous",
   "binder.filter.noStatus": "Sans statut",
   "binder.filter.noLabel": "Sans label",

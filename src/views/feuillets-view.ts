@@ -24,8 +24,7 @@ import {
   normalizeFilterSentinel,
   statusStoredValue,
   statusDisplayLabel,
-  labelStoredValue,
-  labelDisplayLabel,
+  labelFilterOptions,
 } from "../services/project-taxonomy.js";
 import { openScopeInContinu, openScopeInContinuOnLeaf } from "./scrivenings-view.js";
 import { createProjectScope, createFileScope, createFolderScope, createSelectionScope, resolveCompileScopeFiles, type CompileScope } from "../services/compile-scope.js";
@@ -1777,22 +1776,15 @@ export class FeuilletsView extends BaseFeuilletsView {
       for (const file of draftFiles) {
         for (const label of this.plugin.labelsOf(file)) activeLabels.add(label);
       }
-      const labelsList = workspaceLabels(this.app, S, folder);
-      const labelDisplayByValue = new Map<string, string>();
-      labelsList.forEach((l) => {
-        const value = labelStoredValue(l).trim();
-        if (value) {
-          activeLabels.add(value);
-          labelDisplayByValue.set(value, labelDisplayLabel(l, getLocale()));
-        }
-      });
-      const labelList = Array.from(activeLabels).sort((a, b) => a.localeCompare(b, getLocale()));
+      const palette = workspaceLabels(this.app, S, folder);
+      const labelDisplayByValue = labelFilterOptions(palette, activeLabels);
+      const labelList = [...labelDisplayByValue.keys()].filter((value) => value !== "all" && value !== "none");
 
       menu.addItem((item) => item.setTitle(t("binder.filter.labelHeader")).setDisabled(true));
       for (const lb of ["all", ...labelList, "none"]) {
         menu.addItem((item) =>
           item
-            .setTitle(labelDisplayByValue.get(lb) ?? filterSentinelLabel(lb, "binder.filter.noLabel"))
+            .setTitle(lb === "all" || lb === "none" ? filterSentinelLabel(lb, "binder.filter.noLabel") : labelDisplayByValue.get(lb) ?? lb)
             .setChecked(normalizeFilterSentinel(S.binderLabelFilter || "all") === lb)
             .onClick(async () => {
               S.binderLabelFilter = lb;

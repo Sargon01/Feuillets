@@ -109,14 +109,15 @@ import { SidebarFeuilletsView, type EditionPage } from "./views/sidebar-feuillet
 import { FeuilletsSettingTab } from "./settings/feuillets-setting-tab.js";
 import { initScenesEditor, type ScenesEditorPlugin } from "./scenes-editor.js";
 import { folderNoteFor, getOrCreateFolderNote } from "./services/folder-notes.js";
-import { fmOf, rawFrontmatterOf, titleFor, shortTitleFor, compiledTitleFor, tagsOf, labelOf, labelsOf, folderGoal } from "./services/frontmatter.js";
+import { fmOf, rawFrontmatterOf, titleFor, shortTitleFor, compiledTitleFor, tagsOf, labelsOf, folderGoal } from "./services/frontmatter.js";
+import { canonicalLabelValue } from "./services/project-taxonomy.js";
 import { getProjectFolder, getProjectRoot, projectDisplayName, depthOf, isFrontMatter, roleOfFolder, roleOfFile, getOrderedChildren, flattenFiles, chapterCount, getChapters, detectProjectStructureLocale } from "./services/folder-structure.js";
 import { resolveEditorialRoot, isOuvrageRoot } from "./services/editorial-roots.js";
 import { resolveReferenceContextRoot, resolveReferenceTarget } from "./services/research-reference-search.js";
 import { effectiveComposition } from "./services/ouvrage-composition.js";
 import { getCourrierApi, prepareSubmission, resolveCourrierPacketLetter } from "./services/courrier-integration.js";
 import { getProjectMode, getProjectType } from "./services/project-mode.js";
-import { workspaceIndentParagraphs, workspaceLabelColor, workspaceLineHeight, workspaceLiveEmptyLines, workspaceLiveHyphenation, workspaceLiveJustify, workspaceReadingFontSize, workspaceStatusColor, workspaceTextWidth, workspaceTolerance, workspaceWordGoalDefault } from "./services/folder-workspaces.js";
+import { workspaceIndentParagraphs, workspaceLabelColor, workspaceLabels, workspaceLineHeight, workspaceLiveEmptyLines, workspaceLiveHyphenation, workspaceLiveJustify, workspaceReadingFontSize, workspaceStatusColor, workspaceTextWidth, workspaceTolerance, workspaceWordGoalDefault } from "./services/folder-workspaces.js";
 import { chronologyFolderPath, getChronoFolder, getResearchRoot, researchFolderPath, migrateLegacyResearchEntries, maybeRenameResearchFile, entityMatchTags, entityMatchNames, findAppearances } from "./services/research.js";
 import { parseChronologyImport } from "./services/chronology-import.js";
 import { buildNumbering } from "./services/numbering.js";
@@ -4088,10 +4089,14 @@ class FeuilletsPlugin extends Plugin {
        to their stable `{ id, color }` form — see
        migrateLegacyTaxonomyEntries, services/project-settings.ts. Saved
        only when it actually changed something, never on every load. */
-    if (migrateLegacyTaxonomyEntries(this.settings)) {
-      await this.saveData(this.settings);
-    }
-    if (writingColorsMigrated) {
+    const taxonomyMigrated = migrateLegacyTaxonomyEntries(this.settings);
+    const palette = this.app ? workspaceLabels(this.app, this.settings, this.getProjectFolder()) : this.settings.labels;
+    const binderLabel = canonicalLabelValue(this.settings.binderLabelFilter, palette);
+    const boardLabel = canonicalLabelValue(this.settings.labelFilter, palette);
+    const labelsMigrated = binderLabel !== this.settings.binderLabelFilter || boardLabel !== this.settings.labelFilter;
+    this.settings.binderLabelFilter = binderLabel;
+    this.settings.labelFilter = boardLabel;
+    if (taxonomyMigrated || labelsMigrated || writingColorsMigrated) {
       await this.saveData(this.settings);
     }
   }
@@ -5035,8 +5040,13 @@ class FeuilletsPlugin extends Plugin {
   folderNoteFor(folder: TFolder): TFile | null { return folderNoteFor(this.app, folder); }
   async getOrCreateFolderNote(folder: TFolder): Promise<TFile> { return getOrCreateFolderNote(this.app, folder); }
   tagsOf(file: TFile): string[] { return tagsOf(this.app, file); }
-  labelOf(file: TFile): string { return labelOf(this.app, file); }
-  labelsOf(file: TFile): string[] { return labelsOf(this.app, file); }
+  labelOf(file: TFile): string { return this.labelsOf(file)[0] || ""; }
+  labelsOf(file: TFile): string[] {
+    const values = labelsOf(this.app, file);
+    if (!values.length) return values;
+    const palette = workspaceLabels(this.app, this.settings, file.parent);
+    return [...new Set(values.map((value) => canonicalLabelValue(value, palette)))];
+  }
   labelColor(name: string, folder?: TFolder | null): string | null {
     const context = folder === undefined ? this.getWorkspaceFolder() || this.getProjectFolder() : folder;
     return workspaceLabelColor(this.app, this.settings, context, name);

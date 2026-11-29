@@ -22,7 +22,7 @@ import {
   projectWordGoalDefault,
 } from "./project-settings.js";
 import type { ProjectPlanningField } from "./project-settings.js";
-import { statusStoredValue, labelStoredValue } from "./project-taxonomy.js";
+import { statusStoredValue, labelStoredValue, builtinLabelColor, isBuiltinLabelId, legacyBuiltinLabelId } from "./project-taxonomy.js";
 
 export type FolderWorkspaceResolution<T> = {
   value: T | undefined;
@@ -401,6 +401,7 @@ export function workspaceLabelColor(
   folder: TFolder | null,
   name: string,
 ): string | null {
-  const label = workspaceLabels(app, settings, folder).find((entry) => labelStoredValue(entry) === name);
-  return label ? label.color : null;
+  const label = workspaceLabels(app, settings, folder).find((entry) =>
+    labelStoredValue(entry) === name || legacyBuiltinLabelId(entry) === name);
+  return label ? label.color : isBuiltinLabelId(name) ? builtinLabelColor(name) : null;
 }

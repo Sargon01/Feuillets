@@ -56,7 +56,7 @@ for (const file of ["src/views/board-view.ts", "src/views/feuillets-view.ts"]) {
   test(`${file} builds its status/label loop values through statusStoredValue/labelStoredValue, never raw .name`, () => {
     const source = readSource(file);
     assert.match(source, /statusStoredValue\(status\)/);
-    assert.match(source, /labelStoredValue\(/);
+    assert.match(source, /labelFilterOptions\(/);
     assert.doesNotMatch(source, /status\.name\?\.trim\(\)/, "no remaining raw .name-based status value");
   });
 }
@@ -102,9 +102,8 @@ test("board-view.ts's card \"more\" status menu and status badge use statusStore
 test("base-feuillets-view.ts's makeStatusSelect/makeLabelSelect build <option> values from statusStoredValue/labelStoredValue, text from statusDisplayLabel/labelDisplayLabel", () => {
   const source = readSource("src/views/base-feuillets-view.ts");
   assert.match(source, /statusStoredValue\(status\)\.trim\(\)/);
-  assert.match(source, /labelStoredValue\(l\)/);
+  assert.match(source, /labelFilterOptions\(entries, \[current\]\)/);
   assert.match(source, /text: statusDisplayLabel\(status, getLocale\(\)\)/);
-  assert.match(source, /text: labelDisplayLabel\(l, getLocale\(\)\)/);
   assert.doesNotMatch(source, /opt\.value = l\.name;/, "no remaining raw .name used as an <option> value");
   assert.doesNotMatch(source, /opt\.value = s;/, "no remaining raw name-derived string used as an <option> value");
 });

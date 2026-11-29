@@ -102,9 +102,10 @@ test("main.ts's getStatusColor/labelColor delegate unchanged to workspaceStatusC
   assert.match(source, /getStatusColor\(name: string, folder\?: TFolder \| null\): string \| null \{[\s\S]{0,200}return workspaceStatusColor\(this\.app, this\.settings, context, name\);/);
 });
 
-test("plugin.labelOf (main.ts) returns the raw stored frontmatter value unchanged — never compares against entry.name, so it needs no taxonomy-aware fix", () => {
+test("plugin.labelOf et labelsOf lisent les labels par leur identité effective", () => {
   const source = readSource("src/main.ts");
-  assert.match(source, /labelOf\(file: TFile\): string \{ return labelOf\(this\.app, file\); \}/);
+  assert.match(source, /labelOf\(file: TFile\): string \{ return this.labelsOf\(file\)\[0\]/);
+  assert.match(source, /canonicalLabelValue\(value, palette\)/);
 });
 
 /* ==================== frontmatter.ts's standalone labelColor (found by the same rg audit) ==================== */

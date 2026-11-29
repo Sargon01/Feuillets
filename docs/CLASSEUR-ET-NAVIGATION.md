@@ -82,6 +82,8 @@ Le Classeur permet de sélectionner plusieurs feuillets ou dossiers pour les op�
 
 La recherche du Classeur peut porter sur les titres et, selon le réglage, le contenu des feuillets. Les filtres peuvent combiner statut, label et progression.
 
+Les anciennes valeurs YAML des labels de couleur sont reconnues dans les deux langues.
+
 Ces outils concernent le manuscrit. Ils ne transforment pas la zone **Coffre** en moteur de recherche global du vault.
 
 ## Classeur, Plan et Continu

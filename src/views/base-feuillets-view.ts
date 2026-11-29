@@ -54,6 +54,7 @@ import {
   statusDisplayLabel,
   labelStoredValue,
   labelDisplayLabel,
+  labelFilterOptions,
 } from "../services/project-taxonomy.js";
 import { FEUILLETS_FILE_DRAG_MIME } from "../carnet/canvas/adapter.js";
 import { collectDocumentScopeCitedBibtexEntries } from "../services/citekey-bibliography.js";
@@ -948,27 +949,22 @@ export abstract class BaseFeuilletsView extends ItemView {
   makeLabelSelect(parent: HTMLElement, file: TFile): HTMLSelectElement {
     const current = this.plugin.labelOf(file);
     const entries = this.getProjectLabels(file.parent);
-    const displayForValue = (value: string): string => {
-      const entry = entries.find((l) => labelStoredValue(l) === value);
-      return entry ? labelDisplayLabel(entry, getLocale()) : value;
-    };
+    const options = labelFilterOptions(entries, [current]);
     const sel = parent.createEl("select", { cls: "feuillets-status" });
     const none = sel.createEl("option", { text: "—" });
     none.value = "";
-    for (const l of entries) {
-      const value = labelStoredValue(l);
-      if (!value) continue;
-      const opt = sel.createEl("option", { text: labelDisplayLabel(l, getLocale()) });
+    for (const [value, label] of options) {
+      const opt = sel.createEl("option", { text: label });
       opt.value = value;
     }
     sel.value = current;
-    sel.setAttr("title", current ? displayForValue(current) : t("shared.label.none"));
+    sel.setAttr("title", options.get(current) ?? t("shared.label.none"));
     const color = current ? this.plugin.labelColor(current, file.parent) : null;
     if (color) sel.style.borderLeft = `4px solid ${color}`;
     sel.addEventListener("change", () => {
       void (async () => {
         await this.setFm(file, "label", sel.value);
-        sel.setAttr("title", sel.value ? displayForValue(sel.value) : t("shared.label.none"));
+        sel.setAttr("title", options.get(sel.value) ?? t("shared.label.none"));
         sel.blur();
       })();
     });
