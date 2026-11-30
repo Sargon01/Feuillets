@@ -16,6 +16,7 @@ import { DROP_CAP_EXCLUDED_CLASS } from "./export-drop-caps.js";
 import { paginateDom, paginateDomCooperatively, type CooperativePaginationOptions, type PaginationGeometry, type PaginationPage, type PaginationReservedBottomAreaProvider } from "./pagination-engine.js";
 import { resolvePageGeometry } from "./page-geometry.js";
 import { shouldGenerateGenericTitlePage } from "./export-template-v2.js";
+import { PRESENTATION_MEDIA_TIMEOUT_MS } from "../utils/presentation-media.js";
 import type { ContentVariant } from "./content-variants.js";
 import { populatePaginationFootnoteNodes, markRepeatedPaginationFootnoteReferences, cloneBodyNodesWithoutRepeatedPaginationFootnoteReferences, clearRepeatedPaginationFootnoteReferenceMarks, normalizePaginationFootnoteReferenceMarkers, paginationFootnoteDisplayMarker, type PaginationFootnoteDefinition, type PaginationFootnoteCall } from "./pagination-footnotes.js";
 
@@ -650,28 +651,199 @@ export async function preparePdfPrintDocument(app: App, settings: FeuilletsSetti
   return { pagesHtml, totalPages, css, geometry: physicalPageGeometry(tpl, settings) };
 }
 
-export async function exportPdf(app: App, settings: FeuilletsSettings, input: PdfExportInput): Promise<void> {
+const activePdfExports = new WeakMap<App, AbortController>();
+const unloadedPdfHosts = new WeakSet<App>();
+
+export function enablePdfExports(app: App): void {
+  unloadedPdfHosts.delete(app);
+}
+
+export function disposePdfExports(app: App): void {
+  unloadedPdfHosts.add(app);
+  activePdfExports.get(app)?.abort();
+  activePdfExports.delete(app);
+}
+
+/** Attend une condition du document avec un seul délai et libère ses ressources au déchargement. */
+function waitForPdfPreparation(
+  signal: AbortSignal,
+  timeoutMs: number,
+  subscribe: (finish: () => void) => () => void,
+): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      unsubscribe();
+      resolve();
+    };
+    const unsubscribe = subscribe(finish);
+    signal.addEventListener("abort", finish, { once: true });
+    const timer = window.setTimeout(finish, timeoutMs);
+  });
+}
+
+function waitForNoticePaint(signal: AbortSignal): Promise<void> {
+  // Deux frames donnent à Obsidian le temps de peindre la Notice. Une
+  // fenêtre cachée peut suspendre les frames.
+  return waitForPdfPreparation(signal, 100, finish => {
+    let frame = window.requestAnimationFrame(() => { frame = window.requestAnimationFrame(finish); });
+    return () => window.cancelAnimationFrame(frame);
+  });
+}
+
+function waitForPrintResources(doc: Document, signal: AbortSignal): Promise<void> {
+  // Déclenche le layout pour que fonts.ready voie les polices utilisées par
+  // les pages. Comme pour Présentation, la borne est commune à toutes les ressources.
+  doc.body.getBoundingClientRect();
+  return waitForPdfPreparation(signal, PRESENTATION_MEDIA_TIMEOUT_MS, finish => {
+    const images = Array.from(doc.images, image => image.decode());
+    let onReady: (() => void) | undefined = finish;
+    void Promise.allSettled([doc.fonts.ready, ...images]).then(() => onReady?.());
+    return () => { onReady = undefined; };
+  });
+}
+
+function printFrame(frame: Window, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    let started = false;
+    let settled = false;
+    let fallbackElapsed = false;
+    let printReturned = false;
+    let printEnded = false;
+    let timer: number | undefined;
+    const begin = () => { started = true; };
+    const cleanup = () => {
+      window.clearTimeout(timer);
+      frame.removeEventListener("beforeprint", begin);
+      frame.removeEventListener("afterprint", end);
+      window.removeEventListener("pointerdown", resume, true);
+      window.removeEventListener("keydown", resume, true);
+      signal.removeEventListener("abort", finish);
+    };
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+    const end = () => {
+      printEnded = true;
+      if (printReturned) finish();
+    };
+    const resume = (event: Event) => {
+      if ((started || fallbackElapsed) && event.isTrusted && document.hasFocus()) finish();
+    };
+    frame.addEventListener("beforeprint", begin);
+    frame.addEventListener("afterprint", end);
+    signal.addEventListener("abort", finish, { once: true });
+    try {
+      frame.focus();
+      frame.print();
+    } catch (error) {
+      cleanup();
+      reject(error instanceof Error ? error : new Error(String(error)));
+      return;
+    }
+    printReturned = true;
+    if (printEnded) finish();
+    // Electron peut omettre les événements d'une iframe. En l'absence de
+    // début observé, on vérifie après le délai historique que l'hôte a le
+    // focus et que Chromium ne peut plus différer print() jusqu'au load.
+    // Un cycle entamé sans afterprint reste protégé jusqu'à la reprise
+    // effective de l'interaction avec la fenêtre Obsidian.
+    if (settled) return;
+    window.addEventListener("pointerdown", resume, true);
+    window.addEventListener("keydown", resume, true);
+    timer = window.setTimeout(() => {
+      fallbackElapsed = true;
+      if (!started && document.hasFocus() && frame.document.readyState === "complete") finish();
+    }, 10000);
+  });
+}
+
+export async function exportPdf(
+  app: App,
+  settings: FeuilletsSettings,
+  input: PdfExportInput | (() => Promise<PdfExportInput | undefined>),
+): Promise<void> {
+  if (unloadedPdfHosts.has(app)) return;
   if (Platform.isMobile) {
     new Notice(t("export.pdf.mobileUnavailable"));
     return;
   }
-  const { pagesHtml, css, geometry: { size: pageSize, orientation } } = await preparePdfPrintDocument(app, settings, input);
-  const { title } = input;
-
-  // Iframe hôte de l'impression : élément du document principal Obsidian.
-  const iframe = document.body.createEl("iframe", { cls: "feuillets-pdf-print-frame" });
-
-  if (!isPrintableIframe(iframe)) {
-    throw new Error(t("export.pdf.windowPrepFailed"));
+  if (activePdfExports.has(app)) {
+    new Notice(t("export.pdf.alreadyActive"));
+    return;
   }
+  const controller = new AbortController();
+  const { signal } = controller;
+  activePdfExports.set(app, controller);
+  let notice: Notice | undefined;
+  let iframe: HTMLIFrameElement | undefined;
+  const clearNotice = () => {
+    // Obsidian anime hide(). Retire aussi le texte avant que print()
+    // puisse bloquer le rafraîchissement de la fenêtre.
+    notice?.hide();
+    notice?.setMessage("");
+    notice = undefined;
+  };
+  signal.addEventListener("abort", clearNotice, { once: true });
+  try {
+    notice = new Notice(t("export.pdf.preparing"), 0);
+    await waitForNoticePaint(signal);
+    if (signal.aborted) return;
+    const context = typeof input === "function" ? await input() : input;
+    if (!context || signal.aborted) return;
+    const prepared = await preparePdfPrintDocument(app, settings, context);
+    if (signal.aborted) return;
 
+    iframe = document.body.createEl("iframe", { cls: "feuillets-pdf-print-frame" });
+    if (!isPrintableIframe(iframe)) throw new Error(t("export.pdf.windowPrepFailed"));
+    const { contentDocument: doc, contentWindow: frame } = iframe;
+    const html = buildPrintDocument(doc, settings, context.title, prepared);
+    // Poser l'écouteur après open() et avant l'insertion/close() qui peut émettre load.
+    const printIframe = iframe;
+    const loaded = waitForPdfPreparation(signal, 300, finish => {
+      printIframe.addEventListener("load", finish);
+      return () => printIframe.removeEventListener("load", finish);
+    });
+    doc.replaceChildren(html);
+    doc.close();
+    await loaded;
+    if (signal.aborted) return;
+    await waitForPrintResources(doc, signal);
+    if (signal.aborted) return;
+    clearNotice();
+    new Notice(t("export.pdf.printBoxHint"), 6000);
+    await waitForNoticePaint(signal);
+    if (signal.aborted) return;
+    await printFrame(frame, signal);
+  } catch (error) {
+    if (!signal.aborted) throw error;
+  } finally {
+    controller.abort();
+    iframe?.remove();
+    if (activePdfExports.get(app) === controller) activePdfExports.delete(app);
+  }
+}
+
+function buildPrintDocument(
+  doc: Document,
+  settings: FeuilletsSettings,
+  title: string,
+  { pagesHtml, css, geometry: { size: pageSize, orientation } }: Awaited<ReturnType<typeof preparePdfPrintDocument>>,
+): HTMLElement {
   /* Construction explicite du document d'impression, sans document.write
      (obsolète, ré-analyse tout le document au fil de l'eau). iframe.contentDocument
      est un DOM détaché du document Obsidian — un realm JS séparé sans les
      prototypes patchés par Obsidian (pas de createEl/createDiv ici, ils
      créeraient des éléments du document principal, pas de ce realm). open()/
-     close() sont conservés à l'identique de l'ancien code (close() aide à
-     déclencher l'évènement "load" de l'iframe, attendu plus bas).
+     close() encadrent la reconstruction et le chargement du document.
 
      doc.open() vide le document : il ne recrée PAS de squelette <html>/
      <head>/<body> (c'était le rôle du parseur HTML déclenché par
@@ -683,7 +855,6 @@ export async function exportPdf(app: App, settings: FeuilletsSettings, input: Pd
      pagesHtml dans cette chaîne — puis importé dans le realm de l'iframe via
      doc.importNode (transfert standard d'un nœud entre documents), avant
      d'être peuplé en travaillant directement sur les éléments importés. */
-  const doc = iframe.contentDocument;
   doc.open();
 
   const skeleton = new DOMParser().parseFromString(
@@ -739,20 +910,7 @@ export async function exportPdf(app: App, settings: FeuilletsSettings, input: Pd
     bodyEl.appendChild(parsedPages.body.firstChild);
   }
 
-  doc.replaceChildren(htmlEl);
-  doc.close();
-
-  const cleanup = () => {
-    if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-  };
-
-  await new Promise<void>((resolve) => {
-    iframe.onload = () => resolve();
-    window.setTimeout(resolve, 300);
-  });
-
-  new Notice(t("export.pdf.printBoxHint"), 6000);
-  iframe.contentWindow.focus();
-  iframe.contentWindow.print();
-  window.setTimeout(cleanup, 10000);
+  // Une iframe hors écran ne déclenche pas le chargement différé par visibilité.
+  bodyEl.querySelectorAll<HTMLImageElement>('img[loading="lazy"]').forEach(image => { image.loading = "eager"; });
+  return htmlEl;
 }

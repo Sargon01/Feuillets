@@ -128,11 +128,15 @@ export class TFolder {
 
 export class Notice {
   static onCreate = null;
+  static onHide = null;
 
-  constructor(message) {
+  constructor(message, duration) {
     this.message = message;
-    Notice.onCreate?.(message);
+    Notice.onCreate?.(message, duration);
   }
+
+  hide() { Notice.onHide?.(this.message); }
+  setMessage(message) { this.message = message; return this; }
 }
 function createFakeModalNode(tag, opt = {}) {
   const listeners = {};

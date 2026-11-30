@@ -3272,6 +3272,8 @@ export const en = {
   "export.pdf.mobileUnavailable": "PDF export is only available on desktop for now — use EPUB or Word (.docx) on mobile.",
   "export.pdf.windowPrepFailed": "Unable to prepare PDF print window.",
   "export.pdf.htmlSkeletonIncomplete": "Incomplete HTML print skeleton.",
+  "export.pdf.preparing": "Preparing PDF…",
+  "export.pdf.alreadyActive": "A PDF export is already in progress.",
   "export.pdf.printBoxHint": "Choose “Save as PDF” in the print dialog.",
   "export.odt.unavailableImages": "ODT export: images not embedded (unavailable resource or unsupported format): {list}",
   "export.render.missingImages": "Export: {count} image(s) not found in vault: {list}{more}",

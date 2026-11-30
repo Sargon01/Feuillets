@@ -26,6 +26,7 @@ test("CSL notes: Preview and native PDF keep rich notes at the bottom of the fir
   await page.addScriptTag({ content: result.outputFiles[0].text });
   const state = await page.evaluate(async () => {
     const api = window.NotesTest;
+    let printed;
     const make = (tag, options = {}, parent) => {
       const element = document.createElement(tag);
       if (options.cls) element.className = options.cls;
@@ -33,7 +34,10 @@ test("CSL notes: Preview and native PDF keep rich notes at the bottom of the fir
       for (const [name, value] of Object.entries(options.attr ?? {})) element.setAttribute(name, value);
       parent?.appendChild(element);
       if (tag === "iframe") {
-        element.contentWindow.print = () => {};
+        element.contentWindow.print = () => {
+          printed = element.contentDocument.body.cloneNode(true);
+          element.contentWindow.dispatchEvent(new Event("afterprint"));
+        };
         element.contentWindow.focus = () => {};
       }
       return element;
@@ -99,7 +103,6 @@ test("CSL notes: Preview and native PDF keep rich notes at the bottom of the fir
     previewRoot.appendChild(markup.content.cloneNode(true));
     await api.exportPdf(app, settings, { markdown: file.content, title: "Book", author: "Author", sourcePath: file.path,
       citationSettings: { style: "csl", bibliographyPath: bib.path }, cslHost: host, projectRoot: root });
-    const printed = document.querySelector("iframe").contentDocument;
     const inspect = (scope) => {
       const pages = [...scope.querySelectorAll(".pdf-page")];
       const callPages = pages.flatMap((p, index) => p.querySelector("sup.footnote-ref") ? [index] : []);

@@ -3,6 +3,7 @@ import { EditorialPacketPreview } from "./ui/editorial-packet-preview.js";
 import { resolveEditorialDocument } from "./services/editorial-document.js";
 import { manuscriptPathIsProtected } from "./services/folder-structure.js";
 import { isRewriteHistoryPath } from "./services/rewrite-history-store.js";
+import { disposePdfExports, enablePdfExports } from "./services/export-pdf.js";
 import { runExportWorkflow } from "./services/export-workflow.js";
 /* Feuillets 2.0 — écriture longue façon Scrivener/Ulysses pour Obsidian.
  *
@@ -827,6 +828,7 @@ class FeuilletsPlugin extends Plugin {
   projectDraftAutoRenamer: ProjectDraftAutoRenamer | null = null;
 
   async onload() {
+    enablePdfExports(this.app);
     await this.loadSettings();
     setLocale(detectLocale(this.settings as { language?: string }));
     this.initializeProjectDraftAutoRenamer();
@@ -3140,6 +3142,7 @@ class FeuilletsPlugin extends Plugin {
   }
 
   onunload() {
+    disposePdfExports(this.app);
     void this.rewriteHistory?.dispose();
     this._searchReplaceBar?.close();
     this.globalSearchReplace?.invalidateContext();

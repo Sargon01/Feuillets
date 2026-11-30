@@ -1867,12 +1867,17 @@ async function exportViaNative(
      ce filet reste le dernier recours si une exception lui échappe malgré
      tout. */
   try {
-    const prepared = await prepareNativeExport(app, settings, folder, scopePath, scope, contentExtraction, contentCollection, compileFn, cslHost);
+    const prepare = () => prepareNativeExport(app, settings, folder, scopePath, scope, contentExtraction, contentCollection, compileFn, cslHost);
+    if (format === "pdf") {
+      await exportPdf(app, settings, async () => (await prepare())?.ctx);
+      return undefined;
+    }
+    const prepared = await prepare();
     if (!prepared) return undefined;
     const { ctx, composition, editorialDocument } = prepared;
     const projectLocale = detectProjectStructureLocale(app, folder, getLocale());
     const defaultManuscriptName = projectCreationNames(projectLocale).manuscript;
-    const outputFolder = destination || format === "pdf" ? null : await getOutputFolder(app, settings, projectLocale);
+    const outputFolder = destination ? null : await getOutputFolder(app, settings, projectLocale);
     const outBase = destinationFolderPath || (outputFolder ? outputFolder.path : folder.path);
     const baseName = resolveOutputBaseName(baseNameOverride || editorialDocument?.basename, composition.fileName, defaultManuscriptName);
 
@@ -1897,8 +1902,6 @@ async function exportViaNative(
       const writtenPath = await writeBinaryFile(app, outPath, data);
       new Notice(t("export.pandoc.exportSuccess", { path: writtenPath }));
       return writtenPath;
-    } else if (format === "pdf") {
-      await exportPdf(app, settings, ctx);
     } else {
       new Notice(t("export.notice.unknownFormat", { format }));
     }

@@ -1,8 +1,9 @@
+import { attachPdfTestFrame, pdfTestWindow } from "./helpers/pdf-print-dom.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { MarkdownRenderer, Notice, Platform } from "obsidian";
-import { effectiveHyphenation, exportPdf, headingPageBreakPolicy, imposePagesHtml, logicalPageGeometryFor, outputLayoutFor, pageContentGeometry, paginateManuscript, physicalPageGeometryFor } from "../src/services/export-pdf.js";
+import { disposePdfExports, effectiveHyphenation, enablePdfExports, exportPdf, headingPageBreakPolicy, imposePagesHtml, logicalPageGeometryFor, outputLayoutFor, pageContentGeometry, paginateManuscript, physicalPageGeometryFor } from "../src/services/export-pdf.js";
 import { EXPORT_TEMPLATES, templateToCss } from "../src/utils/export-templates.js";
 
 test("headingPageBreakPolicy : les titres définis par le gabarit priment sur le fallback legacy", () => {
@@ -76,8 +77,7 @@ class FakeElement {
     // voir export-pdf.js) porte son propre document/window isolés, comme dans
     // un vrai navigateur.
     if (this.tagName === "IFRAME") {
-      this.contentDocument = createFakeIframeDocument();
-      this.contentWindow = { focused: 0, printed: 0, focus() { this.focused++; }, print() { this.printed++; } };
+      attachPdfTestFrame(this, createFakeIframeDocument());
       if (activeFrames) activeFrames.push(this);
     }
   }
@@ -92,6 +92,7 @@ class FakeElement {
     const classAttr = this.classes.size ? ` class="${this.className}"` : "";
     return `<${this.tagName.toLowerCase()}${classAttr}>${this.innerHTML}</${this.tagName.toLowerCase()}>`;
   }
+  getBoundingClientRect() { return {}; }
   get firstChild() { return this.children[0] || null; }
   addClass(name) { this.classes.add(name); }
   setAttribute(name, value) { this._attributes.set(name, String(value)); }
@@ -172,6 +173,7 @@ function installDom() {
   activeFrames = frames;
   const document = {
     body,
+    hasFocus: () => true,
     createElement(tag) { return new FakeElement(tag); },
   };
   globalThis.document = document;
@@ -199,7 +201,7 @@ function installDom() {
       return { body: bodyEl };
     }
   };
-  globalThis.window = { setTimeout(callback) { callback(); return 0; } };
+  globalThis.window = pdfTestWindow();
   // Fonctions globales autonomes createEl/createDiv/createSpan d'Obsidian
   // (nœud détaché, non ajouté à un parent) — voir export-pdf.js.
   globalThis.createEl = (tag, options = {}) => { const el = new FakeElement(tag, options.text || ""); if (options.cls) el.className = options.cls; return el; };
@@ -682,4 +684,183 @@ test("exportPdf : documentSimple conserve le contenu écrit et son pied centré 
     MarkdownRenderer.render = previousRender;
     dom.restore();
   }
+});
+
+const printInput = { markdown: "Texte", title: "Recette", author: "", sourcePath: "Source.md" };
+
+function setupPrintTest(t, configureFrame) {
+  const dom = installDom();
+  const previous = [Platform.isMobile, MarkdownRenderer.render, Notice.onCreate, Notice.onHide];
+  const notifications = [];
+  const live = new Set();
+  Platform.isMobile = false;
+  MarkdownRenderer.render = async (_app, _markdown, container) => container.appendChild(element("p", "Corps", 50));
+  Notice.onCreate = (message, duration) => {
+    notifications.push([message, duration]);
+    live.add(message);
+  };
+  Notice.onHide = message => live.delete(message);
+  const createEl = dom.body.createEl.bind(dom.body);
+  dom.body.createEl = (tag, options) => {
+    const node = createEl(tag, options);
+    if (tag === "iframe") configureFrame?.(node);
+    return node;
+  };
+  const app = { vault: { getAbstractFileByPath: () => null } };
+  t.after(() => {
+    disposePdfExports(app);
+    [Platform.isMobile, MarkdownRenderer.render, Notice.onCreate, Notice.onHide] = previous;
+    dom.restore();
+  });
+  return { app, dom, notifications, live };
+}
+
+const nextTask = () => new Promise(resolve => setImmediate(resolve));
+
+test("PDF : la notice précède la compilation, persiste et disparaît sans annonce de sauvegarde", async t => {
+  const { app, dom, notifications, live } = setupPrintTest(t);
+  const preparing = "Préparation du PDF…";
+  let release;
+  const exporting = exportPdf(app, {}, () => new Promise(resolve => { release = resolve; }));
+  assert.equal(release, undefined);
+  assert.deepEqual(notifications, [[preparing, 0]]);
+  await nextTask();
+  assert.equal(typeof release, "function");
+  assert.ok(live.has(preparing));
+  assert.equal(dom.frames.length, 0);
+  await exportPdf(app, {}, () => assert.fail("La compilation concurrente ne doit pas démarrer"));
+  assert.match(notifications[1][0], /déjà en cours/u);
+  release(printInput);
+  await exporting;
+  assert.ok(!live.has(preparing));
+  assert.deepEqual(notifications.slice(2), [["Choisis « Enregistrer au format PDF » dans la boîte d'impression.", 6000]]);
+  assert.equal(dom.body.children.length, 0);
+  assert.equal(window.timers.size, 0);
+});
+
+test("PDF : une compilation échouée, abandonnée ou interrompue par le déchargement libère la notice", async t => {
+  const { app, dom, live } = setupPrintTest(t);
+  await assert.rejects(exportPdf(app, {}, async () => { throw new Error("Compilation impossible"); }), /Compilation impossible/);
+  assert.equal(live.size, 0);
+  await exportPdf(app, {}, async () => undefined);
+  assert.equal(live.size, 0);
+  const compiling = Promise.withResolvers();
+  const exporting = exportPdf(app, {}, () => compiling.promise);
+  await nextTask();
+  assert.equal(live.size, 1);
+  disposePdfExports(app);
+  assert.equal(live.size, 0);
+  await exportPdf(app, {}, () => assert.fail("Le plugin est déchargé"));
+  enablePdfExports(app);
+  await exportPdf(app, {}, printInput);
+  compiling.resolve(printInput);
+  await exporting;
+  assert.equal(dom.frames.length, 1);
+  assert.equal(window.timers.size, 0);
+});
+
+test("PDF : le load synchrone est capté et les images et polices retardent l’impression", async t => {
+  const image = Promise.withResolvers();
+  const fonts = Promise.withResolvers();
+  const { app, dom, live } = setupPrintTest(t, frame => {
+    frame.contentDocument.images = [{ decode: () => image.promise }];
+    frame.contentDocument.fonts.ready = fonts.promise;
+  });
+  const exporting = exportPdf(app, {}, printInput);
+  await nextTask();
+  assert.equal(dom.frames[0].contentWindow.printed, 0);
+  assert.ok(![...window.timers.values()].some(timer => timer.delay === 300), "le load synchrone annule son délai");
+  assert.ok(live.has("Préparation du PDF…"));
+  image.resolve();
+  await nextTask();
+  assert.equal(dom.frames[0].contentWindow.printed, 0);
+  fonts.resolve();
+  await exporting;
+  assert.equal(dom.frames[0].contentWindow.printed, 1);
+  assert.equal(window.timers.size, 0);
+});
+
+test("PDF : une ressource suspendue ne bloque pas indéfiniment la préparation de l’impression", async t => {
+  const { app, dom } = setupPrintTest(t, frame => {
+    frame.contentDocument.close = () => {};
+    frame.contentDocument.fonts.ready = new Promise(() => {});
+  });
+  const exporting = exportPdf(app, {}, printInput);
+  await nextTask();
+  assert.equal(dom.frames[0].contentWindow.printed, 0);
+  window.elapse(300);
+  await nextTask();
+  assert.equal(dom.frames[0].contentWindow.printed, 0);
+  window.elapse(3000);
+  await exporting;
+  assert.equal(dom.frames[0].contentWindow.printed, 1);
+  assert.equal(window.timers.size, 0);
+});
+
+test("PDF : le dialogue prolongé protège l’iframe et le verrou jusqu’à l’annulation", async t => {
+  const { app, dom, live } = setupPrintTest(t, frame => {
+    frame.contentWindow.print = function () {
+      this.printed++;
+      this.dispatchEvent(new Event("beforeprint"));
+    };
+  });
+  const exporting = exportPdf(app, {}, printInput);
+  await nextTask();
+  assert.ok(!live.has("Préparation du PDF…"));
+  window.elapse(10000);
+  const frame = dom.frames[0];
+  assert.equal(frame.parentNode, dom.body);
+  await exportPdf(app, {}, () => assert.fail("Le dialogue est encore ouvert"));
+  frame.contentWindow.dispatchEvent(new Event("afterprint"));
+  await exporting;
+  assert.equal(frame.parentNode, null);
+  assert.equal(window.timers.size, 0);
+  await exportPdf(app, {}, async () => undefined);
+});
+
+test("PDF : une exception de print() nettoie le DOM et autorise un nouvel essai", async t => {
+  const { app, dom, live } = setupPrintTest(t, frame => {
+    frame.contentWindow.print = () => { throw new Error("print inaccessible"); };
+  });
+  await assert.rejects(exportPdf(app, {}, printInput), /print inaccessible/);
+  assert.ok(!live.has("Préparation du PDF…"));
+  assert.equal(dom.body.children.length, 0);
+  assert.equal(window.timers.size, 0);
+  await assert.rejects(exportPdf(app, {}, printInput), /print inaccessible/);
+  assert.equal(dom.frames.length, 2);
+});
+
+test("PDF : le repli sans événements et le déchargement nettoient l’iframe", async t => {
+  const { app, dom } = setupPrintTest(t, frame => { frame.contentWindow.print = () => {}; });
+  const first = exportPdf(app, {}, printInput);
+  await nextTask();
+  window.elapse(10000);
+  await first;
+  assert.equal(dom.body.children.length, 0);
+  const second = exportPdf(app, {}, printInput);
+  await nextTask();
+  document.hasFocus = () => false;
+  window.elapse(10000);
+  assert.equal(dom.body.children.length, 1, "aucune suppression sans signal alors que l’hôte est en arrière-plan");
+  disposePdfExports(app);
+  await second;
+  assert.equal(dom.body.children.length, 0);
+  assert.equal(window.timers.size, 0);
+});
+
+test("PDF : une exception lors de la fermeture du document libère l’écouteur load et son délai", async t => {
+  let removedLoad = 0;
+  const { app, dom, live } = setupPrintTest(t, frame => {
+    frame.contentDocument.close = () => { throw new Error("Document inaccessible"); };
+    const removeEventListener = frame.removeEventListener;
+    frame.removeEventListener = (name, handler) => {
+      if (name === "load") removedLoad++;
+      removeEventListener(name, handler);
+    };
+  });
+  await assert.rejects(exportPdf(app, {}, printInput), /Document inaccessible/);
+  assert.equal(removedLoad, 1);
+  assert.equal(live.size, 0);
+  assert.equal(dom.body.children.length, 0);
+  assert.equal(window.timers.size, 0);
 });

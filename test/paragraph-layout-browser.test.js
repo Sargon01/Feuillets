@@ -37,7 +37,7 @@ test("paragraph layout: measured fragments, source markers, paged notes and nati
       parent?.appendChild(element);
       if (tag === "iframe") {
         element.contentWindow.focus = () => {};
-        element.contentWindow.print = () => { window.paragraphPrintHtml = element.contentDocument.documentElement.outerHTML; };
+        element.contentWindow.print = () => { window.paragraphPrintHtml = element.contentDocument.documentElement.outerHTML; element.contentWindow.dispatchEvent(new Event("afterprint")); };
       }
       return element;
     };

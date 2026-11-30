@@ -1,3 +1,4 @@
+import { attachPdfTestFrame, pdfTestWindow } from "./helpers/pdf-print-dom.js";
 import { acceptExportDestination } from "./helpers/export-interactions.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -588,7 +589,7 @@ function installMinimalPrintDom() {
       this.classList = { contains: (name) => this.classes.has(name) };
       this._attributes = new Map();
       if (this.tagName === "IFRAME") {
-        this.contentDocument = {
+        attachPdfTestFrame(this, {
           documentElement: null,
           head: null,
           body: null,
@@ -601,11 +602,11 @@ function installMinimalPrintDom() {
             this.head = htmlEl.children.find((c) => c.tagName === "HEAD") || null;
             this.body = htmlEl.children.find((c) => c.tagName === "BODY") || null;
           },
-        };
-        this.contentWindow = { focus() {}, print() {} };
+        });
         frames.push(this);
       }
     }
+    getBoundingClientRect() { return {}; }
     get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join("") : this._text; }
     set textContent(value) { this.children = []; this._text = value; }
     get className() { return [...this.classes].join(" "); }
@@ -671,7 +672,7 @@ function installMinimalPrintDom() {
       return { body: bodyEl };
     }
   };
-  globalThis.window = { setTimeout(callback) { callback(); return 0; } };
+  globalThis.window = pdfTestWindow();
   globalThis.createEl = (tag, options = {}) => { const el = new FakeElement(tag, options.text || ""); if (options.cls) el.className = options.cls; return el; };
   globalThis.createDiv = (options = {}) => globalThis.createEl("div", options);
   globalThis.createSpan = (options = {}) => globalThis.createEl("span", options);

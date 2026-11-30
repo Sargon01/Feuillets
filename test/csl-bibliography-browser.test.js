@@ -28,13 +28,17 @@ test("CSL bibliography: browser layout, Preview pagination and native PDF retain
   await page.addScriptTag({ content: result.outputFiles[0].text });
   const state = await page.evaluate(async () => {
     const api = window.BibliographyTest;
+    let printed;
     const makeElement = (tag, options = {}, parent) => {
       const el = document.createElement(tag);
       if (options.cls) el.className = options.cls;
       if (options.text) el.textContent = options.text;
       parent?.appendChild(el);
       if (tag === "iframe") {
-        el.contentWindow.print = () => { window.printedBibliography = el.contentDocument.body.textContent; };
+        el.contentWindow.print = () => {
+          printed = el.contentDocument.body.cloneNode(true);
+          el.contentWindow.dispatchEvent(new Event("afterprint"));
+        };
         el.contentWindow.focus = () => {};
       }
       return el;
@@ -110,8 +114,7 @@ test("CSL bibliography: browser layout, Preview pagination and native PDF retain
     const pages = api.paginateManuscript(container, [], settings, template, "Book", "Author");
     file.content = Array.from({ length: 45 }, (_, index) => `[@ref${index + 1}]`).join(" ") + " [@missing9999]";
     await api.exportPdf(app, settings, { markdown: file.content + "\n\n" + api.CSL_BIBLIOGRAPHY_ANCHOR_MARKDOWN, title: "Book", author: "Author", sourcePath: file.path, citationSettings: { style: "csl", bibliographyPath: bib.path }, cslHost: host, projectRoot: root });
-    const printed = document.querySelector("iframe").contentDocument;
-    return { applied, rectangles, bodyStart, marginStart, marginLabel, pagesHtml: pages.pagesHtml, printed: window.printedBibliography, calls,
+    return { applied, rectangles, bodyStart, marginStart, marginLabel, pagesHtml: pages.pagesHtml, printed: printed.textContent, calls,
       printedPages: printed.querySelectorAll(".pdf-page").length,
       printedEntries: printed.querySelectorAll(".feuillets-csl-bibliography-entry").length,
       oversized: printed.querySelectorAll('[data-pagination-oversized="true"]').length,

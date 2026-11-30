@@ -1,3 +1,4 @@
+import { attachPdfTestFrame, pdfTestWindow } from "./helpers/pdf-print-dom.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MarkdownRenderer, TFile, TFolder, Platform } from "obsidian";
@@ -2063,7 +2064,7 @@ test("exportWithScope : les formats binaires reçoivent toujours un sourcePath p
     createProjectScope(manuscript.path),
   ];
   const formats = ["pdf", "docx", "epub", "odt"];
-  const restoreDom = installMinimalDom();
+  const { restore: restoreDom } = setupCitationExportDom();
   const previousRender = MarkdownRenderer.render;
   const sourcePaths = [];
   MarkdownRenderer.render = async (_app, _markdown, _container, sourcePath) => {
@@ -3463,13 +3464,10 @@ function setupCitationExportDom() {
           this.documentElement = htmlEl;
           this.head = htmlEl.children.find((c) => c.tagName === "HEAD") || null;
           this.body = htmlEl.children.find((c) => c.tagName === "BODY") || null;
+          this.body.getBoundingClientRect = () => ({});
         },
       };
-      frame.contentDocument = contentDoc;
-      frame.contentWindow = {
-        focus() {},
-        print() {},
-      };
+      attachPdfTestFrame(frame, contentDoc);
       frames.push(frame);
       body.appendChild(frame);
       return frame;
@@ -3493,12 +3491,7 @@ function setupCitationExportDom() {
 
   Platform.isMobile = false;
 
-  globalThis.window = {
-    setTimeout(callback) {
-      callback();
-      return 0;
-    },
-  };
+  globalThis.window = pdfTestWindow();
 
   globalThis.document = {
     body,
@@ -3966,7 +3959,8 @@ test("Native exports resolve homonymous image paths from each source segment bef
   app.metadataCache.getFirstLinkpathDest = (target, source) => vault.getAbstractFileByPath(target)
     || vault.getAbstractFileByPath(source.slice(0, source.lastIndexOf("/")) + "/" + target) || null;
   const raw = [first.content, second.content];
-  const restoreDom = installMinimalDom(), previousRender = MarkdownRenderer.render;
+  const { restore: restoreDom } = setupCitationExportDom();
+  const previousRender = MarkdownRenderer.render;
   const rendered = [];
   MarkdownRenderer.render = async (_app, markdown) => { rendered.push(markdown); };
   try {
@@ -4023,4 +4017,37 @@ test("drafting an editorial note uses a single-file scope and excludes editorial
   assert.deepEqual(selection.compiledFilePaths, [chapter.path]);
   assert.equal(await compileScope({ type: "file", path: letter.path }), null);
   assert.equal(await compileScope({ type: "folder", path: archives.path }), null);
+});
+
+test("l’export PDF réserve la préparation avant compile() et laisse les autres formats passer", async () => {
+  const { exportWithScope } = await import("../src/services/compile-export.js");
+  const { createProjectScope } = await import("../src/services/compile-scope.js");
+  const { app, settings, manuscript } = makeExportFixture();
+  const dom = setupCitationExportDom();
+  const scope = createProjectScope(manuscript.path);
+  const gate = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  let calls = 0;
+  const compilePdf = async () => {
+    calls++;
+    entered.resolve();
+    return gate.promise;
+  };
+  try {
+    const first = exportWithScope(app, settings, scope, "pdf", "PDF", null, null, compilePdf);
+    await entered.promise;
+    await exportWithScope(app, settings, scope, "pdf", "PDF", null, null, compilePdf);
+    assert.equal(calls, 1);
+    const markdown = await exportWithScope(app, settings, scope, "md", "Markdown", null, null,
+      async () => ({ outPath: "EW/Markdown.md" }));
+    assert.equal(markdown, "EW/Markdown.md");
+    gate.resolve(null);
+    await first;
+    await exportWithScope(app, settings, scope, "pdf", "PDF", null, null, compilePdf);
+    assert.equal(calls, 2);
+    assert.equal(dom.frames.length, 0);
+  } finally {
+    gate.resolve(null);
+    dom.restore();
+  }
 });
