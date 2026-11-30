@@ -33,7 +33,8 @@ import {
 } from "./pandoc-citation-static-csl.js";
 
 import { legacyFieldsFromV2, resolveExportTemplate, resolveExportTemplateV2 } from "./export-templates-custom.js";
-import { shouldGenerateGenericTitlePage } from "./export-template-v2.js";
+import { normalizeV2Template, shouldGenerateGenericTitlePage } from "./export-template-v2.js";
+import { resolveHeadingFontFamily } from "../utils/export-templates.js";
 import { markedMarkdownFor, bookmarkMarkerInfoOf, bookmarkIdFor } from "../utils/docx-bookmarks.js";
 import {
   FRONT_PAGE_LINE_SPACING,
@@ -171,12 +172,17 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
   /* Ces champs sont fournis par DEFAULT_SETTINGS ; FeuilletsSettings les
      garde ouverts pendant la migration progressive pour les autres services. */
   const docxSettings = settings as ExportDocxSettings;
-  const template = explicitTemplate ?? await resolveExportTemplateV2(app, settings, docxSettings.exportTemplate);
+  const template = explicitTemplate
+    ? normalizeV2Template(explicitTemplate)
+    : await resolveExportTemplateV2(app, settings, docxSettings.exportTemplate);
   const resolvedLegacyTemplate = explicitTemplate
-    ? legacyFieldsFromV2(explicitTemplate, "editorialDocument", "")
+    ? legacyFieldsFromV2(template, "editorialDocument", "")
     : await resolveExportTemplate(app, settings, docxSettings.exportTemplate);
-  const fontFamily = template.body.fontFamily.split(",")[0].replace(/['"]/g, "").trim();
-  const headingFontFamily = fontFamily;
+  const fontFamily = firstFontFamily(template.body.fontFamily) ?? "Times New Roman";
+  const headingFontFor = (level: "h1" | "h2" | "h3" | "h4" | "h5" | "h6"): string =>
+    firstFontFamily(resolveHeadingFontFamily(template.headings[level], resolvedLegacyTemplate.headingFontFamily, template.body.fontFamily)) ?? fontFamily;
+  const headingLevelKey = (tag: string): "h1" | "h2" | "h3" | "h4" | "h5" | "h6" =>
+    tag.toLowerCase() as "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
   // L'adaptateur ne sert qu'à blockToParagraphs, dont l'API legacy est
   // conservée pendant la migration. Toutes les valeurs viennent de V2.
   const tpl: ExportTemplate = {
@@ -384,12 +390,19 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
     }
     const tag = (child as HTMLElement).tagName;
     if (currentStructuralPart && isManuscriptTemplate && ["H1", "H2", "H3", "H4", "H5", "H6"].includes(tag)) {
+      const partText = (child.textContent || "").toLocaleUpperCase("fr");
+      const rtlPart = containsArabicScript(partText);
       (currentFrontBuffer || bodyParagraphs).push(new Paragraph({
         heading: headingLevelForTag[tag],
         pageBreakBefore: true,
         alignment: AlignmentType.CENTER,
         children: [
-          new TextRun({ text: (child.textContent || "").toLocaleUpperCase("fr"), bold: true, size: 32, font: docxFont(headingFontFamily) }),
+          new TextRun({
+            text: partText,
+            bold: true,
+            size: 32,
+            ...(rtlPart ? { font: docxFont(headingFontFor(headingLevelKey(tag))), rightToLeft: true } : {}),
+          }),
           new PageBreak(),
         ],
       }));
@@ -402,9 +415,21 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
       if (!structuralHeadingHandled && (sourceTitle || sourceSubtitle)) {
         structuralHeadingHandled = true;
         const content = sourceTitle || sourceSubtitle;
-        const runs = [new TextRun({ text: content, font: docxFont(headingFontFamily), rightToLeft: containsArabicScript(content) })];
+        const rtlTitle = containsArabicScript(content);
+        const levelFont = headingFontFor(headingLevelKey(tag));
+        const runs = [new TextRun({
+          text: content,
+          ...(rtlTitle ? { font: docxFont(levelFont), rightToLeft: true } : {}),
+        })];
         if (sourceTitle && sourceSubtitle) {
-          runs.push(new TextRun({ break: 1 }), new TextRun({ text: sourceSubtitle, font: docxFont(headingFontFamily), rightToLeft: containsArabicScript(sourceSubtitle) }));
+          const rtlSubtitle = containsArabicScript(sourceSubtitle);
+          runs.push(
+            new TextRun({ break: 1 }),
+            new TextRun({
+              text: sourceSubtitle,
+              ...(rtlSubtitle ? { font: docxFont(levelFont), rightToLeft: true } : {}),
+            }),
+          );
         }
         (currentFrontBuffer || bodyParagraphs).push(new Paragraph({ heading: headingLevelForTag[tag], pageBreakBefore: headingPageBreakBefore(tag, headings), children: runs }));
         continue;
@@ -446,14 +471,13 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
 
   const headingStyles: HeadingDefaults = {};
   for (const [level, styleKey] of [["h1", "heading1"], ["h2", "heading2"], ["h3", "heading3"], ["h4", "heading4"], ["h5", "heading5"], ["h6", "heading6"]] as const) {
-    const h = headings[level];
-    if (!h) continue;
+    const h = headings[level] ?? {};
     headingStyles[styleKey] = {
       run: {
         size: h.fontSizePt ? `${h.fontSizePt}pt` : undefined,
         bold: h.bold,
         italics: h.italic,
-        font: docxFont(headingFontFamily),
+        font: docxFont(headingFontFor(level)),
         ...(h.colorHex ? { color: h.colorHex.replace(/^#/, "") } : {}),
       },
       paragraph: {
@@ -561,7 +585,7 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
             const descriptor = generatedContentsDescriptor(segment.generatedType as GeneratedContentsKind);
             return [
               new Paragraph({
-                children: [new TextRun({ text: descriptor.title, bold: true, size: "20pt", font: docxFont(headingFontFamily) })],
+                children: [new TextRun({ text: descriptor.title, bold: true, size: "20pt", font: docxFont(headingFontFor("h1")) })],
               }),
               new TableOfContents("", { hyperlink: true, headingStyleRange: "1-2" }),
             ];
@@ -573,7 +597,7 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
           ...allSegments.filter((segment) => segment.generatedType === "toc").flatMap((segment) => {
             const descriptor = generatedContentsDescriptor(segment.generatedType as GeneratedContentsKind);
             return [
-              new Paragraph({ pageBreakBefore: true, children: [new TextRun({ text: descriptor.title, bold: true, size: "20pt", font: docxFont(headingFontFamily) })] }),
+              new Paragraph({ pageBreakBefore: true, children: [new TextRun({ text: descriptor.title, bold: true, size: "20pt", font: docxFont(headingFontFor("h1")) })] }),
               new TableOfContents("", { hyperlink: true, headingStyleRange: "1-6" }),
             ];
           }),

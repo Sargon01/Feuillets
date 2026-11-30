@@ -431,6 +431,25 @@ function semanticRoleMarkerCss(mode: "show" | "hide"): string {
   ].join("\n");
 }
 
+/**
+ * Résolution canonique de la police d'un niveau de titre (H1 à H6), partagée
+ * entre l'Aperçu/PDF/EPUB (`templateToCss`) et l'export DOCX :
+ *   1. Police spécifique au niveau `h1`..`h6` (si non vide).
+ *   2. Police générale des titres `headingFontFamily` (si non vide).
+ *   3. Police du corps de texte `bodyFont` en dernier recours.
+ */
+export function resolveHeadingFontFamily(
+  headingStyle: Pick<HeadingStyle, "fontFamily"> | undefined,
+  generalHeadingFont: string | undefined,
+  bodyFont: string,
+): string {
+  const specific = typeof headingStyle?.fontFamily === "string" ? headingStyle.fontFamily.trim() : "";
+  if (specific) return specific;
+  const general = typeof generalHeadingFont === "string" ? generalHeadingFont.trim() : "";
+  if (general) return general;
+  return bodyFont;
+}
+
 /** Feuille de style CSS dérivée d'un modèle — utilisée telle quelle par
  * l'export EPUB (balise <style> dans le XHTML) et par l'export PDF
  * (fenêtre d'impression).
@@ -448,7 +467,7 @@ export function templateToCss(tpl: ExportTemplate) {
     // définissent aucun style de titre particulier (classique/moderne/
     // tapuscrit).
     const pageBreak = h ? !!h.pageBreakBefore : true;
-    const headingFont = h?.fontFamily || tpl.headingFontFamily || tpl.fontFamily;
+    const headingFont = resolveHeadingFontFamily(h, tpl.headingFontFamily, tpl.fontFamily ?? "");
     const rules = [`font-family: ${headingFont};`, `page-break-before: ${pageBreak ? "always" : "avoid"};`];
     const headingColor = h?.colorHex || (isPedagogicalA4Template(tpl)
       ? (level === "h3" ? SEMANTIC_PALETTE.green : (level === "h1" || level === "h2" ? SEMANTIC_PALETTE.red : null))

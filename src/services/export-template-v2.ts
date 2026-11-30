@@ -61,10 +61,24 @@ function cloneStyle(style: HeadingStyle | HeadingStyleV2 | undefined): HeadingSt
   return align === undefined ? rest : { ...rest, align: normalizedAlign(align) };
 }
 
+function applyGeneralHeadingFont(style: HeadingStyleV2, generalHeadingFont: string | undefined): HeadingStyleV2 {
+  if (!generalHeadingFont) return style;
+  if (typeof style.fontFamily === "string" && style.fontFamily.trim()) return style;
+  return { ...style, fontFamily: generalHeadingFont };
+}
+
+function trimmedHeadingFont(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
 function normalizedHeadings(tpl: ExportTemplate): ExportTemplateV2["headings"] {
   const source = tpl.headings || (tpl.chapterTitle ? { h1: tpl.chapterTitle } : null);
   const defaults = source ? {} : { h1: { pageBreakBefore: true }, h2: { pageBreakBefore: true } };
-  return Object.fromEntries(HEADING_LEVELS.map((level) => [level, cloneStyle(source?.[level as keyof typeof source] || defaults[level as keyof typeof defaults])])) as ExportTemplateV2["headings"];
+  const generalHeadingFont = trimmedHeadingFont(tpl.headingFontFamily);
+  return Object.fromEntries(HEADING_LEVELS.map((level) => [
+    level,
+    applyGeneralHeadingFont(cloneStyle(source?.[level as keyof typeof source] || defaults[level as keyof typeof defaults]), generalHeadingFont),
+  ])) as ExportTemplateV2["headings"];
 }
 
 function cloneTitlePage(titlePage: ExportTemplate["titlePage"] | ExportTemplateV2["titlePage"] | undefined): ExportTemplateV2["titlePage"] {
@@ -78,6 +92,7 @@ export function normalizeV2Template(tpl: ExportTemplateV2): ExportTemplateV2 {
   const page = tpl.page || {} as ExportTemplateV2["page"];
   const body = tpl.body || {} as ExportTemplateV2["body"];
   const suppliedHeadings = tpl.headings || {};
+  const legacyHeadingFont = trimmedHeadingFont((tpl as { headingFontFamily?: unknown }).headingFontFamily);
   const outputLayout = page.outputLayout ? normalizedOutputLayout(page.outputLayout) : undefined;
   return {
     version: 2,
@@ -101,7 +116,7 @@ export function normalizeV2Template(tpl: ExportTemplateV2): ExportTemplateV2 {
       hyphenation: !!body.hyphenation,
       ...(body.colorHex ? { colorHex: body.colorHex } : {}),
     },
-    headings: Object.fromEntries(HEADING_LEVELS.map((level) => [level, cloneStyle(suppliedHeadings[level])])) as ExportTemplateV2["headings"],
+    headings: Object.fromEntries(HEADING_LEVELS.map((level) => [level, applyGeneralHeadingFont(cloneStyle(suppliedHeadings[level]), legacyHeadingFont)])) as ExportTemplateV2["headings"],
     blockquote: tpl.blockquote ? { ...tpl.blockquote } : {},
     sceneDivider: tpl.sceneDivider ?? "",
     header: {
