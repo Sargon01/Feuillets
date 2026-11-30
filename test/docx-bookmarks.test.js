@@ -52,6 +52,16 @@ test("markedMarkdownFor : le type de page Front est suffixé au marqueur", () =>
   assert.ok(out.startsWith(`FEUILLETS-SCENE:${bookmarkIdFor("a.md")}:dedicace\n\n`));
 });
 
+test("markedMarkdownFor : un segment Front sans chemin garde son type sans ouvrir de signet", () => {
+  const frontTypes = ["titre", "dedicace", "epigraphe"];
+  const segments = frontTypes.map((frontType) => ({ path: null, text: "Page liminaire", frontType }));
+  const markers = markedMarkdownFor([...segments, { path: null, text: "Corps" }])
+    .split("\n").filter((line) => line.startsWith("FEUILLETS-SCENE:"));
+  assert.deepEqual(markers, [...frontTypes.map((frontType) => `FEUILLETS-SCENE:reset:${frontType}`), "FEUILLETS-SCENE:reset"]);
+  assert.deepEqual(markers.map((textContent) => bookmarkMarkerInfoOf({ textContent })),
+    [...frontTypes.map((frontType) => ({ id: null, frontType })), { id: null, frontType: null }]);
+});
+
 test("bookmarkMarkerInfoOf : relit ce que markedMarkdownFor a écrit", () => {
   const id = bookmarkIdFor("Manuscrit/Ch1/S1.md");
   assert.deepEqual(bookmarkMarkerInfoOf({ textContent: `FEUILLETS-SCENE:${id}` }), {

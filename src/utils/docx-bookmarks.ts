@@ -49,9 +49,9 @@ const MARKER_RE = /^FEUILLETS-SCENE:([a-zA-Z0-9_]+)(?::(titre|dedicace|epigraphe
  */
 export function markedMarkdownFor(segments: Array<{ path?: string | null; text: string; frontType?: string | null; sceneBreakBefore?: boolean }>, separator = "\n\n") {
   return joinCompiledSegments(segments.map((seg) => {
-      if (!seg.path) return { ...seg, text: `${MARKER_PREFIX}${RESET_MARKER_ID}\n\n${seg.text}` };
+      const id = seg.path ? bookmarkIdFor(seg.path) : RESET_MARKER_ID;
       const suffix = seg.frontType ? `:${seg.frontType}` : "";
-      const marker = `${MARKER_PREFIX}${bookmarkIdFor(seg.path)}${suffix}\n\n`;
+      const marker = `${MARKER_PREFIX}${id}${suffix}\n\n`;
       return { ...seg, text: marker + seg.text };
     }), separator);
 }
