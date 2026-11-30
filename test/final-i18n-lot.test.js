@@ -530,7 +530,7 @@ test("final i18n blocker 3: duplicateExportTemplate uses stable technical key wh
     pFr.children = [mFr];
     mFr.parent = pFr;
     const { vault: vaultFr } = createFakeVault([pFr, mFr]);
-    const appFr = { vault: vaultFr };
+    const appFr = { vault: vaultFr, metadataCache: { getFileCache: () => null } };
     const settingsFr = { projectFolder: mFr.path, exportTemplate: "classique" };
 
     const resultFr = await duplicateExportTemplate(appFr, settingsFr);
@@ -546,7 +546,7 @@ test("final i18n blocker 3: duplicateExportTemplate uses stable technical key wh
     pEn.children = [mEn];
     mEn.parent = pEn;
     const { vault: vaultEn } = createFakeVault([pEn, mEn]);
-    const appEn = { vault: vaultEn };
+    const appEn = { vault: vaultEn, metadataCache: { getFileCache: () => null } };
     const settingsEn = { projectFolder: mEn.path, exportTemplate: "classique" };
 
     const resultEn = await duplicateExportTemplate(appEn, settingsEn);

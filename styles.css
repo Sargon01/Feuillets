@@ -9844,6 +9844,10 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
     padding-inline: var(--size-4-2);
   }
 
+  .feuillets-layout-workspace .feuillets-layout-drop-cap-policy .setting-item-control select {
+    padding-inline: var(--size-4-1) var(--size-4-6);
+  }
+
   .feuillets-layout-workspace .feuillets-edition-row {
     align-items: stretch;
     flex-wrap: wrap;

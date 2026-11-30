@@ -1,6 +1,6 @@
 import { Notice, Platform, type App, type TFolder } from "obsidian";
 import { t, getLocale } from "../i18n/index.js";
-import { composeDocumentMedia, renderManuscriptHtmlWithFrontPages, FRONT_PAGE_CSS } from "./export-render.js";
+import { composeDocumentMedia, renderManuscriptHtmlWithFrontPages, FRONT_PAGE_CSS, type ExportRenderSegment } from "./export-render.js";
 import { applyPandocCitationPreview, type ExportCitationSettings } from "./pandoc-citation-preview.js";
 import type { CslCitationHost } from "./csl-citation-host.js";
 import {
@@ -12,6 +12,7 @@ import {
 import { DOCUMENT_LAYOUT_EXPORT_CSS } from "./document-layout.js";
 import { templateToCss, titleRoleCss } from "../utils/export-templates.js";
 import { legacyFieldsFromV2, resolveExportTemplate } from "./export-templates-custom.js";
+import { DROP_CAP_EXCLUDED_CLASS } from "./export-drop-caps.js";
 import { paginateDom, paginateDomCooperatively, type CooperativePaginationOptions, type PaginationGeometry, type PaginationPage, type PaginationReservedBottomAreaProvider } from "./pagination-engine.js";
 import { resolvePageGeometry } from "./page-geometry.js";
 import { shouldGenerateGenericTitlePage } from "./export-template-v2.js";
@@ -20,12 +21,7 @@ import { populatePaginationFootnoteNodes, markRepeatedPaginationFootnoteReferenc
 
 type PdfFootnote = PaginationFootnoteDefinition;
 
-type PdfExportSegment = {
-  path?: string | null;
-  text: string;
-  renderText?: string;
-  frontType?: string | null;
-};
+type PdfExportSegment = ExportRenderSegment & { path?: string | null };
 
 export const PACKET_HEADER_TOP_MM = 4.5;
 export const PACKET_HEADER_MIN_MARGIN_MM = 14;
@@ -275,7 +271,8 @@ function prepareManuscriptPagination(
   footnotes: PdfFootnote[] | null | undefined,
   settings: FeuilletsSettings,
   tpl: ResolvedExportTemplate,
-  options: PaginationOptions
+  options: PaginationOptions,
+  cooperative = false,
 ): PreparedManuscriptPagination {
   const logicalTpl = logicalTemplateFor(tpl, settings);
   const pageGeometry = logicalPageGeometryFor(tpl, settings);
@@ -311,8 +308,11 @@ function prepareManuscriptPagination(
       hyphens: effectiveHyphenation(logicalTpl, options),
       columnCount,
       columnGapPt,
+      dropCap: logicalTpl.dropCap,
       headingPageBreaks: headingPageBreakPolicy(logicalTpl),
-      css: templateToCss(logicalTpl) + FRONT_PAGE_CSS + DOCUMENT_LAYOUT_EXPORT_CSS + "\n" + titleRoleCss(logicalTpl),
+      // Keep historical cooperative measurement for templates without caps.
+      css: templateToCss(logicalTpl) + FRONT_PAGE_CSS + DOCUMENT_LAYOUT_EXPORT_CSS + "\n" + titleRoleCss(logicalTpl)
+        + (!cooperative || logicalTpl.dropCap?.enabled ? "\n" + CITATION_RENDER_CSS : ""),
       reservedBottomAreaProvider: createFootnoteReservedBottomAreaProvider(footnotes, logicalTpl.fontFamily),
     },
   };
@@ -341,7 +341,6 @@ export function paginateManuscript(
      change ici : le découpage en pages, les veuves/orphelines, la césure et le
      calcul des blocs (pagination-engine.ts) restent strictement intacts, seule
      l'ENTRÉE géométrique est corrigée. */
-  const logicalTpl = logicalTemplateFor(tpl, settings);
   const geometry = logicalPageGeometryFor(tpl, settings);
   const pageWmm = geometry.widthMm;
   const pageHmm = geometry.heightMm;
@@ -364,36 +363,11 @@ export function paginateManuscript(
   const hideFirst = tpl.firstPage?.hideHeader ?? settings.pdfHideFirstPageHeader ?? true;
   const pageNumPos: PdfPageNumberPosition = tpl.firstPage?.pageNumberPosition ?? settings.pdfPageNumberPosition ?? "right";
 
-  const contentGeometry = pageContentGeometry(pageWmm, pageHmm, mTop, mBottom, mLeft, mRight);
-  const columnCount = Math.max(1, Math.round(logicalTpl.columns?.count ?? 1));
-  const columnGapPt = Math.max(0, logicalTpl.columns?.gutterPt ?? 0);
+  const columnCount = Math.max(1, Math.round(tpl.columns?.count ?? 1));
+  const columnGapPt = Math.max(0, tpl.columns?.gutterPt ?? 0);
 
-  const elements = Array.from(containerEl.children)
-    .map((el) => el.cloneNode(true))
-    .filter((node): node is Element => "tagName" in node && "classList" in node);
-
-  // Normalize display markers in footnote references (Finition typographique)
-  if (footnotes && footnotes.length > 0) {
-    normalizePaginationFootnoteReferenceMarkers(elements);
-    // Mark repeated footnote references for measurement filtering (Lot 5)
-    markRepeatedPaginationFootnoteReferences(elements);
-  }
-
-  const rawPages = rawPagesOverride ?? paginateDom(elements, {
-    widthPx: contentGeometry.widthPx,
-    heightPx: contentGeometry.heightPx,
-    fontFamily: tpl.fontFamily,
-    fontSizePt: tpl.fontSizePt,
-    lineHeight: tpl.lineHeight,
-    textAlign: tpl.align,
-    hyphens: effectiveHyphenation(logicalTpl, options),
-    columnCount,
-    columnGapPt,
-    headingPageBreaks: headingPageBreakPolicy(logicalTpl),
-    // Scoped in a shadow root by the engine, never injected into Obsidian's document.
-    css: templateToCss(logicalTpl) + FRONT_PAGE_CSS + DOCUMENT_LAYOUT_EXPORT_CSS + "\n" + titleRoleCss(logicalTpl) + "\n" + CITATION_RENDER_CSS,
-    reservedBottomAreaProvider: createFootnoteReservedBottomAreaProvider(footnotes, logicalTpl.fontFamily),
-  });
+  const prepared = rawPagesOverride ? null : prepareManuscriptPagination(containerEl, footnotes, settings, tpl, options);
+  const rawPages = prepared ? paginateDom(prepared.elements, prepared.geometry) : rawPagesOverride!;
 
   // Associate footnotes to pages (Lot 3: populate footnoteNodes with visible rendering)
   // Uses the centralized createPaginationFootnoteNode helper
@@ -612,7 +586,7 @@ export async function paginateManuscriptCooperatively(
   options: PaginationOptions = {},
   cooperativeOptions: CooperativePaginationOptions = {}
 ): Promise<PaginationResult | null> {
-  const prepared = prepareManuscriptPagination(containerEl, footnotes, settings, tpl, options);
+  const prepared = prepareManuscriptPagination(containerEl, footnotes, settings, tpl, options, true);
   const rawPages = await paginateDomCooperatively(prepared.elements, prepared.geometry, cooperativeOptions);
   if (!rawPages) return null;
   return paginateManuscript(containerEl, footnotes, settings, tpl, title, author, options, rawPages);
@@ -652,7 +626,7 @@ export async function preparePdfPrintDocument(app: App, settings: FeuilletsSetti
         }
       }
     : undefined;
-  const { containerEl, footnotes, images } = await renderManuscriptHtmlWithFrontPages(app, markdown, segments, sourcePath, contentVariant ?? null, undefined, afterVariant, separator);
+  const { containerEl, footnotes, images } = await renderManuscriptHtmlWithFrontPages(app, markdown, segments, sourcePath, contentVariant ?? null, undefined, afterVariant, separator, tpl.dropCap?.enabled);
   if (tpl.profile === "document") composeDocumentMedia(containerEl, images);
 
   /* Pas de page de titre générique si l'autrice a déjà composé sa propre
@@ -663,6 +637,7 @@ export async function preparePdfPrintDocument(app: App, settings: FeuilletsSetti
     // Obsidian, créés détachés puis repositionnés (prepend/after) dans
     // containerEl plutôt qu'ajoutés en fin d'arbre par createEl.
     const titleEl = createEl("h1", { text: title });
+    if (tpl.dropCap?.enabled) titleEl.classList.add(DROP_CAP_EXCLUDED_CLASS);
     containerEl.prepend(titleEl);
     if (author) {
       const authorEl = createEl("p", { cls: "pdf-author-title", text: author });

@@ -48,13 +48,17 @@ function cloneSettings() {
 function installSettingStub() {
   const methods = ["setName", "addButton", "addDropdown", "addExtraButton", "addToggle", "addText", "addColorPicker", "then"];
   const previous = Object.fromEntries(methods.map((name) => [name, Setting.prototype[name]]));
-  const add = (kind, parent, configure) => {
+  const add = (kind, setting, configure) => {
     const control = {
       kind,
+      name: setting.name,
+      compact: setting.settingEl.classes.has("feuillets-setting-compact"),
       options: [],
-      inputEl: { type: "text", value: "", get ownerDocument() { return globalThis.document || { activeElement: null }; } },
+      inputEl: { type: "text", value: "", addEventListener() {}, get ownerDocument() { return globalThis.document || { activeElement: null }; } },
       extraSettingsEl: new FakeElement(),
       addOption(value, label) { this.options.push({ value, label }); return this; },
+      addOptions(options) { for (const [value, label] of Object.entries(options)) this.addOption(value, label); return this; },
+      setPlaceholder(value) { this.inputEl.placeholder = value; return this; },
       setValue(value) { this.value = value; this.inputEl.value = value; return this; },
       setButtonText(value) { this.text = value; return this; },
       setCta() { this.cta = true; return this; },
@@ -63,17 +67,17 @@ function installSettingStub() {
       onClick(callback) { this.click = callback; return this; },
       onChange(callback) { this.change = callback; return this; },
     };
-    parent.settings.push(control);
+    setting.container.settings.push(control);
     configure(control);
     return control;
   };
   Setting.prototype.setName = function setName(name) { this.name = name; return this; };
-  Setting.prototype.addButton = function addButton(configure) { add("button", this.container, configure); return this; };
-  Setting.prototype.addDropdown = function addDropdown(configure) { add("dropdown", this.container, configure); return this; };
-  Setting.prototype.addExtraButton = function addExtraButton(configure) { add("extra", this.container, configure); return this; };
-  Setting.prototype.addToggle = function addToggle(configure) { add("toggle", this.container, configure); return this; };
-  Setting.prototype.addText = function addText(configure) { add("text", this.container, configure); return this; };
-  Setting.prototype.addColorPicker = function addColorPicker(configure) { add("colorPicker", this.container, configure); return this; };
+  Setting.prototype.addButton = function addButton(configure) { add("button", this, configure); return this; };
+  Setting.prototype.addDropdown = function addDropdown(configure) { add("dropdown", this, configure); return this; };
+  Setting.prototype.addExtraButton = function addExtraButton(configure) { add("extra", this, configure); return this; };
+  Setting.prototype.addToggle = function addToggle(configure) { add("toggle", this, configure); return this; };
+  Setting.prototype.addText = function addText(configure) { add("text", this, configure); return this; };
+  Setting.prototype.addColorPicker = function addColorPicker(configure) { add("colorPicker", this, configure); return this; };
   Setting.prototype.then = function then(callback) { callback(this); return this; };
   return () => Object.assign(Setting.prototype, previous);
 }
@@ -105,7 +109,7 @@ function createModal({ templateKey = "classique", exportFormat = "docx" } = {}) 
     update(frontmatter);
     calls.frontmatter.push({ file, frontmatter });
   };
-  const app = { vault, fileManager };
+  const app = { vault, fileManager, metadataCache: { getFileCache: () => null } };
   const plugin = {
     settings,
     async saveSettings() { calls.save += 1; },
@@ -338,6 +342,38 @@ test("LayoutModal — Titres : Couleur et Souligné n'affectent que le niveau s�
     assert.equal(modal.template.headings.h6.colorHex, "#334455");
     assert.equal(modal.template.headings.h6.underline, false);
     assert.equal(modal.template.headings.h1.colorHex, undefined, "H1 reste inchangé par l'édition de H6");
+  } finally {
+    restoreSetting();
+  }
+});
+
+test("LayoutModal : les choix des lettrines sont conditionnels et rafraîchissent l’aperçu", async () => {
+  const restoreSetting = installSettingStub();
+  try {
+    const { modal, calls } = createModal();
+    await modal.onOpen();
+    modal.select("body");
+    const toggle = controls(modal.inspectorEl, "toggle").find((control) => /lettrines|drop caps/iu.test(control.name));
+    const choice = (option) => controls(modal.inspectorEl, "dropdown").find((control) => control.options.some(({ value }) => value === option));
+    assert.equal(choice("drop"), undefined);
+    assert.equal(calls.frontmatter.length, 0);
+    await toggle.change(true);
+    assert.equal(choice("drop").value, "drop");
+    assert.equal(choice("auto").value, "auto");
+    assert.equal(choice("drop").compact, true);
+    assert.equal(choice("auto").compact, false);
+    const dialogue = controls(modal.inspectorEl, "dropdown").find((control) => control.options[0]?.value === "small-caps");
+    assert.ok(dialogue);
+    assert.equal(dialogue.compact, false);
+    await choice("auto").change("small-caps");
+    await choice("drop").change("raised");
+    assert.equal(choice("auto"), undefined);
+    assert.equal(choice("small-caps").value, "small-caps");
+    await choice("small-caps").change("none");
+    await choice("drop").change("drop");
+    assert.equal(choice("auto").value, "small-caps");
+    assert.equal(calls.frontmatter.at(-1).frontmatter.body.dropCap.dialogue, "none");
+    assert.equal(calls.notify, 5);
   } finally {
     restoreSetting();
   }

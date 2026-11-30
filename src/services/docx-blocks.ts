@@ -35,7 +35,18 @@ import {
   TableRow,
   TableCell,
   WidthType,
+  DropCapType,
+  FrameAnchorType,
+  FrameWrap,
+  ExternalHyperlink,
+  InternalHyperlink,
 } from "docx";
+import type { IFrameOptions, IParagraphOptions, ParagraphChild } from "docx";
+import {
+  RAISED_GLYPH_CLASS, RAISED_GLYPH_END_CLASS, SMALL_CAPS_CLASS,
+  dropCapTextRange, extractDropCap, markOpening, measureOpeningLines,
+  needsOpeningMeasurement, openingTreatment, raisedCapSizePt, type DropCapOpening,
+} from "./export-drop-caps.js";
 import { readCslBibliographyLayout, cslBibliographyTabPositionPt } from "./csl-bibliography-layout.js";
 import { normalizeFootnoteFragment } from "./footnote-dom.js";
 import { CSL_BIBLIOGRAPHY_ANCHOR_ATTR } from "./csl-bibliography-anchor.js";
@@ -64,11 +75,14 @@ type InlineMarks = {
   italics?: boolean;
   color?: string;
   size?: number;
+  position?: `${number}pt`;
   font?: string;
   underline?: Record<string, never>;
   smallCaps?: boolean;
   superScript?: boolean;
   subScript?: boolean;
+  strike?: boolean;
+  characterSpacing?: number;
 };
 
 type ExportDomNode = {
@@ -167,8 +181,8 @@ export function captionParagraphFor(el: ExportDomElement, images: ExportImages =
  * @param {boolean} [normalizeAfterBreak] nettoie les blancs techniques des vers de citation.
  * @returns {any[]}
  */
-export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<string, number>, images: ExportImages = new Map(), defaultMarks: InlineMarks = {}, normalizeAfterBreak = false, omitNestedLists = false) {
-  const runs: Array<TextRun | ImageRun | FootnoteReferenceRun> = [];
+export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<string, number>, images: ExportImages = new Map(), defaultMarks: InlineMarks = {}, normalizeAfterBreak = false, omitNestedLists = false, resolveBookmark?: (href: string) => string | undefined, raised?: InlineMarks) {
+  const runs: ParagraphChild[] = [];
   let afterBreak = false;
   const bibliographyAlignment = el.classList.contains("feuillets-csl-bibliography-entry")
     && Boolean(readCslBibliographyLayout(el).secondFieldAlign);
@@ -194,11 +208,14 @@ export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<strin
             italics: marks.italics,
             color: marks.color,
             size: marks.size,
+            position: marks.position,
             font: marks.font,
             underline: marks.underline,
             smallCaps: marks.smallCaps,
             superScript: marks.superScript,
             subScript: marks.subScript,
+            strike: marks.strike,
+            characterSpacing: marks.characterSpacing,
           })
         );
         if (afterBreak) afterBreak = false;
@@ -226,8 +243,20 @@ export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<strin
     const nextMarks = { ...marks };
     if (tag === "strong" || tag === "b") nextMarks.bold = true;
     if (tag === "em" || tag === "i") nextMarks.italics = true;
+    if (resolveBookmark) {
+      if (tag === "u") nextMarks.underline = {};
+      if (tag === "s" || tag === "del") nextMarks.strike = true;
+      if (tag === "sup") nextMarks.superScript = true;
+      if (tag === "sub") nextMarks.subScript = true;
+      if (tag === "code") nextMarks.font = "Courier New";
+    }
 
     if (node.classList) {
+      if (raised && node.classList.contains(RAISED_GLYPH_CLASS)) {
+        Object.assign(nextMarks, raised);
+        if (!node.classList.contains(RAISED_GLYPH_END_CLASS)) delete nextMarks.characterSpacing;
+      }
+      if (resolveBookmark && node.classList.contains(SMALL_CAPS_CLASS)) nextMarks.smallCaps = true;
       if (node.classList.contains("feuillets-csl-font-italic") || node.classList.contains("feuillets-csl-font-oblique")) {
         nextMarks.italics = true;
       }
@@ -310,6 +339,19 @@ export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<strin
           return;
         }
       }
+      if (resolveBookmark && href) {
+        const external = /^(?:https?:|mailto:|tel:)/iu.test(href);
+        const anchor = external ? undefined : resolveBookmark(href);
+        if (external || anchor) {
+          const start = runs.length;
+          for (const child of Array.from(node.childNodes)) walk(child, nextMarks);
+          const children = runs.splice(start);
+          if (children.length) runs.push(anchor
+            ? new InternalHyperlink({ anchor, children })
+            : new ExternalHyperlink({ link: href, children }));
+          return;
+        }
+      }
     }
 
     for (let index = 0; index < node.childNodes.length; index++) {
@@ -326,6 +368,219 @@ export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<strin
   return runs;
 }
 
+type DocxDropCap = {
+  opening: DropCapOpening;
+  font: string;
+  bodyFont: string;
+  widthPt: number;
+  bodyLineTwips: () => number;
+  resolveBookmark: (href: string) => string | undefined;
+};
+
+/** The normal line box includes the body font's ascent, descent and gap. */
+export function measureWordBodyLineTwips(font: string, sizePt: number): number {
+  const scale = 10;
+  const probe = createDiv({ text: "Hg" });
+  const style = {
+    position: "fixed", visibility: "hidden", left: "-100000px", top: "0",
+    "font-family": JSON.stringify(font), "font-size": `${sizePt * scale}pt`,
+    "font-weight": "normal", "font-style": "normal", "line-height": "normal",
+  };
+  probe.setCssProps(style);
+  document.body.appendChild(probe);
+  try {
+    // Measuring at a larger size reduces the effect of pixel rounding.
+    const normalPt = probe.getBoundingClientRect().height * 0.75 / scale || sizePt;
+    return Math.round(normalPt * 20);
+  } finally {
+    probe.remove();
+  }
+}
+
+function estimateWordOpeningLines(body: Element, dropCap: DocxDropCap, template: ExportTemplate, indentPt: number, limit: number, widthPt = dropCap.widthPt * 1.03) {
+  // Word and Chromium use different line breaking and fallback fonts. Leave
+  // room at borderline widths so an uncertain line doesn't justify a taller cap.
+  if (widthPt <= 0) return 1;
+  const host = createDiv();
+  const shadow = host.attachShadow({ mode: "open" });
+  const stylesheet = new CSSStyleSheet();
+  stylesheet.replaceSync(":host { position: fixed; left: -100000px; top: 0; visibility: hidden; white-space: normal; }");
+  shadow.adoptedStyleSheets = [stylesheet];
+  const probe = createDiv();
+  const measureStyles = {
+    width: `${widthPt}pt`, "font-family": JSON.stringify(dropCap.bodyFont),
+    "font-size": `${template.fontSizePt ?? 12}pt`, "line-height": String(template.lineHeight ?? 1.5),
+    "text-indent": `${indentPt}pt`,
+  };
+  probe.setCssProps(measureStyles);
+  probe.appendChild(body);
+  shadow.appendChild(probe);
+  document.body.appendChild(host);
+  try {
+    return measureOpeningLines(body, limit).length;
+  } finally {
+    body.remove();
+    host.remove();
+  }
+}
+
+function raisedLastLineDescent(
+  body: Element, letter: Range, dropCap: DocxDropCap, template: ExportTemplate,
+  fontSizePt: number, capSizePt: number, spacingPt: number,
+): number {
+  if (body.querySelector("br") || dropCap.widthPt <= 0) return 0;
+  const context = createEl("canvas").getContext("2d");
+  if (!context) return 0;
+  const inline = letter.startContainer.parentElement;
+  const style = inline?.closest("em, i") ? "italic" : "normal";
+  const weight = inline?.closest("strong, b") ? "bold" : "normal";
+  context.font = `${style} ${weight} ${capSizePt}pt ${JSON.stringify(dropCap.font)}`;
+  const cap = context.measureText(letter.toString());
+  context.font = `${fontSizePt}pt ${JSON.stringify(dropCap.bodyFont)}`;
+  const regular = context.measureText("Hg");
+  const descent = cap.fontBoundingBoxDescent - regular.fontBoundingBoxDescent;
+  if (!Number.isFinite(descent) || descent <= 0) return 0;
+  // Only a single-line opening ends on the enlarged font's descent.
+  // Reserve the cap's full width and use a narrower column for this estimate.
+  const capWidthPt = cap.width * 0.75 + spacingPt;
+  const lines = estimateWordOpeningLines(body, dropCap, template, capWidthPt, 2, dropCap.widthPt * 0.97);
+  return lines === 1 ? Math.round(descent * 15) : 0;
+}
+
+function dropCapVerticalLayout(letter: HTMLElement, font: string, size: number, wrapHeightPt: number) {
+  const canvas = createEl("canvas");
+  const context = canvas.getContext("2d");
+  const wrapTwips = Math.round(wrapHeightPt * 20);
+  if (!context) return { lineTwips: wrapTwips, headroomTwips: 0, positionPt: 0 };
+
+  const style = letter.querySelector("i, em") ? "italic" : "normal";
+  const weight = letter.querySelector("b, strong") ? "bold" : "normal";
+  context.font = `${style} ${weight} ${size / 2}pt ${JSON.stringify(font)}`;
+  const ink = context.measureText(letter.textContent ?? "");
+  if (!Number.isFinite(ink.actualBoundingBoxAscent) || !Number.isFinite(ink.actualBoundingBoxDescent)) {
+    return { lineTwips: wrapTwips, headroomTwips: 0, positionPt: 0 };
+  }
+  // Allow for raster rounding and for Word's half-point run positioning.
+  const above = Math.max(0, ink.actualBoundingBoxAscent) * 0.75 + 1.25;
+  const below = Math.max(0, ink.actualBoundingBoxDescent) * 0.75 + 1.25;
+  const lineTwips = Math.max(wrapTwips, Math.ceil((above + below) * 20));
+  const headroomTwips = lineTwips - wrapTwips;
+  // In Word an exact line starts its baseline near 80% of its height.
+  // Shift only as far as needed to fit the actual ink above and below it.
+  const linePt = lineTwips / 20;
+  const baseline = linePt * 0.8;
+  const target = Math.max(above, Math.min(baseline, linePt - below));
+  return { lineTwips, headroomTwips, positionPt: Math.round((baseline - target) * 2) / 2 };
+}
+
+function dropCapParagraphs(
+  source: Element,
+  dropCap: DocxDropCap,
+  template: ExportTemplate,
+  options: IParagraphOptions,
+  footnotes: Map<string, number>,
+  images: ExportImages,
+): Paragraph[] | null {
+  const config = template.dropCap;
+  if (!config?.enabled) return null;
+  const body = source.cloneNode(true) as Element;
+  const localIndent = paragraphLayoutPropertiesOf(source).firstLineIndentPt;
+  const indentPt = localIndent ?? (template.indent ? template.indentPt ?? (1.25 * 72 / 2.54) : 0);
+  const lineCount = needsOpeningMeasurement(body, config)
+    ? estimateWordOpeningLines(body, dropCap, template, indentPt, config.lines) : config.lines;
+  const treatment = openingTreatment(body, config, lineCount);
+  if (!treatment) return null;
+  const letter = dropCapTextRange(body, dropCap.opening);
+  if (!letter) return null;
+  const fontSizePt = template.fontSizePt ?? 12;
+  const leadingRatio = template.lineHeight ?? 1.5;
+  const ink = (config.colorHex || template.colorHex)?.replace(/^#/, "");
+  const color = ink && /^[\da-f]{6}$/iu.test(ink) ? ink : undefined;
+  const readRuns = (node: Element, marks: InlineMarks = {}, raised?: InlineMarks) =>
+    inlineChildren(node, footnotes, images, marks, false, false, dropCap.resolveBookmark, raised);
+  if (treatment.kind !== "drop") {
+    const raised = treatment.kind === "raised" ? {
+      font: dropCap.font, color, size: Math.round(2 * raisedCapSizePt(fontSizePt, leadingRatio)),
+      characterSpacing: Math.round(config.spacingPt * 20),
+    } : undefined;
+    let spacing = options.spacing;
+    if (raised) {
+      const singleLine = dropCap.bodyLineTwips();
+      const line = Math.round(singleLine * leadingRatio);
+      const naturalDescent = line > singleLine
+        ? raisedLastLineDescent(body, letter, dropCap, template, fontSizePt, raised.size / 2, config.spacingPt) : 0;
+      const trailingLeading = Math.max(0, line - singleLine - naturalDescent);
+      // The proportional rule multiplies the enlarged glyph's line box.
+      // A minimum lets Word fit its ink. Word consumes that minimum above
+      // the last baseline, so retain the body's extra leading after it.
+      spacing = {
+        ...spacing,
+        ...(trailingLeading ? { after: (spacing?.after ?? 0) + trailingLeading } : {}),
+        line,
+        lineRule: LineRuleType.AT_LEAST,
+      };
+    }
+    markOpening(body, dropCap.opening, treatment);
+    return [new Paragraph({
+      ...options,
+      spacing,
+      indent: { ...options.indent, firstLine: 0 },
+      children: readRuns(body, {}, raised),
+    })];
+  }
+  const { leading, glyph } = extractDropCap(body, letter);
+  if (!body.textContent?.trim()) return null;
+  const bodyRuns = readRuns(body);
+  if (!bodyRuns.length) return null;
+
+  const holder = createSpan();
+  holder.appendChild(leading);
+  const leadingRuns = readRuns(holder, { font: dropCap.font });
+  holder.replaceChildren(glyph);
+  const lineHeightPt = fontSizePt * leadingRatio;
+  // Word places the cap relative to the next paragraph. The glyph's size
+  // approximates its cap height from the body's baseline interval.
+  const size = Math.round(2 * (fontSizePt + (treatment.lines - 1) * lineHeightPt / 0.72));
+  const vertical = dropCapVerticalLayout(holder, dropCap.font, size, lineHeightPt * treatment.lines);
+  const frame: IFrameOptions = {
+    type: "absolute",
+    position: { x: 0, y: 0 },
+    width: 0,
+    height: 0,
+    anchor: { horizontal: FrameAnchorType.TEXT, vertical: FrameAnchorType.TEXT },
+    wrap: FrameWrap.AROUND,
+    dropCap: DropCapType.DROP,
+    lines: treatment.lines,
+    space: { horizontal: Math.round(config.spacingPt * 20), vertical: 0 },
+  };
+
+  return [
+    new Paragraph({
+      frame,
+      keepNext: true,
+      // Word lays out the auto-height frame using this paragraph's line box.
+      // A proportional rule would apply the body multiplier to the large glyph.
+      spacing: { before: 0, after: 0, line: vertical.lineTwips, lineRule: LineRuleType.EXACT },
+      indent: { firstLine: 0 },
+      children: [...leadingRuns, ...readRuns(holder, {
+        font: dropCap.font, color, size,
+        position: vertical.positionPt ? `${vertical.positionPt}pt` : undefined,
+      })],
+    }),
+    new Paragraph({
+      ...options,
+      // Reserve extra ink room before this opening. The frame stays below
+      // the heading, and its height beside the body remains unchanged.
+      ...(vertical.headroomTwips ? { spacing: {
+        ...options.spacing,
+        before: (options.spacing?.before ?? 0) + vertical.headroomTwips,
+      } } : {}),
+      indent: { firstLine: 0 },
+      children: bodyRuns,
+    }),
+  ];
+}
+
 /**
  * Converts a rendered block into Word paragraphs or tables, traversing unknown containers.
  * Front-page overrides retain their existing typography; vertical placement belongs to
@@ -339,6 +594,7 @@ export function blockToParagraphs(
   images: ExportImages = new Map(),
   frontOverride: { style?: TitlePageStyle | null; isTitleLine?: boolean; manualPageBreak?: boolean } | null = null,
   listDepth = 0,
+  dropCap?: DocxDropCap,
 ): DocxBlock[] {
   if (!el || el.nodeType !== ELEMENT_NODE) return [];
   if (el.getAttribute(CSL_BIBLIOGRAPHY_ANCHOR_ATTR) !== null) return [];
@@ -425,27 +681,33 @@ export function blockToParagraphs(
       : tpl.paragraphSpacingPt != null || tpl.paragraphSpacingAfterPt != null
         ? { before: tpl.paragraphSpacingPt != null ? tpl.paragraphSpacingPt * 20 : undefined, after: tpl.paragraphSpacingAfterPt != null ? tpl.paragraphSpacingAfterPt * 20 : undefined }
         : tpl.paragraphSpacing ? { after: 200 } : undefined;
-    const paragraphs = [
+    const options: IParagraphOptions = {
+      pageBreakBefore: manualPageBreak,
+      alignment: local.alignment !== undefined ? alignmentFor({ align: local.alignment }) : frontOverride ? frontAlignment(frontOverride) : alignmentFor(tpl),
+      indent: frontOverride
+        ? frontOverride.style && (frontOverride.style.marginLeftPt != null || frontOverride.style.marginRightPt != null)
+          ? { left: frontOverride.style.marginLeftPt != null ? `${frontOverride.style.marginLeftPt}pt` : undefined, right: frontOverride.style.marginRightPt != null ? `${frontOverride.style.marginRightPt}pt` : undefined }
+          : undefined
+        : tpl.indent
+        ? { firstLine: tpl.indentPt ? `${tpl.indentPt}pt` : "1.25cm" }
+        : undefined,
+      ...(local.firstLineIndentPt !== undefined ? { indent: {
+        ...(frontOverride?.style?.marginLeftPt != null ? { left: `${frontOverride.style.marginLeftPt}pt` } : {}),
+        ...(frontOverride?.style?.marginRightPt != null ? { right: `${frontOverride.style.marginRightPt}pt` } : {}),
+        firstLine: local.firstLineIndentPt * 20,
+      } } : {}),
+      spacing: local.spacingBeforePt !== undefined || local.spacingAfterPt !== undefined ? {
+        ...baseSpacing,
+        ...(local.spacingBeforePt !== undefined ? { before: local.spacingBeforePt * 20 } : {}),
+        ...(local.spacingAfterPt !== undefined ? { after: local.spacingAfterPt * 20 } : {}),
+      } : baseSpacing,
+    };
+    const capped = dropCap && !frontOverride && !manualPageBreak
+      ? dropCapParagraphs(el as Element, dropCap, tpl, options, footnoteIdByHref, images)
+      : null;
+    const paragraphs = capped ?? [
       new Paragraph({
-        pageBreakBefore: manualPageBreak,
-        alignment: local.alignment !== undefined ? alignmentFor({ align: local.alignment }) : frontOverride ? frontAlignment(frontOverride) : alignmentFor(tpl),
-        indent: frontOverride
-          ? frontOverride.style && (frontOverride.style.marginLeftPt != null || frontOverride.style.marginRightPt != null)
-            ? { left: frontOverride.style.marginLeftPt != null ? `${frontOverride.style.marginLeftPt}pt` : undefined, right: frontOverride.style.marginRightPt != null ? `${frontOverride.style.marginRightPt}pt` : undefined }
-            : undefined
-          : tpl.indent
-          ? { firstLine: tpl.indentPt ? `${tpl.indentPt}pt` : "1.25cm" }
-          : undefined,
-        ...(local.firstLineIndentPt !== undefined ? { indent: {
-          ...(frontOverride?.style?.marginLeftPt != null ? { left: `${frontOverride.style.marginLeftPt}pt` } : {}),
-          ...(frontOverride?.style?.marginRightPt != null ? { right: `${frontOverride.style.marginRightPt}pt` } : {}),
-          firstLine: local.firstLineIndentPt * 20,
-        } } : {}),
-        spacing: local.spacingBeforePt !== undefined || local.spacingAfterPt !== undefined ? {
-          ...baseSpacing,
-          ...(local.spacingBeforePt !== undefined ? { before: local.spacingBeforePt * 20 } : {}),
-          ...(local.spacingAfterPt !== undefined ? { after: local.spacingAfterPt * 20 } : {}),
-        } : baseSpacing,
+        ...options,
         children: inlineChildren(
           el,
           footnoteIdByHref,

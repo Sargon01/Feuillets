@@ -280,7 +280,7 @@ test("pagination-engine : paginateDom et paginateDomCooperatively n'implémenten
 
 test("pagination-engine : cloneTextFragment passe par rangeForTextOffsets", () => {
   const sourceFile = readSourceFile();
-  const cloneMatch = sourceFile.match(/export function cloneTextFragment[\s\S]{0,300}/);
+  const cloneMatch = sourceFile.match(/export function cloneTextFragment\b[\s\S]*?\n}/);
   assert.ok(cloneMatch);
   // Must call rangeForTextOffsets
   assert.match(cloneMatch[0], /rangeForTextOffsets/);

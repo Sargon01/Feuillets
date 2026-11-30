@@ -98,6 +98,38 @@ test("semanticRoleMarkers : sauvegardé puis relu via loadCustomTemplates (round
   assert.equal(custom.classique.semanticRoleMarkers, "show");
 });
 
+test("Lettrines : sauvegarde du gabarit V2 et copie indépendante dans la projection historique", async () => {
+  const project = new TFolder("Projet");
+  const manuscript = new TFolder("Projet/Manuscrit");
+  manuscript.parent = project;
+  project.children = [manuscript];
+  const { vault, fileManager } = createFakeVault([project, manuscript]);
+  let cache = { frontmatter: {} };
+  let frontmatter = {};
+  fileManager.processFrontMatter = async (_file, update) => {
+    frontmatter = {};
+    update(frontmatter);
+  };
+  const app = { vault, fileManager, metadataCache: { getFileCache: (file) => file.basename === "classique" ? cache : null } };
+  const settings = { projectFolder: manuscript.path, exportTemplate: "classique" };
+  const template = normalizeLegacyTemplate(EXPORT_TEMPLATES.classique);
+  const dropCap = { enabled: true, afterH1: true, afterH2: false, lines: 4, spacingPt: 6.5, fontFamily: "Didot", colorHex: "#904040", kind: "raised", shortParagraphs: "none", dialogue: "small-caps" };
+  template.body.dropCap = dropCap;
+  await saveExportTemplateV2(app, settings, "classique", template);
+  assert.deepEqual(frontmatter.body.dropCap, dropCap);
+  assert.deepEqual((await resolveExportTemplateV2(app, settings, "classique")).body.dropCap, dropCap);
+  const projected = await resolveExportTemplate(app, settings, "classique");
+  assert.deepEqual(projected.dropCap, dropCap);
+  projected.dropCap.lines = 2;
+  assert.equal(frontmatter.body.dropCap.lines, 4);
+  const reindexed = structuredClone(frontmatter);
+  reindexed.body.dropCap.lines = 5;
+  cache = { frontmatter: reindexed };
+  assert.equal((await resolveExportTemplateV2(app, settings, "classique")).body.dropCap.lines, 5);
+  const duplicate = await duplicateExportTemplate(app, settings);
+  assert.deepEqual((await resolveExportTemplateV2(app, settings, duplicate.key)).body.dropCap, { ...dropCap, lines: 5 });
+});
+
 /* ---------------------- couleur du corps / titres, soulignement ---------- */
 
 test("body.colorHex / heading.colorHex / heading.underline : sauvegardés puis relus à l'identique (V2 et projection legacy)", async () => {

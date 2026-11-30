@@ -3,6 +3,7 @@ import {
   resolveExportTemplateV2,
   saveExportTemplateV2,
 } from "../services/export-templates-custom.js";
+import { normalizeDropCap } from "../services/export-template-v2.js";
 
 import { Setting, setIcon } from "obsidian";
 import type { App } from "obsidian";
@@ -917,11 +918,17 @@ export class LayoutEditor {
    * `feuillets-setting-compact` (label | contrôle en ligne sous le sidebar
    * embedded) UNIQUEMENT pour les réglages courts qui la méritent : jamais
    * automatique, jamais sur un autre Setting. */
-  private numberField(insp: HTMLElement, name: string, value: () => number, set: (value: number) => void, compact = false): void {
+  private numberField(insp: HTMLElement, name: string, value: () => number, set: (value: number) => void, compact = false, bounds?: { min: number; max: number; step: string }): void {
     const setting = new Setting(insp).setName(name);
     if (compact) setting.setClass("feuillets-setting-compact");
     setting.addText((control) => {
       control.inputEl.type = "number";
+      if (bounds) {
+        control.inputEl.min = String(bounds.min);
+        control.inputEl.max = String(bounds.max);
+        control.inputEl.step = bounds.step;
+        control.inputEl.addEventListener("blur", () => { control.setValue(String(value())); });
+      }
       control.setValue(String(value())).onChange(async (raw) => {
         const next = Number.parseFloat(raw);
         if (!Number.isFinite(next)) return;
@@ -949,11 +956,11 @@ export class LayoutEditor {
 
   /** Champ texte — même drapeau `compact` que numberField, pour les seuls
    * libellés courts désignés (Police, …). */
-  private textField(insp: HTMLElement, name: string, value: () => string, set: (value: string) => void, compact = false): void {
+  private textField(insp: HTMLElement, name: string, value: () => string, set: (value: string) => void, compact = false, placeholder = ""): void {
     const setting = new Setting(insp).setName(name);
     if (compact) setting.setClass("feuillets-setting-compact");
     setting.addText((control) =>
-      control.setValue(value()).onChange(async (next) => { set(next); await this.saveTemplate(); })
+      control.setPlaceholder(placeholder).setValue(value()).onChange(async (next) => { set(next); await this.saveTemplate(); })
     );
   }
 
@@ -1086,6 +1093,65 @@ export class LayoutEditor {
     this.numberField(insp, t("modal.layout.firstLineIndentPt"), () => body.firstLineIndentPt, (v) => body.firstLineIndentPt = Math.max(0, v));
     this.numberField(insp, t("modal.layout.spacingBeforePt"), () => body.paragraphSpacingBeforePt, (v) => body.paragraphSpacingBeforePt = Math.max(0, v), true);
     this.numberField(insp, t("modal.layout.spacingAfterPt"), () => body.paragraphSpacingAfterPt, (v) => body.paragraphSpacingAfterPt = Math.max(0, v), true);
+    this.renderDropCaps(insp);
+  }
+
+  private renderDropCaps(insp: HTMLElement): void {
+    const body = this.template.body;
+    const config = () => body.dropCap ?? normalizeDropCap();
+    const update = (values: Partial<TemplateDropCap>) => { body.dropCap = normalizeDropCap({ ...config(), ...values }); };
+    const section = insp.createDiv({ cls: "feuillets-layout-section" });
+    const enabled = new Setting(section).setName(t("modal.layout.dropCaps")).setDesc(t("modal.layout.dropCapsDesc"));
+    const fields = section.createDiv();
+    const choice = <Key extends "kind" | "shortParagraphs" | "dialogue">(
+      key: Key,
+      label: string,
+      value: NonNullable<TemplateDropCap[Key]>,
+      options: Record<NonNullable<TemplateDropCap[Key]>, string>,
+    ) => {
+      const setting = new Setting(fields).setName(label);
+      setting.setClass(key === "kind" ? "feuillets-setting-compact" : "feuillets-layout-drop-cap-policy");
+      setting.addDropdown((control) =>
+        control.addOptions(options).setValue(value).onChange(async (selected) => {
+          update({ [key]: selected });
+          if (key === "kind") renderFields();
+          await this.saveTemplate();
+        }));
+    };
+    const renderFields = () => {
+      fields.empty();
+      if (!config().enabled) return;
+      choice("kind", t("modal.layout.dropCapType"), config().kind ?? "drop", {
+        drop: t("modal.layout.dropCapDropped"), raised: t("modal.layout.dropCapRaised"),
+      });
+      if (config().kind !== "raised") {
+        choice("shortParagraphs", t("modal.layout.dropCapShort"), config().shortParagraphs ?? "auto", {
+          auto: t("modal.layout.dropCapAuto"), raised: t("modal.layout.dropCapRaised"),
+          "small-caps": t("modal.layout.dropCapSmallCaps"), none: t("modal.layout.dropCapNone"),
+        });
+      }
+      choice("dialogue", t("modal.layout.dropCapDialogue"), config().dialogue ?? "small-caps", {
+        "small-caps": t("modal.layout.dropCapSmallCaps"), none: t("modal.layout.dropCapNone"),
+      });
+      for (const [key, label] of [["afterH1", "modal.layout.dropCapAfterH1"], ["afterH2", "modal.layout.dropCapAfterH2"]] as const) {
+        new Setting(fields).setName(t(label)).addToggle((control) => control.setValue(config()[key]).onChange(async (value) => {
+          update({ [key]: value });
+          await this.saveTemplate();
+        }));
+      }
+      if (config().kind !== "raised") {
+        this.numberField(fields, t("modal.layout.dropCapLines"), () => config().lines, (lines) => update({ lines }), true, { min: 2, max: 5, step: "1" });
+      }
+      this.textField(fields, t("modal.layout.font"), () => config().fontFamily ?? "", (fontFamily) => update({ fontFamily }), true, t("modal.layout.dropCapInherit"));
+      this.colorField(fields, t("modal.layout.textColor"), () => config().colorHex, () => body.colorHex || "#000000", (colorHex) => update({ colorHex }));
+      this.numberField(fields, t("modal.layout.dropCapSpacingPt"), () => config().spacingPt, (spacingPt) => update({ spacingPt }), true, { min: 0, max: 36, step: "any" });
+    };
+    enabled.addToggle((control) => control.setValue(config().enabled).onChange(async (value) => {
+      update({ enabled: value });
+      renderFields();
+      await this.saveTemplate();
+    }));
+    renderFields();
   }
 
   private renderBodyOptionsInspector(insp: HTMLElement): void {

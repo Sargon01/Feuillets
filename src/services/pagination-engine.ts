@@ -1,3 +1,8 @@
+import {
+  DROP_CAP_CLASS, OPENING_END_ATTR, createDropCapSelector, dropCapTextRange,
+  markOpening, measureOpeningLines, needsOpeningMeasurement, openingTreatment,
+} from "./export-drop-caps.js";
+
 /**
  * Pagination based on the browser's own layout.  This module deliberately
  * knows nothing about PDF printing or PreviewView: it composes clones in a
@@ -19,6 +24,7 @@ export type PaginationGeometry = {
   css?: string;
   columnCount?: number;
   columnGapPt?: number;
+  dropCap?: TemplateDropCap;
   /** Politique explicite par niveau ; l'absence conserve le comportement legacy. */
   headingPageBreaks?: Partial<Record<"h1" | "h2" | "h3" | "h4" | "h5" | "h6", boolean>>;
   reservedBottomAreaProvider?: PaginationReservedBottomAreaProvider;
@@ -126,7 +132,34 @@ export function cloneTextFragment(source: Element, start: number, end: number): 
   const range = rangeForTextOffsets(source, start, end);
   if (!range) return null;
   const fragment = source.cloneNode(false) as Element;
-  fragment.appendChild(range.cloneContents());
+  let contents: Node;
+  if (source.hasAttribute(OPENING_END_ATTR) || source.classList.contains(DROP_CAP_CLASS)) {
+    const nodes = textNodes(source);
+    const first = range.startContainer as Text;
+    const last = nodes[nodes.length - 1];
+    if (start === 0) range.setStart(source, 0);
+    else if (range.startOffset === first.length) {
+      const next = nodes.slice(nodes.indexOf(first) + 1).find((node) => node.length > 0);
+      if (next) range.setStart(next, 0);
+    }
+    if (range.endContainer === last && range.endOffset === last.length) range.setEnd(source, source.childNodes.length);
+    contents = range.cloneContents();
+    // Range omits the common ancestor itself, for example the <em> around
+    // an entire paragraph. Retain its inline context on interior fragments.
+    let parent = range.commonAncestorContainer;
+    if (parent.nodeType === Node.TEXT_NODE) parent = parent.parentNode!;
+    while (parent !== source) {
+      const wrapper = parent.cloneNode(false);
+      wrapper.appendChild(contents);
+      contents = wrapper;
+      parent = parent.parentNode!;
+    }
+    if (start > 0) {
+      fragment.classList.remove(DROP_CAP_CLASS);
+      fragment.removeAttribute(OPENING_END_ATTR);
+    }
+  } else contents = range.cloneContents();
+  fragment.appendChild(contents);
   return fragment;
 }
 
@@ -290,6 +323,55 @@ function styleComposition(content: HTMLElement, geometry: PaginationGeometry) {
   applyCss(content, props);
 }
 
+/** Use the same stylesheet and column width as the pagination. Only opening
+ * paragraphs are probed and the cooperative path can yield between probes. */
+function* composeOpenings(nodes: Element[], geometry: PaginationGeometry, root: HTMLElement | ShadowRoot, config: TemplateDropCap) {
+  const select = createDropCapSelector(config);
+  const columnCount = Math.max(1, Math.round(geometry.columnCount ?? 1));
+  const gapPx = Math.max(0, geometry.columnGapPt ?? 0) * 4 / 3;
+  const widthPx = (geometry.widthPx - (columnCount - 1) * gapPx) / columnCount;
+  const probe = createDiv({ cls: "pagination-engine-page-content" });
+  styleComposition(probe, { ...geometry, widthPx, columnCount: 1 });
+  applyCss(probe, { height: "auto" });
+  root.appendChild(probe);
+  try {
+    for (let index = 0; index < nodes.length; index++) {
+      const source = nodes[index];
+      const opening = select(source);
+      if (!opening || !dropCapTextRange(source, opening)) continue;
+      let lineCount = config.lines;
+      if (needsOpeningMeasurement(source, config)) {
+        const ordinary = source.cloneNode(true) as Element;
+        probe.replaceChildren(ordinary);
+        lineCount = measureOpeningLines(ordinary, config.lines).length;
+        yield;
+      }
+      let treatment = openingTreatment(source, config, lineCount);
+      while (treatment) {
+        const candidate = source.cloneNode(true) as Element;
+        markOpening(candidate, opening, treatment);
+        if (treatment.kind === "drop" && (config.shortParagraphs ?? "auto") === "auto") {
+          probe.replaceChildren(candidate);
+          const lines = measureOpeningLines(candidate, treatment.lines + 1, opening.end);
+          const last = lines[lines.length - 1] ?? 0;
+          // Avoid leaving a sliver of text beside the bottom of the cap.
+          const balanced = lines.length > treatment.lines ||
+            (lines.length === treatment.lines && last >= Math.max(...lines) / 5);
+          yield;
+          if (!balanced) {
+            treatment = openingTreatment(source, config, treatment.lines - 1);
+            continue;
+          }
+        }
+        nodes[index] = candidate;
+        break;
+      }
+    }
+  } finally {
+    probe.remove();
+  }
+}
+
 function overflows(content: HTMLElement): boolean {
   return content.scrollHeight > content.clientHeight || content.scrollWidth > content.clientWidth;
 }
@@ -430,6 +512,7 @@ function* paginateDomSteps(nodes: Element[], geometry: PaginationGeometry): Gene
 
   try {
     const pending = [...nodes];
+    if (geometry.dropCap?.enabled) yield* composeOpenings(pending, geometry, root, geometry.dropCap);
     while (pending.length) {
       const original = pending.shift();
       if (!original) break;
@@ -524,6 +607,7 @@ function* paginateDomSteps(nodes: Element[], geometry: PaginationGeometry): Gene
       // Only the new local alignment class overrides the historical geometry.
       // Cloned fragments keep this class and their pre-measurement inline style.
       const paragraphAlignment = source.getAttribute("class")?.match(/(?:^|\s)feuillets-paragraph-alignment-(left|center|right|justify)(?:\s|$)/u)?.[1] ?? geometry.textAlign;
+      let openingEnd = Number(source.getAttribute(OPENING_END_ATTR));
       let start = 0;
       while (start < total) {
         // The complete remaining paragraph is the first and authoritative
@@ -548,6 +632,7 @@ function* paginateDomSteps(nodes: Element[], geometry: PaginationGeometry): Gene
         const prefixEnds = wordPrefixEnds(source.textContent?.slice(start) || "");
         for (let index = prefixEnds.length - 1; index >= 0; index--) {
           const end = start + prefixEnds[index];
+          if (end < openingEnd) break;
           const prefix = cloneTextFragment(source, start, end);
           if (!prefix) continue;
           applyFragmentPresentation(prefix, start > 0, true, paragraphAlignment);
@@ -566,6 +651,13 @@ function* paginateDomSteps(nodes: Element[], geometry: PaginationGeometry): Gene
           if (page.nodes.length) {
             // No complete word fits in the remaining space: retry unchanged.
             nextPage();
+            continue;
+          }
+          if (start === 0 && openingEnd) {
+            // A cap that cannot fit even on a fresh page must not cause
+            // clipping in very narrow columns or small custom text areas.
+            source.classList.remove(DROP_CAP_CLASS);
+            openingEnd = 0;
             continue;
           }
           // Even the first word exceeds an empty page. Keep the remaining

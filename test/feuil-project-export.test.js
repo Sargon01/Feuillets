@@ -5,6 +5,7 @@ import { buildFeuilProjectExportPlan, FeuilProjectExportError } from "../src/ser
 import { createFeuilProjectPackage } from "../src/services/feuil-project-package.js";
 import { buildFeuilProjectImportPlan } from "../src/services/feuil-project-import-plan.js";
 import { normalizeSheetFilters } from "../src/services/sheet-filters.js";
+import { createDefaultExportTemplateV2, normalizeDropCap } from "../src/services/export-template-v2.js";
 
 function folder(path, children = []) {
   const value = new TFolder(path); value.children = children;
@@ -66,6 +67,23 @@ test("un paquet .feuil préserve les critères actifs et nommés, indépendammen
   const exported = await buildFeuilProjectExportPlan(app, settings, "3.9.0", "p", "2026-11-29T00:00:00Z");
   const plan = await buildFeuilProjectImportPlan(await createFeuilProjectPackage(exported.manifest, exported.files, exported.directories));
   assert.deepEqual(plan.manifest.project.meta.sheetFilters, filters);
+});
+
+test("un aller-retour .feuil préserve le fichier de gabarit et les lettrines du gabarit éditorial autonome", async () => {
+  const { app, settings, project } = fixture();
+  const dropCap = normalizeDropCap({ enabled: true, kind: "raised", shortParagraphs: "none", dialogue: "none", lines: 5 });
+  const template = createDefaultExportTemplateV2();
+  template.body.dropCap = dropCap;
+  const layout = new TextEncoder().encode(`---\nversion: 2\nbody:\n  dropCap: ${JSON.stringify(dropCap)}\n---\n`);
+  const resources = folder("Projet/Resources", [folder("Projet/Resources/Layouts", [file("Projet/Resources/Layouts/roman.md", layout)])]);
+  resources.parent = project;
+  project.children.push(resources);
+  delete settings.projectMeta[settings.projectFolder].researchFolderLinks;
+  settings.editorialDocuments = { "Projet/Manuscrit/01.md": { template } };
+  const exported = await buildFeuilProjectExportPlan(app, settings, "3.9.0", "p", "2026-11-29T00:00:00Z");
+  const imported = await buildFeuilProjectImportPlan(await createFeuilProjectPackage(exported.manifest, exported.files, exported.directories));
+  assert.deepEqual(imported.manifest.project.editorial.documents["Manuscrit/01.md"].template.body.dropCap, dropCap);
+  assert.deepEqual(imported.project.files["Resources/Layouts/roman.md"], layout);
 });
 
 test("refuse un binder externe, projet absent et racine de coffre", async () => {

@@ -87,6 +87,20 @@ Controls that do not apply are hidden, such as gutter with one column or header 
 
 Preview and exports share the same template model. You can use built-ins, create/duplicate templates, rename/delete custom templates, import Ulysses styles, or import Word `.docx`/`.dotx` templates for representable properties.
 
+### Drop caps
+
+In **Layout → Body text → Paragraphs**, turn on **Drop caps** and choose H1, H2 or both. A **dropped** initial spans 2 to 5 lines. A **raised** initial sits on the first line’s baseline and extends above it. Its size follows the body font size and line spacing.
+
+For **short paragraphs**, **Automatic** reduces the drop height to the available lines or uses a raised initial for a single-line paragraph. You can also choose **Raised**, **Small caps** or **No drop cap**. **Dialogue openings** marked by an em dash or en dash use small caps by default. Small caps style the first three words and keep the initial capital and dash at their usual size. Openings with quotation marks alone follow the regular prose settings.
+
+The initial inherits the body font and color. Clear the Font field or reset the color to restore inheritance. The enlarged letter can have 0 to 36 pt of horizontal spacing. Applying an opening treatment removes the first-line indent for that paragraph. **No drop cap** retains the usual indent. V2 templates retain these settings when duplicated or transferred as a template file. A .feuil exchange also carries independent editorial document templates.
+
+A run of headings that includes a selected level gives the first prose paragraph a single drop cap. This applies to Markdown headings and headings generated during composition. Subheadings and blank paragraphs leave the drop cap pending. A scene divider or manual page break ends that sequence. A selected heading after a break can start a new one.
+
+Front matter, lists, tables, blockquotes, captions, generated bibliographies, footnotes and technical blocks use their normal text size. Opening quotes and dialogue dashes keep their reading size. Latin, Greek and Cyrillic initials support drop caps, including combining accents. Right-to-left and other writing systems keep their usual typesetting. If an opening cannot fit with its drop cap on an empty page, Preview and PDF typeset the paragraph at normal size.
+
+Opening treatments appear in **Preview**, **PDF** and **DOCX**. Preview and PDF measure lines within the template’s column. DOCX estimates the line count using the font, first-line indent and column width in the Word document. A paragraph close to a line boundary can receive a different treatment in Word. DOCX uses a native frame for a dropped initial, a larger baseline-aligned character for a raised initial, and Word’s Small Caps run property. Word and Ulysses style imports leave the setting off. EPUB, ODT and Markdown export the complete text. Source Markdown sheets stay intact.
+
 ## Scope
 
 Composition can target one sheet, a folder and descendants, a file/folder selection, or the whole project. Descendants are deduplicated when both a parent folder and child are selected.

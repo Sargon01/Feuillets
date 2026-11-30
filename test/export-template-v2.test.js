@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BUILTIN_TEMPLATE_CATALOG, EXPORT_TEMPLATES } from "../src/utils/export-templates.js";
-import { createDefaultExportTemplateV2, normalizeLegacyTemplate, normalizeV2Template, shouldGenerateGenericTitlePage } from "../src/services/export-template-v2.js";
+import { createDefaultExportTemplateV2, normalizeDropCap, normalizeLegacyTemplate, normalizeV2Template, shouldGenerateGenericTitlePage } from "../src/services/export-template-v2.js";
+import { dropCapOpening } from "../src/services/export-drop-caps.js";
+import { asEditorialTemplate } from "../src/services/editorial-document.js";
 
 test("shouldGenerateGenericTitlePage : respecte le profil explicite et la page Front", () => {
   assert.equal(shouldGenerateGenericTitlePage("document", false), false);
@@ -26,6 +28,34 @@ test("createDefaultExportTemplateV2 : produit le gabarit document neutre complet
     firstLineIndentPt: 0, paragraphSpacingBeforePt: 0, paragraphSpacingAfterPt: 0, hyphenation: false,
   });
   assert.deepEqual(result.headings, { h1: {}, h2: {}, h3: {}, h4: {}, h5: {}, h6: {} });
+});
+
+test("Lettrines V2 : normalisation facultative, bornes et héritage", () => {
+  const template = createDefaultExportTemplateV2();
+  assert.equal(template.body.dropCap, undefined);
+  const defaults = { kind: "drop", shortParagraphs: "auto", dialogue: "small-caps" };
+  assert.deepEqual(normalizeDropCap(), { enabled: false, afterH1: true, afterH2: true, lines: 3, spacingPt: 4, ...defaults });
+  template.body.dropCap = { enabled: true, afterH1: false, lines: 7, spacingPt: -1, fontFamily: " 'Hoefler Text', serif ", colorHex: "#A3f" };
+  const expected = { enabled: true, afterH1: false, afterH2: true, lines: 5, spacingPt: 0, fontFamily: "'Hoefler Text', serif", colorHex: "#aa33ff", ...defaults };
+  assert.deepEqual(normalizeV2Template(template).body.dropCap, expected);
+  assert.deepEqual(asEditorialTemplate(template).body.dropCap, expected);
+  assert.equal(template.body.dropCap.lines, 7);
+  assert.deepEqual(normalizeDropCap({ enabled: "true", lines: 1.1, spacingPt: 40, fontFamily: "Georgia; color: red", colorHex: "blue", kind: "bad", shortParagraphs: "bad", dialogue: "bad" }),
+    { enabled: false, afterH1: true, afterH2: true, lines: 2, spacingPt: 36, ...defaults });
+  const adaptive = { ...expected, kind: "raised", shortParagraphs: "small-caps", dialogue: "none" };
+  assert.deepEqual(normalizeDropCap(adaptive), adaptive);
+});
+
+test("Lettrines : sélection d’une lettre complète après la ponctuation", () => {
+  for (const [text, expected] of [
+    ["« Écoute", "É"], ["— À demain", "À"], ["Œillade", "Œ"], ["  „Жизнь", "Ж"], ["Άνοιξη", "Ά"],
+  ]) {
+    const opening = dropCapOpening(text);
+    assert.equal(text.slice(opening.start, opening.end), expected);
+  }
+  for (const text of ["— …", "3 chats", "☀ Soleil", "مرحبا", "שלום", "文字"]) {
+    assert.equal(dropCapOpening(text), null);
+  }
 });
 
 test("documentSimple : expose sa définition documentaire complète", () => {

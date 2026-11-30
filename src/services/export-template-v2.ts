@@ -55,6 +55,26 @@ function normalizedSemanticRoleMarkers(value: string | undefined): "legacy" | "s
 
 const HEADING_LEVELS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
 
+export function normalizeDropCap(value: Partial<TemplateDropCap> = {}): TemplateDropCap {
+  const fontFamily = typeof value.fontFamily === "string" ? value.fontFamily.trim() : "";
+  const color = typeof value.colorHex === "string" ? value.colorHex.trim() : "";
+  const colorHex = /^#[\da-f]{6}$/iu.test(color) ? color
+    : /^#[\da-f]{3}$/iu.test(color) ? "#" + [...color.slice(1)].map((digit) => digit.repeat(2)).join("") : "";
+  return {
+    enabled: value.enabled === true,
+    afterH1: value.afterH1 !== false,
+    afterH2: value.afterH2 !== false,
+    lines: Number.isFinite(value.lines) ? Math.max(2, Math.min(5, Math.round(value.lines!))) : 3,
+    spacingPt: Number.isFinite(value.spacingPt) ? Math.max(0, Math.min(36, value.spacingPt!)) : 4,
+    kind: value.kind === "raised" ? "raised" : "drop",
+    shortParagraphs: value.shortParagraphs === "raised" || value.shortParagraphs === "small-caps" || value.shortParagraphs === "none"
+      ? value.shortParagraphs : "auto",
+    dialogue: value.dialogue === "none" ? "none" : "small-caps",
+    ...(/^(?:[\p{L}\p{M}\p{N}_ -]+|"[^"\\;{}<>\r\n]+"|'[^'\\;{}<>\r\n]+')(?: *, *(?:[\p{L}\p{M}\p{N}_ -]+|"[^"\\;{}<>\r\n]+"|'[^'\\;{}<>\r\n]+'))*$/u.test(fontFamily) ? { fontFamily } : {}),
+    ...(colorHex ? { colorHex: colorHex.toLowerCase() } : {}),
+  };
+}
+
 function cloneStyle(style: HeadingStyle | HeadingStyleV2 | undefined): HeadingStyleV2 {
   if (!style) return {};
   const { align, ...rest } = style;
@@ -115,6 +135,7 @@ export function normalizeV2Template(tpl: ExportTemplateV2): ExportTemplateV2 {
       paragraphSpacingAfterPt: body.paragraphSpacingAfterPt ?? 0,
       hyphenation: !!body.hyphenation,
       ...(body.colorHex ? { colorHex: body.colorHex } : {}),
+      ...(body.dropCap && typeof body.dropCap === "object" && !Array.isArray(body.dropCap) ? { dropCap: normalizeDropCap(body.dropCap) } : {}),
     },
     headings: Object.fromEntries(HEADING_LEVELS.map((level) => [level, applyGeneralHeadingFont(cloneStyle(suppliedHeadings[level]), legacyHeadingFont)])) as ExportTemplateV2["headings"],
     blockquote: tpl.blockquote ? { ...tpl.blockquote } : {},
@@ -210,6 +231,7 @@ export function normalizeLegacyTemplate(
       paragraphSpacingAfterPt: tpl.paragraphSpacingAfterPt ?? (tpl.paragraphSpacing ? fontSizePt : 0),
       hyphenation: !!tpl.hyphenation,
       ...(tpl.colorHex ? { colorHex: tpl.colorHex } : {}),
+      ...(tpl.dropCap ? { dropCap: tpl.dropCap } : {}),
     },
     headings: normalizedHeadings(tpl),
     blockquote: tpl.blockquote ? { ...tpl.blockquote } : {},

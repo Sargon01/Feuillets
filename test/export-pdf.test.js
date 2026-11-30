@@ -353,10 +353,18 @@ test("paginateManuscript : une surcharge de marges adapte la mesure et la page s
 test("paginateManuscript : transmet les deux colonnes et la gouttière à la mesure puis à la page PDF finale", () => {
   const dom = installDom();
   try {
+    const create = globalThis.createDiv;
+    const measured = [];
+    globalThis.createDiv = (...args) => {
+      const div = create(...args);
+      measured.push(div);
+      return div;
+    };
     const container = element("div");
     container.appendChild(element("p", "Corps", 100));
     const result = paginateManuscript(container, [], {}, { ...template, columns: { count: 2, gutterPt: 18 } });
-    assert.match(paginateManuscript.toString(), /columnCount,\s*columnGapPt/);
+    const page = measured.find((div) => div.classList.contains("pagination-engine-page-content"));
+    assert.match(page?.getAttribute("style") ?? "", /column-count:2;column-gap:18pt;column-fill:auto/);
     assert.match(result.pagesHtml, /class="pdf-page-content" style="height: 100%; overflow: hidden; column-count: 2; column-gap: 18pt; column-fill: auto;"/);
   } finally { dom.restore(); }
 });

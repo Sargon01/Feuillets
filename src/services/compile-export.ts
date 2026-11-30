@@ -84,7 +84,7 @@ export const SUPPORTED_EXPORT_FORMATS: ExportFormat[] = ["epub", "docx", "odt", 
 /** @typedef {{ filPlaceholders: Record<string, string>; filOrigins: Record<string, string>; filResolved: string[] }} NarrativeThreadState */
 
 /** @typedef {{ name: string; fileName: string; folderTitles: boolean; chapterTitles: boolean; sceneTitles: boolean; separator: string; [key: string]: unknown }} PresetConfig */
-type CompileSegment = { path: string | null; text: string; renderText?: string; frontType: string | null; generatedType?: GeneratedContentsKind; sourceTitle?: string | null; sourceSubtitle?: string | null; startsWithGeneratedTitle?: boolean; structuralType?: "part"; sceneBreakBefore?: boolean; titleBlockCount?: number; sourceContent?: string; crossReferenceReplacements?: readonly CrossReferenceReplacement[] };
+type CompileSegment = { path: string | null; text: string; renderText?: string; frontType: string | null; generatedType?: GeneratedContentsKind; dropCapExcluded?: boolean; sourceTitle?: string | null; sourceSubtitle?: string | null; startsWithGeneratedTitle?: boolean; structuralType?: "part"; sceneBreakBefore?: boolean; titleBlockCount?: number; sourceContent?: string; crossReferenceReplacements?: readonly CrossReferenceReplacement[] };
 /** @typedef {{ outPath: string; manuscript: string; segments: CompileSegment[]; compiledFilePaths: readonly string[] }} CompileResult */
 /** @typedef {{ markdown: string; title: string; author: string; sourcePath: string; segments?: CompileSegment[] }} ExportContext */
 
@@ -94,6 +94,7 @@ type NativeExportSegment = {
   renderText?: string;
   frontType?: string;
   generatedType?: GeneratedContentsKind;
+  dropCapExcluded?: boolean;
   sourceTitle?: string | null;
   sourceSubtitle?: string | null;
   startsWithGeneratedTitle?: boolean;
@@ -972,7 +973,7 @@ export async function compile(
       const tablesText = generateTableOfIllustrations(tocSourceSegments, opLocale);
       if (tablesText) {
         parts.splice(insertIndex, 0, tablesText);
-        segments.splice(insertIndex, 0, { path: null, text: tablesText, frontType: null });
+        segments.splice(insertIndex, 0, { path: null, text: tablesText, frontType: null, dropCapExcluded: true });
         insertIndex++; // Décaler l'index
       }
     }
@@ -988,7 +989,7 @@ export async function compile(
         const heading = t("export.pandoc.bibliographyHeading");
         const bibliographyText = `# ${heading}\n\n::: {#refs}\n:::\n`;
         parts.push(bibliographyText);
-        segments.push({ path: null, text: bibliographyText, frontType: null });
+        segments.push({ path: null, text: bibliographyText, frontType: null, dropCapExcluded: true });
       } else if (options?.bibliographyMode === "csl") {
         parts.push(CSL_BIBLIOGRAPHY_ANCHOR_MARKDOWN);
         segments.push({ path: null, text: CSL_BIBLIOGRAPHY_ANCHOR_MARKDOWN, frontType: null });
@@ -1037,7 +1038,7 @@ export async function compile(
         const bibliographyText = generateBibliography(allBibliographyEntries, opLocale);
         if (bibliographyText) {
           parts.push(bibliographyText);
-          segments.push({ path: null, text: bibliographyText, frontType: null });
+          segments.push({ path: null, text: bibliographyText, frontType: null, dropCapExcluded: true });
         }
       }
     }
@@ -1780,9 +1781,18 @@ export async function prepareNativeExport(
     : segmentFile?.path && app.vault.getAbstractFileByPath(normalizePath(segmentFile.path)) instanceof TFile
       ? normalizePath(segmentFile.path)
       : folder.path;
-  const segments: NativeExportSegment[] = result.segments.map(({ path, text, renderText, frontType, generatedType, sourceTitle, sourceSubtitle, startsWithGeneratedTitle, structuralType, sceneBreakBefore }) =>
-    frontType === null ? { path, text, ...(renderText !== undefined ? { renderText } : {}), ...(generatedType ? { generatedType } : {}), ...(sourceTitle ? { sourceTitle } : {}), ...(sourceSubtitle ? { sourceSubtitle } : {}), ...(startsWithGeneratedTitle ? { startsWithGeneratedTitle } : {}), ...(structuralType ? { structuralType } : {}), ...(sceneBreakBefore ? { sceneBreakBefore } : {}) } : { path, text, frontType, ...(renderText !== undefined ? { renderText } : {}), ...(generatedType ? { generatedType } : {}), ...(sourceTitle ? { sourceTitle } : {}), ...(sourceSubtitle ? { sourceSubtitle } : {}), ...(startsWithGeneratedTitle ? { startsWithGeneratedTitle } : {}), ...(structuralType ? { structuralType } : {}), ...(sceneBreakBefore ? { sceneBreakBefore } : {}) }
-  );
+  const segments: NativeExportSegment[] = result.segments.map(({ path, text, renderText, frontType, generatedType, dropCapExcluded, sourceTitle, sourceSubtitle, startsWithGeneratedTitle, structuralType, sceneBreakBefore }) => ({
+    path, text,
+    ...(frontType ? { frontType } : {}),
+    ...(renderText !== undefined ? { renderText } : {}),
+    ...(generatedType ? { generatedType } : {}),
+    ...(dropCapExcluded ? { dropCapExcluded } : {}),
+    ...(sourceTitle ? { sourceTitle } : {}),
+    ...(sourceSubtitle ? { sourceSubtitle } : {}),
+    ...(startsWithGeneratedTitle ? { startsWithGeneratedTitle } : {}),
+    ...(structuralType ? { structuralType } : {}),
+    ...(sceneBreakBefore ? { sceneBreakBefore } : {}),
+  }));
   // Resolve media before sources share one render context; a null collector keeps vault paths.
   for (const segment of segments) {
     if (!segment.path) continue;

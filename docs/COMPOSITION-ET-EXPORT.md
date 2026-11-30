@@ -108,6 +108,20 @@ L’Aperçu et les exports partagent le même modèle de gabarit. Vous pouvez :
 - importer un style Ulysses ;
 - importer un modèle Word `.docx` ou `.dotx` pour les propriétés représentables.
 
+### Lettrines
+
+Dans **Mise en page → Corps de texte → Paragraphes**, activez **Lettrines** et choisissez H1, H2 ou les deux. Une lettrine **tombante** occupe de 2 à 5 lignes. Une lettrine **montante** repose sur la ligne de base de la première ligne et grandit au-dessus d’elle. Sa taille est calculée à partir du corps et de son interligne.
+
+Pour les **paragraphes courts**, l’**adaptation automatique** réduit la hauteur tombante aux lignes disponibles ou utilise une montante si le paragraphe tient sur une seule ligne. Vous pouvez aussi choisir **Montante**, **Petites capitales** ou **Aucune lettrine**. Pour les **ouvertures dialoguées** au tiret cadratin ou demi-cadratin, les petites capitales sont proposées par défaut. Elles portent sur les trois premiers mots, en conservant la capitale initiale et le tiret à leur taille habituelle. Les guillemets seuls suivent le traitement de la prose ordinaire.
+
+La police et la couleur de la lettrine héritent du corps. Videz le champ Police ou réinitialisez la couleur pour retrouver cet héritage. L’espacement horizontal de la lettre agrandie va de 0 à 36 pt. Tout traitement appliqué supprime l’alinéa de l’ouverture. **Aucune lettrine** conserve l’alinéa habituel. Les gabarits V2 conservent ces réglages lors d’une duplication ou d’un transfert de leur fichier. Les échanges .feuil incluent également les gabarits indépendants des documents éditoriaux.
+
+Une suite de titres comprenant un niveau sélectionné donne une seule lettrine au premier paragraphe de prose. Les titres Markdown et ceux générés par la composition suivent la même règle. Les sous-titres et les paragraphes vides laissent la lettrine en attente. Un séparateur de scène ou un saut de page manuel interrompt cette attente. Un titre sélectionné placé après un saut peut à nouveau ouvrir une section.
+
+Les pages liminaires, listes, tableaux, citations en bloc, légendes, bibliographies générées, notes et blocs techniques restent en corps normal. Les guillemets et tirets de dialogue restent à leur taille de lecture. Les initiales latines, grecques et cyrilliques, y compris les accents combinés, peuvent former une lettrine. Les écritures de droite à gauche et les autres systèmes d’écriture gardent leur composition habituelle. Si l’ouverture ne tient pas avec la lettrine dans une page vide, l’Aperçu et le PDF composent le paragraphe à sa taille normale.
+
+Les lettrines sont disponibles dans l’**Aperçu**, le **PDF** et le **DOCX**. L’Aperçu et le PDF mesurent les lignes dans la colonne du gabarit. Le DOCX estime leur nombre à partir de la police, de l’alinéa et de la largeur des colonnes du document Word. Un paragraphe proche d’une limite de ligne peut donc recevoir un traitement différent dans Word. Le DOCX emploie un cadre natif pour une tombante, un caractère agrandi sur la ligne de base pour une montante et le réglage natif « Petites capitales » pour ce traitement. Les imports de styles Word et Ulysses laissent les lettrines désactivées. EPUB, ODT et Markdown exportent le texte intégral. Les feuillets Markdown sources restent intacts.
+
 ## Portée
 
 Une composition peut viser :

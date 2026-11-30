@@ -165,6 +165,27 @@ function serializeFrontmatterWrite(app: App, path: string, task: () => Promise<v
   return next;
 }
 
+/** Expose just-written YAML while the vault indexes the file. */
+export function rememberWrittenFrontmatter(app: App, file: TFile, frontmatter: Record<string, unknown>): void {
+  for (const [key, value] of Object.entries(frontmatter)) recordPendingFrontmatterPatch(app, file, key, value, false);
+}
+
+/** Keep a just-written frontmatter replacement visible until Obsidian
+ * indexes the file again. Readers use the same pending patches as edits
+ * to individual properties. */
+export function replaceFrontmatter(app: App, file: TFile, replacement: Record<string, unknown>): Promise<void> {
+  return serializeFrontmatterWrite(app, file.path, async () => {
+    let removed: string[] = [];
+    await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+      removed = Object.keys(fm).filter((key) => !Object.prototype.hasOwnProperty.call(replacement, key));
+      for (const key of removed) delete fm[key];
+      Object.assign(fm, replacement);
+    });
+    for (const key of removed) recordPendingFrontmatterPatch(app, file, key, undefined, true);
+    rememberWrittenFrontmatter(app, file, replacement);
+  });
+}
+
 /** Frontmatter RAW d'un feuillet : exactement ce qui est physiquement dans
  * le fichier — aucune projection, aucun alias, aucun mapping de projet.
  * Copie superficielle systématique (jamais l'objet vivant de MetadataCache)

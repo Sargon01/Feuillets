@@ -438,7 +438,21 @@ declare type TitlePageStyle = {
  * frontmatter est fusionné PAR-DESSUS le modèle « classique »
  * (loadCustomTemplates) : d'où la signature d'index, et d'où le fait que
  * seuls `key` et `label` sont réellement garantis présents. */
+declare type TemplateDropCap = {
+  enabled: boolean;
+  afterH1: boolean;
+  afterH2: boolean;
+  lines: number;
+  fontFamily?: string;
+  colorHex?: string;
+  spacingPt: number;
+  kind?: "drop" | "raised";
+  shortParagraphs?: "auto" | "raised" | "small-caps" | "none";
+  dialogue?: "small-caps" | "none";
+};
+
 declare type ExportTemplate = {
+  dropCap?: TemplateDropCap;
   /** Identifiant ET nom de fichier du modèle personnalisé : "classique"… */
   key: string;
   /** Libellé affiché dans le sélecteur d'export. */
@@ -538,6 +552,7 @@ declare type ExportTemplateV2 = {
     columns: { count: number; gutterPt: number };
   };
   body: {
+    dropCap?: TemplateDropCap;
     fontFamily: string;
     fontSizePt: number;
     lineHeight: number;

@@ -3,10 +3,10 @@ import type { App } from "obsidian";
 import { getProjectFolder, resourcesFolderPath, resourcesSubfolderPath, detectProjectStructureLocale } from "./folder-structure.js";
 import { projectCreationNames } from "../i18n/project-creation.js";
 import { FALLBACK_LOCALE, t, type Locale } from "../i18n/index.js";
-import { fmOf } from "./frontmatter.js";
+import { fmOf, rememberWrittenFrontmatter, replaceFrontmatter } from "./frontmatter.js";
 import { ensureFolder } from "./project-files.js";
 import { BUILTIN_TEMPLATE_CATALOG, EXPORT_TEMPLATES } from "../utils/export-templates.js";
-import { normalizeLegacyTemplate, normalizeV2Template } from "./export-template-v2.js";
+import { normalizeDropCap, normalizeLegacyTemplate, normalizeV2Template } from "./export-template-v2.js";
 
 /**
  * @typedef {import("obsidian").App} App
@@ -126,6 +126,7 @@ export function legacyFieldsFromV2(tpl: ExportTemplateV2, key: string, label: st
     paragraphSpacingAfterPt: tpl.body.paragraphSpacingAfterPt || undefined,
     hyphenation: tpl.body.hyphenation,
     colorHex: tpl.body.colorHex,
+    ...(tpl.body.dropCap ? { dropCap: normalizeDropCap(tpl.body.dropCap) } : {}),
     marginsCm: { ...tpl.page.marginsCm },
     /* §23-§24 : la projection ne transportait QUE l'orientation — ni le
        format, ni les marges miroir, ni les bandes. Les consommateurs legacy
@@ -372,7 +373,9 @@ export async function createCustomTemplateFromV2(
   }
   await ensureFolder(app, path);
   const key = await uniqueTemplateKey(app, path, baseKey);
-  await app.vault.create(normalizePath(`${path}/${key}.md`), `---\n${stringifyYaml(v2FileFields(template, label)).trim()}\n---\n`);
+  const fields = v2FileFields(normalizeV2Template(template), label);
+  const file = await app.vault.create(normalizePath(`${path}/${key}.md`), `---\n${stringifyYaml(fields).trim()}\n---\n`);
+  rememberWrittenFrontmatter(app, file, fields);
   (settings as { exportTemplate: string }).exportTemplate = key;
   return { key, label };
 }
@@ -467,10 +470,7 @@ export async function saveExportTemplateV2(app: App, settings: FeuilletsSettings
     new Notice(t("export.pandoc.projectFolderNotFound"));
     return;
   }
-  const normalized = normalizeV2Template(JSON.parse(JSON.stringify(template)) as ExportTemplateV2);
+  const normalized = normalizeV2Template(template);
   const label = (await resolveExportTemplate(app, settings, key)).label || key;
-  await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-    for (const field of Object.keys(fm)) delete fm[field];
-    Object.assign(fm, v2FileFields(normalized, label));
-  });
+  await replaceFrontmatter(app, file, v2FileFields(normalized, label));
 }

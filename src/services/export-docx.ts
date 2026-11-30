@@ -19,6 +19,7 @@ import {
   TableOfContents,
   VerticalAlignSection,
   LineRuleType,
+  sectionPageSizeDefaults,
 } from "docx";
 import type { App, TFolder } from "obsidian";
 import type { IParagraphStyleOptions, ISectionOptions, IStylesOptions } from "docx";
@@ -42,8 +43,9 @@ import {
   wordLocale,
   titleRoleOf,
 } from "./export-docx-style.js";
-import { inlineChildren, blockToParagraphs, headingPageBreakBefore, type DocxBlock } from "./docx-blocks.js";
+import { inlineChildren, blockToParagraphs, headingPageBreakBefore, measureWordBodyLineTwips, type DocxBlock } from "./docx-blocks.js";
 import { applyDocxListNumbers } from "./docx-list-numbering.js";
+import { createDropCapSelector } from "./export-drop-caps.js";
 import { generatedContentsDescriptor, type GeneratedContentsKind } from "./generated-contents.js";
 import type { ContentVariant } from "./content-variants.js";
 
@@ -53,6 +55,7 @@ type ExportSegment = {
   renderText?: string;
   frontType?: string;
   generatedType?: GeneratedContentsKind;
+  dropCapExcluded?: boolean;
   sourceTitle?: string | null;
   sourceSubtitle?: string | null;
   startsWithGeneratedTitle?: boolean;
@@ -179,6 +182,10 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
     ? legacyFieldsFromV2(template, "editorialDocument", "")
     : await resolveExportTemplate(app, settings, docxSettings.exportTemplate);
   const fontFamily = firstFontFamily(template.body.fontFamily) ?? "Times New Roman";
+  const dropCap = template.body.dropCap;
+  const selectDropCap = dropCap?.enabled ? createDropCapSelector(dropCap) : null;
+  const dropCapFont = firstFontFamily(dropCap?.fontFamily) ?? fontFamily;
+  let bodyLineTwips: number | undefined;
   const headingFontFor = (level: "h1" | "h2" | "h3" | "h4" | "h5" | "h6"): string =>
     firstFontFamily(resolveHeadingFontFamily(template.headings[level], resolvedLegacyTemplate.headingFontFamily, template.body.fontFamily)) ?? fontFamily;
   const headingLevelKey = (tag: string): "h1" | "h2" | "h3" | "h4" | "h5" | "h6" =>
@@ -197,6 +204,8 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
     paragraphSpacingPt: template.body.paragraphSpacingBeforePt || undefined,
     paragraphSpacingAfterPt: template.body.paragraphSpacingAfterPt || undefined,
     hyphenation: template.body.hyphenation,
+    colorHex: template.body.colorHex,
+    dropCap,
     profile: template.profile,
     headings: template.headings,
     blockquote: template.blockquote,
@@ -208,6 +217,11 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
     top: cm(template.page.marginsCm.top), bottom: cm(template.page.marginsCm.bottom),
     left: cm(template.page.marginsCm.left), right: cm(template.page.marginsCm.right),
   };
+  const wordPageWidth = template.page.orientation === "landscape" ? sectionPageSizeDefaults.HEIGHT : sectionPageSizeDefaults.WIDTH;
+  const { left, right } = template.page.marginsCm;
+  const columnCount = template.page.columns?.count ?? 1;
+  const columnGapPt = template.page.columns?.gutterPt ?? 0;
+  const openingWidthPt = (wordPageWidth / 20 - (left + right) * 72 / 2.54 - (columnCount - 1) * columnGapPt) / columnCount;
   // Les choix éditoriaux dédiés suivent le profil V2, y compris pour une
   // copie personnalisée de « Classique ».
   const isManuscriptTemplate = template.profile === "manuscript";
@@ -314,6 +328,7 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
   const nextBookmarkLinkId = bookmarkUniqueNumericIdGen();
   const sourceSegmentByBookmark = new Map(allSegments.filter((segment) => segment.path).map((segment) => [bookmarkIdFor(segment.path), segment]));
   let currentSourceSegment: ExportSegment | null = null;
+  let dropCapExcluded = false;
   let currentStructuralPart = false;
   let markerSegmentIndex = -1;
   let structuralHeadingHandled = false;
@@ -359,6 +374,8 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
       currentFrontIsRoleTitle = false;
       currentFrontType = markerInfo.frontType;
       const markerSegment = renderSegments[++markerSegmentIndex] || null;
+      dropCapExcluded = !!(currentFrontType || markerSegment?.dropCapExcluded);
+      if (dropCapExcluded) selectDropCap?.(null);
       currentStructuralPart = markerSegment?.structuralType === "part";
       currentSourceSegment = markerInfo.id ? sourceSegmentByBookmark.get(markerInfo.id) || null : null;
       structuralHeadingHandled = false;
@@ -389,6 +406,7 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
       continue;
     }
     const tag = (child as HTMLElement).tagName;
+    const opening = dropCapExcluded ? null : selectDropCap?.(child);
     if (currentStructuralPart && isManuscriptTemplate && ["H1", "H2", "H3", "H4", "H5", "H6"].includes(tag)) {
       const partText = (child.textContent || "").toLocaleUpperCase("fr");
       const rtlPart = containsArabicScript(partText);
@@ -461,7 +479,19 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
         frontOverride = { isTitleLine };
       }
     }
-    const paras = blockToParagraphs(child, footnoteIdByHref, tpl, headings, images, frontOverride);
+    const paras = blockToParagraphs(child, footnoteIdByHref, tpl, headings, images, frontOverride, 0, opening ? {
+      opening,
+      font: dropCapFont,
+      bodyFont: fontFamily,
+      widthPt: openingWidthPt,
+      bodyLineTwips: () => bodyLineTwips ??= measureWordBodyLineTwips(fontFamily, template.body.fontSizePt),
+      resolveBookmark(href) {
+        if (href.includes("#")) return undefined;
+        const target = app.metadataCache.getFirstLinkpathDest(href, currentSourceSegment?.path ?? sourcePath);
+        const id = target && bookmarkIdFor(target.path);
+        return id && sourceSegmentByBookmark.has(id) ? id : undefined;
+      },
+    } : undefined);
     (currentFrontBuffer || bodyParagraphs).push(...paras);
   }
   if (openBookmarkLinkId != null) {

@@ -11,6 +11,8 @@ import { joinCompiledSegments } from "./compile-segments.js";
 import { flattenPandocCitationElementsForStaticRender } from "./pandoc-citation-preview.js";
 import { STATIC_RENDER_ATTR, STATIC_RENDER_ATTR_VALUE } from "./pandoc-citation-static-csl.js";
 import { CSL_BIBLIOGRAPHY_ANCHOR_ATTR } from "./csl-bibliography-anchor.js";
+import { DROP_CAP_EXCLUDED_CLASS } from "./export-drop-caps.js";
+import type { GeneratedContentsKind } from "./generated-contents.js";
 
 export type RenderedFootnote = {
   id: string;
@@ -38,10 +40,12 @@ type RenderedManuscript = {
   missingResources: string[];
 };
 
-type ExportRenderSegment = {
+export type ExportRenderSegment = {
   text: string;
   renderText?: string;
   frontType?: string | null;
+  generatedType?: GeneratedContentsKind;
+  dropCapExcluded?: boolean;
   sceneBreakBefore?: boolean;
 };
 
@@ -273,6 +277,8 @@ export const FRONT_PAGE_CSS = `
 
 const FRONT_START_RE = /^FEUILLETS-FRONT:(titre|dedicace|epigraphe)$/;
 const FRONT_END = "FEUILLETS-FRONT-END";
+const DROP_CAP_EXCLUSION_START = "FEUILLETS-DROP-CAP-EXCLUSION-START";
+const DROP_CAP_EXCLUSION_END = "FEUILLETS-DROP-CAP-EXCLUSION-END";
 
 /* Page de titre à rôles : mécanisme pur (parsing, marqueur) dans
    utils/title-roles.js ; ici seule la partie DOM (retrait des marqueurs,
@@ -352,15 +358,29 @@ export async function renderManuscriptHtmlWithFrontPages(
   beforeVariant?: (container: HTMLElement) => void | Promise<void>,
   afterVariant?: (container: HTMLElement) => void | Promise<void>,
   separator = "\n\n",
+  dropCaps = false,
 ): Promise<RenderedManuscript> {
-  if (!segments || !segments.length || (!segments.some((s) => s.frontType) && !segments.some((s) => s.renderText !== undefined))) {
+  const excludesDropCaps = (segment: ExportRenderSegment) => dropCaps && (segment.dropCapExcluded || segment.generatedType);
+  if (!segments?.some((s) => s.frontType || s.renderText !== undefined || excludesDropCaps(s))) {
     return renderManuscriptHtml(app, markdown, sourcePath, [], variant, beforeVariant, afterVariant);
   }
   const markedMarkdown = joinCompiledSegments(segments.map((seg) => ({
     ...seg,
-    text: seg.frontType ? `FEUILLETS-FRONT:${seg.frontType}\n\n${seg.renderText ?? seg.text}\n\n${FRONT_END}` : (seg.renderText ?? seg.text),
+    text: seg.frontType ? `FEUILLETS-FRONT:${seg.frontType}\n\n${seg.renderText ?? seg.text}\n\n${FRONT_END}`
+      : excludesDropCaps(seg) ? `${DROP_CAP_EXCLUSION_START}\n\n${seg.renderText ?? seg.text}\n\n${DROP_CAP_EXCLUSION_END}`
+        : (seg.renderText ?? seg.text),
   })), separator);
   const result = await renderManuscriptHtml(app, markedMarkdown, sourcePath, [], variant, beforeVariant, afterVariant);
+  if (dropCaps) {
+    let excluded = false;
+    for (const block of Array.from(result.containerEl.children)) {
+      const text = block.tagName === "P" ? block.textContent?.trim() : "";
+      if (text === DROP_CAP_EXCLUSION_START || text === DROP_CAP_EXCLUSION_END) {
+        excluded = text === DROP_CAP_EXCLUSION_START;
+        block.remove();
+      } else if (excluded) block.classList.add(DROP_CAP_EXCLUDED_CLASS);
+    }
+  }
   wrapFrontPagesInDom(result.containerEl);
   tagTitleRolesInDom(result.containerEl);
   return result;

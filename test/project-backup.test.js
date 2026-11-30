@@ -64,6 +64,23 @@ test("project backup : un dossier imbriqué utilisé tel quel ne sauvegarde pas 
   assert.ok(!entries.some((entry) => entry.startsWith("Documents/Article/_Feuillets/Backups/")));
 });
 
+test("le ZIP restitue octet pour octet le gabarit V2 et ses réglages de lettrines", async () => {
+  const project = new TFolder("Roman");
+  const manuscript = new TFolder("Roman/Manuscrit");
+  const resources = new TFolder("Roman/Resources");
+  const layouts = new TFolder("Roman/Resources/Layouts");
+  const yaml = "---\nversion: 2\nbody:\n  dropCap: {enabled: true, kind: raised, shortParagraphs: none, dialogue: small-caps}\n---\n";
+  const layout = new TFile("Roman/Resources/Layouts/roman.md", yaml);
+  project.children = [manuscript, resources];
+  manuscript.parent = project;
+  resources.children = [layouts];
+  layouts.children = [layout];
+  const { vault, fileManager } = createFakeVault([project, manuscript, resources, layouts, layout]);
+  const path = await createProjectBackup({ vault, fileManager }, manuscript, {});
+  const zip = await JSZip.loadAsync(await vault.readBinary(vault.getAbstractFileByPath(path)));
+  assert.equal(await zip.file(layout.path)?.async("string"), yaml);
+});
+
 test("project backup : un dossier de premier niveau utilisé tel quel ne sauvegarde pas le coffre", async () => {
   const article = new TFolder("Article");
   const unrelated = new TFolder("AutreDossier");

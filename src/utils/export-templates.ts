@@ -1,4 +1,5 @@
 import { SEMANTIC_PALETTE, SEMANTIC_ROLES, SEMANTIC_ROLE_FAMILY } from "./semantic-roles.js";
+import { dropCapCss } from "../services/export-drop-caps.js";
 
 /** Modèles de mise en page pour l'export natif (EPUB/DOCX/PDF), façon
  * Ulysses/iA Writer — une seule source de vérité pour "à quoi ressemble
@@ -633,6 +634,7 @@ export function templateToCss(tpl: ExportTemplate) {
        paginé + PDF uniquement (partagent ce même générateur), jamais
        l'éditeur ni le DOCX. Absent/"legacy" = rien de plus ici. */
     ...(semanticRoleMarkersMode(tpl) !== "legacy" ? [semanticRoleMarkerCss(semanticRoleMarkersMode(tpl) as "show" | "hide")] : []),
+    dropCapCss(tpl),
   ]
     .filter(Boolean)
     .join("\n");

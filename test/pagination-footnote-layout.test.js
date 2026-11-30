@@ -79,12 +79,10 @@ test("pagination-footnote-layout: shared provider architecture", async () => {
   // Verify createFootnoteReservedBottomAreaProvider exists and is used
   assert.match(pdfFile, /createFootnoteReservedBottomAreaProvider/);
 
-  // Verify provider used in both sync and cooperative paths
-  const providerMatch = pdfFile.match(/createFootnoteReservedBottomAreaProvider\([^)]+\)/g);
-  assert(providerMatch && providerMatch.length >= 2, "provider should be used at least twice");
-
-  // Verify prepareManuscriptPagination provides geometry
-  assert.match(pdfFile, /prepareManuscriptPagination[\s\S]*?reservedBottomAreaProvider/);
+  // Both entry points must paginate the geometry prepared with the provider.
+  assert.match(pdfFile, /function prepareManuscriptPagination[\s\S]*?reservedBottomAreaProvider: createFootnoteReservedBottomAreaProvider\(footnotes,/);
+  assert.match(pdfFile, /function paginateManuscript\([\s\S]*?prepareManuscriptPagination\(containerEl, footnotes,[\s\S]*?paginateDom\(prepared.elements, prepared.geometry\)/);
+  assert.match(pdfFile, /function paginateManuscriptCooperatively\([\s\S]*?prepareManuscriptPagination\(containerEl, footnotes,[\s\S]*?paginateDomCooperatively\(prepared.elements, prepared.geometry,/);
 });
 
 test("pagination-footnote-layout: front page isolation", async () => {

@@ -18,6 +18,7 @@ import { resolveExportTemplate, updateTemplateTitlePage } from "../services/expo
 import { paginateManuscript, paginateManuscriptCooperatively } from "../services/export-pdf.js";
 import { shouldGenerateGenericTitlePage } from "../services/export-template-v2.js";
 import { composeDocumentMedia, renderManuscriptHtml, renderManuscriptHtmlWithFrontPages, FRONT_PAGE_CSS } from "../services/export-render.js";
+import type { ExportRenderSegment } from "../services/export-render.js";
 import { hasRemainingDocumentLayoutMarker } from "../services/document-layout.js";
 import { loadLayoutStore, layoutOverridesForFile, relativeLayoutFilePath } from "../services/layout-store.js";
 import { applyPandocCitationPreview } from "../services/pandoc-citation-preview.js";
@@ -76,13 +77,10 @@ import {
   type ScrollSection,
 } from "./preview-scroll-sync.js";
 
-type PreviewCompileSegment = {
+type PreviewCompileSegment = ExportRenderSegment & {
   path: string | null;
-  text: string;
-  renderText?: string;
   crossReferenceReplacements?: readonly CrossReferenceReplacement[];
   sourceContent?: string;
-  frontType?: string | null;
   /** Nombre de blocs de TITRE ARTIFICIEL (titre de scène, éventuel
    * sous-titre) que PreviewView a insérés en tête de `text`, avant le corps
    * réel du feuillet — jamais deviné : c'est PreviewView qui les a générés
@@ -92,7 +90,6 @@ type PreviewCompileSegment = {
    * recalculé via titleLeadingSkipFor) pour les segments issus de compile(),
    * qui ne portent pas cette information. */
   titleBlockCount?: number;
-  sceneBreakBefore?: boolean;
 };
 
 type PreviewCompileResult = {
@@ -1971,6 +1968,7 @@ export class PreviewView extends ItemView {
         },
         createAfterVariantCallback(true),
         separator,
+        tpl.dropCap?.enabled,
       );
       containerEl = rendered.containerEl;
       footnotes = rendered.footnotes;
