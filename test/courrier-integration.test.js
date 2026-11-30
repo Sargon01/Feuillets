@@ -534,3 +534,51 @@ test("le modèle de lettre générique reste lisible après déplacement et sa s
   const legacy = preparePacketOutputs(app, {}, plan, undefined, undefined, () => ({}));
   await assert.rejects(legacy[0].preparePdf(), /Courrier/);
 });
+
+test("l’aperçu du dossier attend le PDF complet et mutualise les vérifications par version", async () => {
+  const { EditorialPacketPreview } = await import("../src/ui/editorial-packet-preview.js");
+  const { t } = await import("../src/i18n/index.js");
+  const file = new TFile("Soumission/Extrait.pdf");
+  const beginning = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n";
+  const complete = beginning + "xref\n0 1\n0000000000 65535 f \nstartxref\n" + beginning.length + "\n%%EOF\n";
+  let bytes = new TextEncoder().encode(beginning);
+  file.stat = { size: bytes.length, mtime: 1 };
+  let reads = 0;
+  let pending = Promise.withResolvers();
+  const app = { vault: {
+    getAbstractFileByPath: path => path === file.path ? file : null,
+    readBinary: () => { reads++; return pending.promise; },
+  } };
+  const modal = new EditorialPacketPreview(app, "Soumission", [], { destination: "Soumission" });
+  const body = modal.contentEl.createDiv();
+  await modal.display(body, { name: file.name });
+  const status = body.querySelector(".setting-item-description");
+  assert.equal(status.textContent, t("packet.filePending", { path: file.path }));
+  modal.refreshFile(file.path);
+  modal.refreshFile("Soumission/Autre.pdf");
+  assert.equal(reads, 1);
+  pending.resolve(bytes.buffer);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(status.textContent, t("packet.filePending", { path: file.path }));
+  pending = Promise.withResolvers();
+  bytes = new TextEncoder().encode(complete);
+  file.stat = { size: bytes.length, mtime: 2 };
+  modal.refreshFile(file.path);
+  modal.refreshFile(file.path);
+  assert.equal(reads, 2);
+  const outdated = pending;
+  pending = Promise.withResolvers();
+  file.stat.mtime = 3;
+  modal.refreshFile(file.path);
+  file.stat.mtime = 4;
+  modal.refreshFile(file.path);
+  assert.equal(reads, 2, "aucune lecture concurrente pendant l’écriture");
+  outdated.resolve(bytes.buffer);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 3, "la version intermédiaire est ignorée");
+  assert.equal(status.textContent, t("packet.filePending", { path: file.path }));
+  pending.resolve(bytes.buffer);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(status.textContent, t("packet.fileReady", { path: file.path }));
+  modal.onClose();
+});

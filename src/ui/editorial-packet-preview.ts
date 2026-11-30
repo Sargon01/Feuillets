@@ -5,6 +5,7 @@ import type { PacketOpenOptions, PacketOutput } from "../services/editorial-pack
 import { ConfirmModal } from "./basic-modals.js";
 
 type OutputBytes = ArrayBuffer | Uint8Array;
+type PacketPdfCheck = { mtime: number; size: number; ready: Promise<boolean>; settled: boolean };
 
 export function isImportablePacketPdf(buffer: ArrayBuffer): boolean {
   const decoder = new TextDecoder();
@@ -24,6 +25,7 @@ export class EditorialPacketPreview extends Modal {
   private busy = false;
   private vaultEvents: EventRef[] = [];
   private refreshFile?: (path: string) => void;
+  private pdfChecks = new WeakMap<TFile, PacketPdfCheck>();
 
   constructor(app: App, private name: string, private outputs: PacketOutput[], private options: PacketOpenOptions) {
     super(app);
@@ -62,7 +64,32 @@ export class EditorialPacketPreview extends Modal {
     for (const ref of this.vaultEvents) this.app.vault.offref(ref);
     this.vaultEvents = [];
     this.refreshFile = undefined;
+    this.pdfChecks = new WeakMap();
     this.contentEl.empty();
+  }
+
+  private checkPdf(file: TFile, recheck: boolean): Promise<boolean> {
+    const { mtime, size } = file.stat;
+    const cached = this.pdfChecks.get(file);
+    if (cached?.mtime === mtime && cached.size === size && (!recheck || !cached.settled)) return cached.ready;
+    const checks = this.pdfChecks;
+    const sameVersion = () => file.stat.mtime === mtime && file.stat.size === size;
+    const read = async () => {
+      if (this.pdfChecks !== checks || !sameVersion()) return false;
+      const buffer = await this.app.vault.readBinary(file);
+      return sameVersion() && isImportablePacketPdf(buffer);
+    };
+    // Une écriture peut émettre plusieurs modifications pendant la lecture.
+    // Les révisions dépassées ne lancent pas chacune leur propre lecture.
+    const ready = (cached && !cached.settled ? cached.ready.then(read) : read())
+      .catch(() => {
+        if (checks.get(file) === check) checks.delete(file);
+        return false;
+      })
+      .finally(() => { check.settled = true; });
+    const check = { mtime, size, ready, settled: false };
+    this.pdfChecks.set(file, check);
+    return ready;
   }
 
   private async display(body: HTMLElement, output: PacketOutput): Promise<void> {
@@ -73,13 +100,23 @@ export class EditorialPacketPreview extends Modal {
     const target = () => `${this.options.destination}/${this.options.workExport ? exportFileName(name, extension) : output.name}`;
     let updateLabels: ((exists: boolean) => void) | undefined;
     const status = body.createDiv({ cls: "setting-item-description" });
-    const refresh = () => {
+    let statusRequest = 0;
+    const refresh = (recheck = false) => {
+      if (generation !== this.generation) return;
+      const request = ++statusRequest;
       try {
         const path = target();
         const file = this.app.vault.getAbstractFileByPath(path);
-        const ready = file instanceof TFile && file.stat.size > 0;
-        status.setText(t(ready ? "packet.fileReady" : this.options.workExport ? "packet.workDestination" : "packet.filePending", { path }));
+        const show = (ready: boolean) => status.setText(t(
+          ready ? "packet.fileReady" : this.options.workExport ? "packet.workDestination" : "packet.filePending", { path },
+        ));
         updateLabels?.(file instanceof TFile);
+        const nonempty = file instanceof TFile && file.stat.size > 0;
+        show(nonempty && extension === "docx");
+        if (!nonempty || extension !== "pdf") return;
+        void this.checkPdf(file, recheck).then(ready => {
+          if (generation === this.generation && request === statusRequest) show(ready);
+        });
       } catch (error) {
         status.setText(error instanceof Error ? error.message : String(error));
       }
@@ -156,7 +193,7 @@ export class EditorialPacketPreview extends Modal {
         }));
         refresh();
       });
-      if (!this.options.workExport) actions.addButton(button => button.setButtonText(t("packet.checkFile")).onClick(refresh));
+      if (!this.options.workExport) actions.addButton(button => button.setButtonText(t("packet.checkFile")).onClick(() => refresh(true)));
     } catch (error) {
       if (generation === this.generation) status.setText(error instanceof Error ? error.message : String(error));
     }
