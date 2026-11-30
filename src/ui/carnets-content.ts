@@ -21,11 +21,14 @@ export type CarnetsPlugin = {
   carnetLifecycle?: CarnetLifecycle;
   getProjectFolder(): TFolder | null;
   isFeuilletsCarnetFile(file: TFile | null | undefined): boolean;
+  isSheetCarnetFile(file: TFile | null | undefined): boolean;
   isGlobalCarnetFile(file: TFile | null | undefined): boolean;
   resolveCarnetTitleForFile(file: TFile | null | undefined): string | null;
   isSceneFile(file: TFile): boolean;
+  canUseSheetCarnet(file: TFile): boolean;
   generateCanvasBoard(): Promise<void>;
   openFolderCarnet(folder: TFolder): Promise<void>;
+  openSheetCarnet(file: TFile): Promise<void>;
   openCaptureIdeaModal(target?: TFile): void;
   addFileToNotebook(file: TFile, target?: TFile): Promise<void>;
   openVisualOutline(): Promise<void>;
@@ -121,8 +124,8 @@ export class CarnetsContent extends Component {
 
   refresh(): void {
     const activeFile = this.app.workspace.getActiveFile();
-    if (activeFile instanceof TFile && this.plugin.isSceneFile(activeFile)) this.sheet = activeFile;
-    if (this.sheet && (this.app.vault.getAbstractFileByPath(this.sheet.path) !== this.sheet || !this.plugin.isSceneFile(this.sheet))) this.sheet = null;
+    if (activeFile instanceof TFile && this.plugin.canUseSheetCarnet(activeFile)) this.sheet = activeFile;
+    if (this.sheet && !this.plugin.canUseSheetCarnet(this.sheet)) this.sheet = null;
     const context = this.plugin.carnetLifecycle?.context;
     if (context !== this.boundContext) {
       this.unsubscribeContext?.();
@@ -132,7 +135,7 @@ export class CarnetsContent extends Component {
     const snapshot = context?.snapshot() ?? null;
     const target = context?.current();
     const current = this.existing(target?.file) ? snapshot : null;
-    const entries = listCarnetWorkspaceEntries(this.app, this.plugin.settings, this.plugin.getProjectFolder(), this.sheet?.parent);
+    const entries = listCarnetWorkspaceEntries(this.app, this.plugin.settings, this.plugin.getProjectFolder(), this.sheet?.parent, this.sheet);
     this.entries = entries;
     if (target && this.existing(target.file)) this.selectedEntry = entries.find((entry) => entry.file === target.file)?.key ?? this.selectedEntry;
     if (!entries.some((entry) => entry.key === this.selectedEntry)) this.selectedEntry = entries[0]?.key ?? "";
@@ -188,13 +191,15 @@ export class CarnetsContent extends Component {
       const label = row.createEl("button", { cls: "feuillets-carnets-name", text: entry.label, attr: { title: entry.context, "aria-current": String(entry.key === this.selectedEntry) } });
       const open = async (): Promise<void> => {
         this.selectedEntry = entry.key;
-        if (this.existing(entry.file)) {
+        if (entry.sheet) {
+          await this.plugin.openSheetCarnet(entry.sheet);
+        } else if (this.existing(entry.file)) {
           const leaf = this.app.workspace.getLeavesOfType("canvas").find((candidate) => (candidate.view as unknown as { file?: TFile }).file === entry.file);
           if (leaf) await this.app.workspace.revealLeaf(leaf);
           else await openFileActivating(this.app, this.app.workspace.getLeaf(true), entry.file);
         } else if (!entry.file) {
           if (entry.folder && this.app.vault.getAbstractFileByPath(entry.folder.path) === entry.folder) await this.plugin.openFolderCarnet(entry.folder);
-          else if (!entry.folder) await this.plugin.generateCanvasBoard();
+          else if (!entry.folder && entry.sheet === undefined) await this.plugin.generateCanvasBoard();
         }
         this.plugin.carnetLifecycle?.refresh(); this.refresh();
       };
@@ -222,7 +227,7 @@ export class CarnetsContent extends Component {
       this.toolUpdates.push(() => { button.disabled = !allowed(); });
     };
     tool(capture, "main.cmd.notebookCaptureIdea", "pen-line", () => !!file(), () => { const target = file(); if (target) this.plugin.openCaptureIdeaModal(target); });
-    tool(capture, "main.cmd.notebookAddCurrentSheet", "file-plus", () => !!file() && !!this.sheet,
+    tool(capture, "main.cmd.notebookAddCurrentSheet", "file-plus", () => !!file() && !!this.sheet && (this.plugin.isSceneFile(this.sheet) || this.plugin.isSheetCarnetFile(file())),
       () => { const target = file(); if (target && this.sheet) return this.plugin.addFileToNotebook(this.sheet, target); });
     tool(plan, "carnet.workspace.binderPlan", "list-tree", () => this.plugin.isGlobalCarnetFile(file()), () => this.plugin.openVisualOutline());
     for (const [id, icon, key] of [
@@ -239,13 +244,13 @@ export class CarnetsContent extends Component {
     }
     const canConvert = (): boolean => {
       const target = this.plugin.carnetLifecycle?.context.current();
-      return !!file() && (!target || target.file !== file() || textNodesOf(target.canvas.getData()).length > 0);
+      return !!file() && !this.plugin.isSheetCarnetFile(file()) && (!target || target.file !== file() || textNodesOf(target.canvas.getData()).length > 0);
     };
     for (const mode of ["manuscript", "research"] as const) tool(convert, mode === "manuscript" ? "main.cmd.canvasBridgeToManuscript" : "main.cmd.canvasBridgeToResearch", mode === "manuscript" ? "file-output" : "book-marked",
       canConvert, () => { const target = file(); if (target) return this.plugin.openCanvasBridge(mode, target); });
     tool(convert, "main.cmd.canvasChapterCreate", "folder-plus", () => {
       const target = this.plugin.carnetLifecycle?.context.current();
-      return !!file() && (!target || target.file !== file() || admissibleChapterNodes(target.canvas.getData().nodes, makeManuscriptPathChecker(this.app, this.plugin.settings)).length > 0);
+      return !!file() && !this.plugin.isSheetCarnetFile(file()) && (!target || target.file !== file() || admissibleChapterNodes(target.canvas.getData().nodes, makeManuscriptPathChecker(this.app, this.plugin.settings)).length > 0);
     }, () => { const target = file(); if (target) return this.plugin.openCanvasChapterModal(target); });
   }
 

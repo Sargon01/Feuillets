@@ -1,4 +1,6 @@
 import { folderPathToRelativeScope, relativeScopeToFolderPath } from "./folder-carnets.js";
+import { TFile, type App } from "obsidian";
+import { getSheetCarnetRegistration } from "./sheet-carnets.js";
 
 export function remapPath(path: string, oldPath: string, newPath: string): string {
   if (path === oldPath) return newPath;
@@ -58,18 +60,41 @@ function remapFolderWorkspaces(meta: ProjectMeta, oldProjectRoot: string, newPro
   if (changed) meta.folderWorkspaces = next;
   return changed;
 }
-export function remapFeuilletsPathReferences(settings: FeuilletsSettings, oldPath: string, newPath: string): { changed: boolean; conflicts: Conflict[] } {
+function remapSheetCarnets(meta: ProjectMeta, oldManuscript: string, newManuscript: string, oldPath: string, newPath: string, vault: Pick<App["vault"], "getAbstractFileByPath">): boolean {
+  const registry = meta.sheetCarnets;
+  if (!registry) return false;
+  let changed = false;
+  for (const id of Object.keys(registry)) {
+    const entry = getSheetCarnetRegistration(registry, id);
+    if (!entry) continue;
+    const previous = entry.movedPath ?? relativeScopeToFolderPath(oldManuscript, entry.path);
+    if (!previous) continue;
+    const path = remapPath(previous, oldPath, newPath);
+    const relative = folderPathToRelativeScope(newManuscript, path);
+    if (path === previous || (relative === entry.path && !entry.movedPath)) continue;
+    // A stale entry at the old location must never follow a different file.
+    const owner = vault.getAbstractFileByPath(path);
+    if (!(owner instanceof TFile) || owner.stat.ctime !== entry.ownerCreatedAt) continue;
+    if (!relative || !relative.endsWith(".md")) registry[id] = { ...entry, movedPath: path };
+    else registry[id] = { version: 1, path: relative, ownerCreatedAt: entry.ownerCreatedAt };
+    changed = true;
+  }
+  return changed;
+}
+
+export function remapFeuilletsPathReferences(settings: FeuilletsSettings, oldPath: string, newPath: string, vault?: Pick<App["vault"], "getAbstractFileByPath">): { changed: boolean; conflicts: Conflict[] } {
   const conflicts: Conflict[] = []; let changed = false;
   if (settings.projectFolder) { const next = remapPath(settings.projectFolder, oldPath, newPath); if (next !== settings.projectFolder) { settings.projectFolder = next; changed = true; } }
   if (settings.projects) { const mapped = settings.projects.map((p) => remapPath(p, oldPath, newPath)); const deduped = mapped.filter((p, i) => mapped.indexOf(p) === i); if (deduped.some((p, i) => p !== settings.projects[i]) || deduped.length !== settings.projects.length) { settings.projects = deduped; changed = true; } }
   const oldMeta = settings.projectMeta ?? {}; const nextMeta: Record<string, ProjectMeta> = {};
   for (const [key, meta] of Object.entries(oldMeta)) {
-    const target = remapPath(key, oldPath, newPath); if (target in nextMeta && target !== key) { conflicts.push({ kind: "projectMeta", from: key, to: target }); nextMeta[key] = meta; continue; }
+    const target = remapPath(key, oldPath, newPath); if (target !== key && (Object.prototype.hasOwnProperty.call(oldMeta, target) || Object.prototype.hasOwnProperty.call(nextMeta, target))) { conflicts.push({ kind: "projectMeta", from: key, to: target }); nextMeta[key] = meta; continue; }
     nextMeta[target] = meta; if (target !== key) changed = true;
     const [links, linksChanged] = remapStringMap(meta.researchFolderLinks, oldPath, newPath, "researchFolderLinks", conflicts); if (linksChanged) { meta.researchFolderLinks = links; changed = true; }
     for (const keyName of ["placeholders", "origins"] as const) { const values = meta.narrativeState?.[keyName]; if (values) for (const valueKey of Object.keys(values)) { const value = values[valueKey]; const next = remapPath(value, oldPath, newPath); if (next !== value) { values[valueKey] = next; changed = true; } } }
     if (remapFolderCarnets(meta, key, target, oldPath, newPath)) changed = true;
     if (remapFolderWorkspaces(meta, key, target, oldPath, newPath, conflicts)) changed = true;
+    if (vault && remapSheetCarnets(meta, key, target, oldPath, newPath, vault)) changed = true;
   }
   if (changed) settings.projectMeta = nextMeta;
   for (const field of ["folderPositions", "folderGoals"] as const) { const [next, did] = rekey(settings[field], oldPath, newPath, field, conflicts); if (did && next) { settings[field] = next; changed = true; } }

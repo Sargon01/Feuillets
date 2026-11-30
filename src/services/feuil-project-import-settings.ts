@@ -41,6 +41,17 @@ export function applyFeuilProjectImportSettings(settings: FeuilletsSettings, res
   }
 
   const projectMeta = JSON.parse(JSON.stringify(result.settingsPatch.projectMeta)) as ProjectMeta;
+  const previousSheetCarnets = settings.projectMeta[manuscriptPath]?.sheetCarnets;
+  if (previousSheetCarnets) {
+    const registry = { ...previousSheetCarnets };
+    for (const [id, entry] of Object.entries(projectMeta.sheetCarnets ?? {})) {
+      const previous = registry[id];
+      // A newly materialized project may reuse the path of a removed one.
+      // A matching UUID and owner path allow an explicit restore to rebind.
+      if (!previous || (previous.path === entry.path && !previous.movedPath && entry.ownerCreatedAt !== null)) registry[id] = entry;
+    }
+    projectMeta.sheetCarnets = registry;
+  }
   if (knownProjectType(projectMeta.type) === null) projectMeta.type = "fiction";
   const compositionPatch = result.settingsPatch.composition;
   settings.projectMeta[manuscriptPath] = {

@@ -190,12 +190,13 @@ export function listSnapshotFiles(app: App, file: TFile | null | undefined, root
 
 /** Copie récursive du contenu d'un dossier (fichiers + sous-dossiers) vers
  * destPath, qui est créé s'il n'existe pas encore. */
-async function copyFolderContents(app: App, folder: TFolder, destPath: string): Promise<void> {
+async function copyFolderContents(app: App, folder: TFolder, destPath: string, auxiliaryPath: string): Promise<void> {
   await ensureFolder(app, destPath);
   for (const child of folder.children) {
+    if (child.path === auxiliaryPath) continue;
     const target = normalizePath(`${destPath}/${child.name}`);
     if (child instanceof TFolder) {
-      await copyFolderContents(app, child, target);
+      await copyFolderContents(app, child, target, auxiliaryPath);
     } else if (child instanceof TFile && !app.vault.getAbstractFileByPath(target)) {
       /* Vault.copy() exige Obsidian 1.8.7 ; minAppVersion reste 1.7.2 —
          lecture/écriture binaire reproduit la même copie octet pour octet,
@@ -211,17 +212,17 @@ async function copyFolderContents(app: App, folder: TFolder, destPath: string): 
  * retombe sur l'ordre alphabétique — orders est déjà une liste de NOMS
  * (identiques des deux côtés, copiable telle quelle), seul folderPositions
  * est indexé par chemin complet et doit être remappé. */
-function copyOrderSettings(settings: FeuilletsSettings, origFolder: TFolder, destPath: string): void {
+function copyOrderSettings(settings: FeuilletsSettings, origFolder: TFolder, destPath: string, auxiliaryPath: string): void {
   if (settings.orders[origFolder.path]) {
     settings.orders[destPath] = [...settings.orders[origFolder.path]];
   }
   for (const child of origFolder.children) {
-    if (!(child instanceof TFolder)) continue;
+    if (!(child instanceof TFolder) || child.path === auxiliaryPath) continue;
     const childDest = normalizePath(`${destPath}/${child.name}`);
     if (typeof settings.folderPositions[child.path] === "number") {
       settings.folderPositions[childDest] = settings.folderPositions[child.path];
     }
-    copyOrderSettings(settings, child, childDest);
+    copyOrderSettings(settings, child, childDest, auxiliaryPath);
   }
 }
 
@@ -349,8 +350,9 @@ export async function duplicateProjectFolder(app: App, root: TFolder, label: str
   if (app.vault.getAbstractFileByPath(destPath)) {
     throw new Error(t("modal.newProject.alreadyExists", { path: destName }));
   }
-  await copyFolderContents(app, root, destPath);
-  if (settings) copyOrderSettings(settings, root, destPath);
+  const auxiliaryPath = feuilletsAuxiliaryRootPath(root);
+  await copyFolderContents(app, root, destPath, auxiliaryPath);
+  if (settings) copyOrderSettings(settings, root, destPath, auxiliaryPath);
   return destPath;
 }
 

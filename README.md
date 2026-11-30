@@ -154,9 +154,9 @@ See [Continuous mode](docs/CONTINUOUS-MODE.md).
 | Check event order | Timeline |
 | Write several sheets together | Continuous |
 | Read the composed document | Preview |
-| Explore freely or think around a folder | Notebook |
+| Explore ideas for a project, folder or sheet | Notebook |
 
-These views do not create parallel databases: they show the same files from different angles. In the **Board**, **Outline** (including the **Date** column header context menu), and **Timeline**, dates can be displayed in **Long** (`28 August 2026` / `August 28, 2026`, default), **Short** (`28/08/26` / `08/28/26`), or **ISO** (`2026-08-28`) format, including optional times while preserving partial, historical, and approximate dates without truncating historical years; this preference is display-only, stored per project and workspace, and preserved in `.zip` backups and `.feuil` packages. The **Notebook** is a visual workshop for free notes, relationships and mind maps at project or folder level. The project Binder Plan targets the complete manuscript in the project Notebook and changes the Binder only through explicit application. Converting an idea into a sheet is a separate explicit action.
+These views do not create parallel databases: they show the same files from different angles. In the **Board**, **Outline** (including the **Date** column header context menu), and **Timeline**, dates can be displayed in **Long** (`28 August 2026` / `August 28, 2026`, default), **Short** (`28/08/26` / `08/28/26`), or **ISO** (`2026-08-28`) format, including optional times while preserving partial, historical, and approximate dates without truncating historical years; this preference is display-only, stored per project and workspace, and preserved in `.zip` backups and `.feuil` packages. The **Notebook** is a visual workshop for free notes, relationships and mind maps at project, folder or sheet level. Create a sheet Notebook from the sheet’s context menu. The project Binder Plan targets the complete manuscript in the project Notebook and changes the Binder only through explicit application.
 
 See [Notebook — from ideas to manuscript](docs/HOW-TO-NOTEBOOK.md).
 

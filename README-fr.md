@@ -130,7 +130,7 @@ Voir [Mode Continu](docs/MODE-CONTINU.md).
 | Lire le document composé | Aperçu |
 | Explorer librement ou réfléchir autour d’un dossier | Carnet |
 
-Ces vues ne créent pas de base parallèle : elles montrent les mêmes fichiers sous des angles différents. Dans le **Tableau**, le **Plan** (y compris depuis le menu contextuel de l’en-tête **Date**) et la **Chronologie**, les dates peuvent s’afficher au format **Long** (`28 août 2026`, par défaut), **Court** (`28/08/26`) ou **ISO** (`2026-08-28`), avec heures facultatives et préservation des dates partielles, historiques et approximatives ; ce choix est purement visuel, mémorisé par projet et espace de travail, et conservé dans les sauvegardes `.zip` et les exports `.feuil`. Le **Carnet** reste un Canvas libre ; il peut être global ou attaché à un dossier et accueillir un **Plan du Binder** ou des **mindmaps** sans modifier le Markdown tant qu’aucune action explicite n’est appliquée au Binder.
+Ces vues ne créent pas de base parallèle : elles montrent les mêmes fichiers sous des angles différents. Dans le **Tableau**, le **Plan** (y compris depuis le menu contextuel de l’en-tête **Date**) et la **Chronologie**, les dates peuvent s’afficher au format **Long** (`28 août 2026`, par défaut), **Court** (`28/08/26`) ou **ISO** (`2026-08-28`), avec heures facultatives et préservation des dates partielles, historiques et approximatives ; ce choix est purement visuel, mémorisé par projet et espace de travail, et conservé dans les sauvegardes `.zip` et les exports `.feuil`. Le **Carnet** est un Canvas libre associé à un projet, un dossier ou un feuillet. Tous accueillent des **mindmaps**. Le **Plan du Binder** est réservé au Carnet du projet et aux Carnets de dossiers du manuscrit.
 
 Voir [Le Carnet — des idées au manuscrit](docs/HOW-TO-CARNET.md).
 
@@ -164,7 +164,7 @@ Le Carnet est un atelier visuel dans le Canvas natif : notes sans cadre ou habil
 
 Alignez, répartissez ou empilez les notes. Un empilement ponctuel les dispose une fois ; un empilement dynamique conserve une relation et suit leurs changements de hauteur. Les styles par défaut concernent les futures cartes et connexions libres, sans transformer les éléments existants ou structurels.
 
-Retrouvez le Carnet global et ceux des dossiers dans **Carnets**. Ajoutez des feuillets, développez une mindmap, convertissez les idées retenues en manuscrit ou en Recherche. **Créer ou actualiser le Plan Binder du projet** travaille sur le manuscrit complet dans le Carnet global, avant **Appliquer au Binder**. Advanced Canvas reste facultatif.
+Retrouvez les Carnets du projet, des dossiers et des feuillets dans **Carnets**. Le menu contextuel d’un feuillet permet de créer son Carnet à la demande. Ajoutez des cartes de fichiers, développez une mindmap et reliez vos idées dans le Canvas natif. **Créer ou actualiser le Plan Binder du projet** travaille sur le manuscrit complet dans le Carnet global, avant **Appliquer au Binder**. Advanced Canvas reste facultatif.
 
 [Suivre le parcours du Carnet](docs/HOW-TO-CARNET.md).
 

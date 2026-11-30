@@ -3866,6 +3866,7 @@ export abstract class BaseFeuilletsView extends ItemView {
       menu.addItem((item) => item.setTitle(t("shared.contextMenu.groupSelected", { count: String(groupFiles.length) })).setDisabled(true));
     }
     extraItems?.(menu);
+    plugin.addSheetCarnetMenuItem?.(menu, file);
     menu.addSeparator();
 
     /* Structure : Carnet et création. */

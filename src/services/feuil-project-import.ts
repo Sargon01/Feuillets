@@ -2,6 +2,7 @@ import { TFolder, normalizePath } from "obsidian";
 import type { App } from "obsidian";
 import type { FeuilEditorialSettings } from "./feuil-project-package.js";
 import type { FeuilProjectImportPlan, FeuilProjectImportedTree } from "./feuil-project-import-plan.js";
+import { bindPortableSheetCarnets, readPortableSheetCarnets, rebaseImportedSheetCarnetLinks } from "../carnet/core/sheet-carnets.js";
 
 export class FeuilProjectImportError extends Error {
   readonly originalError?: unknown;
@@ -169,10 +170,11 @@ export async function materializeFeuilProjectImport(
       : externalResearchPaths[linked.target.id] || fail(`Research externe introuvable : ${linked.target.id}`);
     researchFolderLinks[binderPath] = targetPath;
   }
+  const { sheetCarnets, ...importedMeta } = plan.manifest.project.meta;
   const settingsPatch: FeuilProjectImportSettingsPatch = {
     projectRootPath,
     manuscriptRootPath,
-    projectMeta: { ...plan.manifest.project.meta, researchFolderLinks, level1Role: plan.manifest.project.structure.level1Role },
+    projectMeta: { ...importedMeta, researchFolderLinks, level1Role: plan.manifest.project.structure.level1Role },
     pathSettings: {
       orders: remapOrders(plan.manifest.project.pathSettings.orders, projectRootPath),
       folderPositions: remapNumberRecord(plan.manifest.project.pathSettings.folderPositions, projectRootPath),
@@ -197,6 +199,17 @@ export async function materializeFeuilProjectImport(
       for (const research of [...plan.externalResearch].sort((left, right) => compare(left.id, right.id))) {
         await ensureDirectory(app, projectRootPath, `${researchBase}/${research.id}/${research.name}`);
         await materializeTree(app, externalResearchPaths[research.id], research.tree);
+      }
+    }
+    const manuscript = app.vault.getAbstractFileByPath(manuscriptRootPath);
+    if (sheetCarnets && typeof sheetCarnets === "object" && "version" in sheetCarnets && sheetCarnets.version === 1 &&
+      "entries" in sheetCarnets && manuscript instanceof TFolder) {
+      const registry = bindPortableSheetCarnets(app.vault, manuscript, readPortableSheetCarnets(sheetCarnets.entries));
+      if (Object.keys(registry).length) {
+        settingsPatch.projectMeta.sheetCarnets = registry;
+        if ("sourceRoot" in sheetCarnets && typeof sheetCarnets.sourceRoot === "string") {
+          await rebaseImportedSheetCarnetLinks(app.vault, manuscript, registry, sheetCarnets.sourceRoot, projectRootPath);
+        }
       }
     }
   } catch (error) {

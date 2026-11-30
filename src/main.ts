@@ -130,6 +130,7 @@ import { handleFilChanged } from "./services/narrative-threads.js";
 import { applyFeuilProjectImportSettings } from "./services/feuil-project-import-settings.js";
 import type { FeuilProjectImportResult } from "./services/feuil-project-import.js";
 import type { FeuilProjectImportPlan } from "./services/feuil-project-import-plan.js";
+import { buildFeuilProjectImportPlan } from "./services/feuil-project-import-plan.js";
 import { buildFeuilProjectArchive } from "./services/feuil-project-archive.js";
 import { materializeFeuilProjectImport } from "./services/feuil-project-import.js";
 import { downloadFeuilArchive, feuilDownloadName } from "./utils/feuil-file-io.js";
@@ -144,6 +145,8 @@ import {
 } from "./services/canvas-board.js";
 import { resolveCanvasSession, type CanvasSession } from "./carnet/canvas/adapter.js";
 import { createFolderCarnet, folderCarnetCanvasPath, getFolderCarnetDisplayLabel, getFolderCarnetRegistration, isFolderCarnetCanvasFile, listCanonicalFolderCarnetOwners, canonicalizeFolderCarnetRegistration, removeFolderCarnetRegistrationsForDeletedFile, resolveExistingFolderCarnetRegistration, resolveFolderCarnet, resolveFolderCarnetContext as resolveFolderCarnetContextCore, resolveFolderCarnetTitleContext, type FolderCarnetContext } from "./carnet/core/folder-carnets.js";
+import { createSheetCarnet, getSheetCarnetRegistration, resolveSheetCarnet, sheetCarnetForCanvas, sheetCarnetLabel, sheetCarnetOwner, sheetCarnetScope } from "./carnet/core/sheet-carnets.js";
+import type { SheetCarnetScope } from "./carnet/core/scope.js";
 import { remapFeuilletsPathReferences } from "./carnet/core/path-reference-maintenance.js";
 import { remapWorkspaceCitationResourcePaths } from "./services/workspace-citations.js";
 import { registerCarnetNoteStyleMenu } from "./carnet/canvas/note-style.js";
@@ -196,6 +199,7 @@ import {
   applyBackupContinuPreferences,
   applyBackupOutlineColumnOrder,
   createProjectBackup,
+  restoreBackupSheetCarnets,
   readBackupOutlineColumnOrder,
   readBackupFilterPreferences,
 } from "./services/project-backup.js";
@@ -310,6 +314,7 @@ import {
 } from "obsidian";
 
 const RIGHT_SIDEBAR_WIDTH = 280;
+const sheetCarnetOpens = new WeakMap<TFolder, WeakMap<TFile, Promise<void>>>();
 
 export function isFileInsideProject(file: TFile | null, root: TFolder | null): boolean {
   return !!file && !!root && (file.path === root.path || file.path.startsWith(`${root.path}/`));
@@ -1395,17 +1400,29 @@ class FeuilletsPlugin extends Plugin {
     this.addCommand({
       id: "canvas-bridge-to-manuscript",
       name: t("main.cmd.canvasBridgeToManuscript"),
-      callback: () => void this.openCanvasBridge("manuscript"),
+      checkCallback: (checking) => {
+        if (this.currentSheetCarnetFile()) return false;
+        if (!checking) void this.openCanvasBridge("manuscript");
+        return true;
+      },
     });
     this.addCommand({
       id: "canvas-bridge-to-research",
       name: t("main.cmd.canvasBridgeToResearch"),
-      callback: () => void this.openCanvasBridge("research"),
+      checkCallback: (checking) => {
+        if (this.currentSheetCarnetFile()) return false;
+        if (!checking) void this.openCanvasBridge("research");
+        return true;
+      },
     });
     this.addCommand({
       id: "canvas-chapter-create",
       name: t("main.cmd.canvasChapterCreate"),
-      callback: () => void this.openCanvasChapterModal(),
+      checkCallback: (checking) => {
+        if (this.currentSheetCarnetFile()) return false;
+        if (!checking) void this.openCanvasChapterModal();
+        return true;
+      },
     });
     /* Lot 6 — disponible dès qu'un projet Feuillets actif existe (avant/
        pendant l'écriture d'un feuillet, ou depuis toute autre vue) ; la
@@ -1416,8 +1433,10 @@ class FeuilletsPlugin extends Plugin {
       name: t("main.cmd.notebookCaptureIdea"),
       checkCallback: (checking) => {
         if (!this.getProjectFolder()) return false;
+        const file = this.currentSheetCarnetFile();
+        if (file && !this.isExistingCarnetTarget(file)) return false;
         if (!checking) {
-          this.openCaptureIdeaModal();
+          this.openCaptureIdeaModal(file ?? undefined);
         }
         return true;
       },
@@ -1482,6 +1501,18 @@ class FeuilletsPlugin extends Plugin {
         new DuplicateVersionModal(this.app, this.projectDisplayName(root.path), (label) => {
           void this.duplicateProject(root.path, label);
         }).open();
+      },
+    });
+    this.addCommand({
+      id: "duplicate-complete-project",
+      name: t("modal.duplicateProject.command"),
+      checkCallback: (checking) => {
+        const root = this.getProjectFolder();
+        if (!root) return false;
+        if (!checking) new DuplicateVersionModal(this.app, this.projectDisplayName(root.path), (label) => {
+          void this.duplicateCompleteProject(root.path, label);
+        }, "project").open();
+        return true;
       },
     });
     this.addCommand({
@@ -1899,6 +1930,13 @@ class FeuilletsPlugin extends Plugin {
         .map((projectFolder) => ({ ...this.settings, projectFolder }))
         .filter((settings) => getProjectFolder(this.app, settings) !== null);
     };
+    this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
+      if (!(file instanceof TFile)) return;
+      this.addSheetCarnetMenuItem(menu, file);
+      const manuscript = file.extension === "zip" && this.getProjectFolder();
+      if (manuscript) menu.addItem((item) => item.setTitle(t("carnet.backup.restore")).setIcon("notebook-tabs")
+        .onClick(() => { if (this.getProjectFolder() === manuscript) void this.restoreSheetCarnetsFromBackup(file, manuscript); }));
+    }));
 
     this.registerEvent(this.app.vault.on("create", (file) => {
       if (isRewriteHistoryPath(file.path)) return;
@@ -1971,7 +2009,7 @@ class FeuilletsPlugin extends Plugin {
            .ouvrage (services/editorial-roots.ts) : son déplacement suit le
            mécanisme existant de remappage des folderWorkspaces, ci-dessous,
            sans traitement séparé. */
-        const remapped = remapFeuilletsPathReferences(this.settings, oldPath, file.path);
+        const remapped = remapFeuilletsPathReferences(this.settings, oldPath, file.path, this.app.vault);
         if (remapped.changed) settingsChanged = true;
         const citationsChanged = remapWorkspaceCitationResourcePaths(this.app, this.settings, oldPath, file.path);
         if (citationsChanged) {
@@ -5807,6 +5845,34 @@ class FeuilletsPlugin extends Plugin {
     return destPath;
   }
 
+  async duplicateCompleteProject(path: string, label: string): Promise<string | null> {
+    const scopedSettings = { ...this.settings, projectFolder: path };
+    const project = getProjectRoot(this.app, scopedSettings);
+    const safeLabel = label.trim().replace(/[\\/:*?"<>|]/g, "-");
+    if (!project || !safeLabel) return null;
+    const folder = `${project.name} (${safeLabel})`;
+    const parent = project.parent?.path;
+    const destination = parent && parent !== "/" ? normalizePath(`${parent}/${folder}`) : folder;
+    if (!(await this.flushContinuWritesForProject(path))) {
+      new Notice(t("feuil.export.flushFailed"));
+      return null;
+    }
+    try {
+      const archive = await buildFeuilProjectArchive(this.app, scopedSettings, {
+        createdByVersion: this.manifest.version, packageId: crypto.randomUUID(), createdAt: new Date().toISOString(),
+      });
+      const result = await materializeFeuilProjectImport(this.app, await buildFeuilProjectImportPlan(archive.data), destination);
+      applyFeuilProjectImportSettings(this.settings, result);
+      await this.saveSettings();
+      this.renderAllViews(true);
+      new Notice(t("modal.duplicateProject.success", { path: destination }));
+      return destination;
+    } catch (error) {
+      new Notice(t("modal.duplicateProject.failed", { message: error instanceof Error ? error.message : "" }));
+      return null;
+    }
+  }
+
   /** Enregistre un dossier existant (n'importe quel dossier du vault) comme
    * projet Feuillets, sans le déplacer ni le modifier. Le dossier est ajouté
    * à la liste des projets — il peut ensuite être ouvert normalement. Refuse
@@ -5899,6 +5965,86 @@ class FeuilletsPlugin extends Plugin {
     return !!path && this.app.vault.getAbstractFileByPath(path) instanceof TFile;
   }
 
+  sheetCarnetContext(sheet: TFile, manuscript = this.getProjectFolder()) {
+    if (sheet.extension !== "md" || !manuscript || this.app.vault.getAbstractFileByPath(sheet.path) !== sheet ||
+      this.app.vault.getAbstractFileByPath(manuscript.path) !== manuscript) return null;
+    const project = getProjectRoot(this.app, { ...this.settings, projectFolder: manuscript.path });
+    const scope = project && sheetCarnetScope(project, manuscript, sheet, this.settings.compileFileName);
+    return scope ? { manuscript, scope } : null;
+  }
+
+  canUseSheetCarnet(sheet: TFile): boolean {
+    return this.sheetCarnetContext(sheet) !== null;
+  }
+
+  addSheetCarnetMenuItem(menu: Menu, sheet: TFile): void {
+    const context = this.sheetCarnetContext(sheet);
+    if (!context) return;
+    const { manuscript, scope } = context;
+    const file = resolveSheetCarnet(this.app.vault, manuscript, this.settings.projectMeta[manuscript.path], scope, sheet);
+    menu.addItem((item) => item.setTitle(t(file ? "carnet.folder.open" : "carnet.folder.create"))
+      .setIcon("notebook-tabs").onClick(() => { if (this.getProjectFolder() === manuscript) void this.openSheetCarnet(sheet); }));
+  }
+
+  openSheetCarnet(sheet: TFile): Promise<void> {
+    const context = this.sheetCarnetContext(sheet);
+    if (!context) return Promise.resolve();
+    let projectOpens = sheetCarnetOpens.get(context.manuscript);
+    if (!projectOpens) {
+      projectOpens = new WeakMap();
+      sheetCarnetOpens.set(context.manuscript, projectOpens);
+    }
+    const running = projectOpens.get(sheet);
+    if (running) return running;
+    const operation = this.openSheetCarnetForProject(sheet, context.manuscript, context.scope)
+      .catch(() => { new Notice(t("carnet.workspace.unavailable")); })
+      .finally(() => { projectOpens.delete(sheet); });
+    projectOpens.set(sheet, operation);
+    return operation;
+  }
+
+  async openSheetCarnetForProject(sheet: TFile, manuscript: TFolder, scope: SheetCarnetScope): Promise<void> {
+    let file = resolveSheetCarnet(this.app.vault, manuscript, this.settings.projectMeta[manuscript.path], scope, sheet);
+    if (!file) {
+      const meta = this.settings.projectMeta[manuscript.path] ??= {};
+      file = await createSheetCarnet(this.app, manuscript, meta, sheet, () =>
+        this.settings.projectMeta[manuscript.path] === meta ? this.sheetCarnetContext(sheet, manuscript)?.scope ?? null : null, getLocale());
+      if (!file) return;
+      await this.saveSettings();
+    }
+    if (this.getProjectFolder() !== manuscript || !this.isSheetCarnetFile(file)) return;
+    const existing = this.app.workspace.getLeavesOfType("canvas").find((leaf) => (leaf.view as unknown as { file?: TFile }).file === file);
+    if (existing) {
+      await this.app.workspace.revealLeaf(existing);
+      this.app.workspace.setActiveLeaf(existing, { focus: true });
+    } else {
+      await openFileActivating(this.app, this.app.workspace.getLeaf(true), file);
+    }
+    this.carnetLifecycle?.refresh();
+  }
+
+  isSheetCarnetFile(file: TFile | null | undefined): boolean {
+    const manuscript = this.getProjectFolder();
+    return !!manuscript && !!sheetCarnetForCanvas(this.app.vault, manuscript, this.settings.projectMeta[manuscript.path], file);
+  }
+
+  sheetCarnetTitleContext(file: TFile | null | undefined) {
+    if (file?.extension !== "canvas" || !file.path.includes("/Carnets/")) return null;
+    for (const [path, meta] of Object.entries(this.settings.projectMeta)) {
+      if (!meta?.sheetCarnets?.[file.basename]) continue;
+      const manuscript = this.app.vault.getAbstractFileByPath(path);
+      if (!(manuscript instanceof TFolder)) continue;
+      const entry = sheetCarnetForCanvas(this.app.vault, manuscript, meta, file);
+      if (entry) return { manuscript, meta, entry };
+    }
+    return null;
+  }
+
+  currentSheetCarnetFile(): TFile | null {
+    const file = this.activeCanvasView()?.file ?? this.carnetLifecycle?.context.current()?.file;
+    return file && this.sheetCarnetTitleContext(file) ? file : null;
+  }
+
   isExistingCarnetTarget(file: TFile): boolean {
     const retained = this.carnetLifecycle?.context.current();
     return this.app.vault.getAbstractFileByPath(file.path) === file && this.isFeuilletsCarnetFile(file) &&
@@ -5926,17 +6072,26 @@ class FeuilletsPlugin extends Plugin {
 
   isFeuilletsCarnetFile(file: TFile | null | undefined): boolean {
     const manuscript = this.getProjectFolder();
-    return this.isGlobalCarnetFile(file) || (!!manuscript && isFolderCarnetCanvasFile(manuscript, this.settings.projectMeta[manuscript.path], file));
+    return this.isGlobalCarnetFile(file) || (!!manuscript && (
+      !!sheetCarnetForCanvas(this.app.vault, manuscript, this.settings.projectMeta[manuscript.path], file) ||
+      isFolderCarnetCanvasFile(manuscript, this.settings.projectMeta[manuscript.path], file)
+    ));
   }
 
-  /** Titre visible d'un onglet Canvas Feuillets (§12/§13/§14) — `null` pour
-   * un Canvas ordinaire (le titre Obsidian reste intact). Jamais le nom
-   * technique de l'UUID : uniquement « Carnet »/« Notebook » pour le Carnet
-   * global, ou « Carnet · <label> » pour un Carnet de dossier, le label
-   * étant calculé depuis le PROPRIÉTAIRE CANONIQUE actuel (même paire liée
-   * consultée depuis le Binder ou depuis Recherche → même titre unique). */
+  /** Titre d'onglet issu du projet ou du propriétaire enregistré. Le dossier
+   * Binder et sa Recherche liée partagent le titre du Carnet canonique. */
   resolveCarnetTitleForFile(file: TFile | null | undefined): string | null {
     if (!file) return null;
+    const sheet = this.sheetCarnetTitleContext(file);
+    if (sheet) {
+      const { manuscript, meta, entry } = sheet;
+      const paths = Object.keys(meta.sheetCarnets ?? {}).flatMap((id) => {
+        const candidate = getSheetCarnetRegistration(meta.sheetCarnets, id);
+        return candidate ? [candidate.path] : [];
+      });
+      const owner = sheetCarnetOwner(this.app.vault, manuscript.path, entry);
+      return t(owner && this.sheetCarnetContext(owner, manuscript) ? "carnet.title.sheet" : "carnet.title.detachedSheet", { name: sheetCarnetLabel(entry.path, paths) });
+    }
     if (this.isGlobalCarnetFile(file)) return t("carnet.title.global");
     const manuscript = this.getProjectFolder();
     const projectRoot = getProjectRoot(this.app, this.settings);
@@ -6156,7 +6311,7 @@ class FeuilletsPlugin extends Plugin {
    * alors indisponible, jamais silencieusement rabattue sur autre chose. */
   resolvePlanScope(file: TFile | null | undefined): TFolder | null {
     const manuscript = this.getProjectFolder();
-    if (!file || !manuscript) return null;
+    if (!file || !manuscript || this.isSheetCarnetFile(file)) return null;
     if (this.isGlobalCarnetFile(file)) return manuscript;
     const projectRoot = getProjectRoot(this.app, this.settings);
     const meta = this.settings.projectMeta[manuscript.path];
@@ -6362,7 +6517,7 @@ class FeuilletsPlugin extends Plugin {
       return;
     }
 
-    if (options?.forceVisible) {
+    if (options?.forceVisible || this.isSheetCarnetFile(view.file)) {
       contentEl.querySelector(".feuillets-plan-interactive-layer")?.remove();
       nodeEl.removeClass("feuillets-plan-mounted");
       return;
@@ -6423,7 +6578,7 @@ class FeuilletsPlugin extends Plugin {
       checkCallback: (checking) => {
         const view = this.activeCanvasView();
         const canvas = view?.canvas;
-        if (!canvas?.getData || !canvas.requestSave) return false;
+        if (!canvas?.getData || !canvas.requestSave || this.sheetCarnetTitleContext(view?.file)) return false;
         if (checking) return true;
         const scope = this.resolvePlanScope(view?.file);
         if (!scope) { new Notice(t("plan.notice.unavailable")); return true; }
@@ -6697,6 +6852,7 @@ class FeuilletsPlugin extends Plugin {
    * et laisse la modale choisir/ordonner les idées à convertir. N'agit que
    * sur CE tableau précis — jamais un autre .canvas du coffre. */
   async openCanvasBridge(mode: BridgeMode, target?: TFile): Promise<void> {
+    if (target ? this.isSheetCarnetFile(target) : this.currentSheetCarnetFile()) return;
     const root = this.getProjectFolder();
     if (!root) {
       new Notice(t("main.notice.projectFolderNotFound"));
@@ -6726,6 +6882,7 @@ class FeuilletsPlugin extends Plugin {
    * manuellement des éléments admissibles (voir CanvasChapterModal,
    * contexte "command"). */
   async openCanvasChapterModal(target?: TFile): Promise<void> {
+    if (target ? this.isSheetCarnetFile(target) : this.currentSheetCarnetFile()) return;
     const root = this.getProjectFolder();
     if (!root) {
       new Notice(t("main.notice.projectFolderNotFound"));
@@ -7208,6 +7365,28 @@ class FeuilletsPlugin extends Plugin {
         }).open();
     } catch {
       new Notice(t("board.outline.backupColumnsUnreadable"));
+    }
+  }
+
+  async restoreSheetCarnetsFromBackup(file: TFile, project: TFolder): Promise<void> {
+    try {
+      const data = await this.app.vault.readBinary(file);
+      const meta = this.settings.projectMeta[project.path];
+      const before = JSON.stringify(meta?.sheetCarnets ?? {});
+      const registry = await restoreBackupSheetCarnets(this.app, project, meta, data);
+      if (this.getProjectFolder() !== project || JSON.stringify(this.settings.projectMeta[project.path]?.sheetCarnets ?? {}) !== before) return;
+      if (!registry || JSON.stringify(registry) === JSON.stringify(meta?.sheetCarnets ?? {})) {
+        new Notice(t("carnet.backup.noAssociations"));
+        return;
+      }
+      const projectMeta = this.settings.projectMeta[project.path] ??= {};
+      projectMeta.sheetCarnets = registry;
+      await this.saveSettings();
+      this.carnetLifecycle?.refresh();
+      this.renderAllViews(true);
+      new Notice(t("carnet.backup.restored"));
+    } catch {
+      new Notice(t("carnet.backup.unreadable"));
     }
   }
 

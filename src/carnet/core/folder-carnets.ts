@@ -6,6 +6,7 @@ import type { Locale } from "../../i18n/index.js";
 
 export type FolderCarnetRegistration = { id: string; version: 1 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export const isCarnetId = (id: string): boolean => UUID.test(id);
 const validRelative = (scope: string): boolean => !!scope && !scope.startsWith("/") && !scope.split("/").includes("..") && normalizePath(scope) === scope;
 export function folderPathToRelativeScope(projectRoot: string, folder: string): string | null {
   const root = normalizePath(projectRoot); const path = normalizePath(folder);
@@ -89,12 +90,27 @@ export async function createFolderCarnet(
     return { registration, file: existingCanvas };
   }
   const path = folderCarnetCanvasPath(manuscriptRoot, registration.id, names, fallback); if (!path) return null;
-  await ensureFolder(app, path.slice(0, path.lastIndexOf("/")));
+  await ensureCarnetCanvasFolder(app, path);
   const existingFile = app.vault.getAbstractFileByPath(path);
-  const file = existingFile instanceof TFile ? existingFile : await app.vault.create(path, "{\n\t\"nodes\": [],\n\t\"edges\": []\n}");
+  const file = existingFile instanceof TFile ? existingFile : await createEmptyCarnetCanvas(app, path);
   if (!meta.folderCarnets) meta.folderCarnets = {};
   meta.folderCarnets[relative] = registration;
   return { registration, file };
+}
+
+export { folderCarnetCanvasPath as registeredCarnetCanvasPath, findExistingFolderCarnetCanvas as findRegisteredCarnetCanvas };
+
+export async function ensureCarnetCanvasFolder(app: App, canvasPath: string): Promise<void> {
+  const parent = canvasPath.slice(0, canvasPath.lastIndexOf("/"));
+  try {
+    await ensureFolder(app, parent);
+  } catch (error) {
+    if (!(app.vault.getAbstractFileByPath(parent) instanceof TFolder)) throw error;
+  }
+}
+
+export function createEmptyCarnetCanvas(app: App, path: string): Promise<TFile> {
+  return app.vault.create(path, "{\n\t\"nodes\": [],\n\t\"edges\": []\n}");
 }
 
 export function resolveFolderCarnet(app: Pick<App, "vault">, manuscriptRoot: TFolder, meta: ProjectMeta | undefined, projectRootPath: string, folder: TFolder): TFile | null {

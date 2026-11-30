@@ -8,6 +8,8 @@ import { normalizeDateDisplayFormat } from "../utils/document-date.js";
 import { normalizeSheetFilters, readSheetFilterState } from "./sheet-filters.js";
 import { normalizeContinuOrder } from "./scrivenings-view-state.js";
 import { isFolderWorkspaceConfigEmpty, workspaceScopeToFolderPath } from "./folder-workspaces.js";
+import { bindPortableSheetCarnets, getSheetCarnetRegistration, portableSheetCarnets, readPortableSheetCarnets, sheetCarnetOwner, type SheetCarnetRegistry } from "../carnet/core/sheet-carnets.js";
+import { relativeScopeToFolderPath } from "../carnet/core/folder-carnets.js";
 
 /** Dossier des sauvegardes .zip automatiques d'un projet — même convention
  * que _Recherche/_Versions/_Snapshots (voisin du dossier manuscrit s'il y
@@ -15,6 +17,47 @@ import { isFolderWorkspaceConfigEmpty, workspaceScopeToFolderPath } from "./fold
 type BackupSettings = { backupKeepCount?: number; projectMeta?: Record<string, ProjectMeta> };
 const FILTERS_ENTRY = "feuillets-project-filters.json";
 const OUTLINE_ENTRY = "feuillets-outline-columns.json";
+const SHEET_CARNETS_ENTRY = "feuillets-sheet-carnets.json";
+
+/** Restore associations after extraction. A replacement at the same path
+ * only qualifies if its Markdown bytes match the backed-up owner. */
+export async function restoreBackupSheetCarnets(app: App, root: TFolder, meta: ProjectMeta | undefined, data: ArrayBuffer): Promise<SheetCarnetRegistry | null> {
+  const zip = await JSZip.loadAsync(data);
+  const entry = zip.file(SHEET_CARNETS_ENTRY);
+  if (!entry) return null;
+  const payload = JSON.parse(await entry.async("text")) as { version?: unknown; manuscriptPath?: unknown; entries?: unknown } | null;
+  if (payload?.version !== 1 || typeof payload.manuscriptPath !== "string") return null;
+  const portable = readPortableSheetCarnets(payload.entries);
+  const verified = new Set<string>();
+  for (const entry of Object.values(portable)) {
+    if (!entry.attached) continue;
+    const original = relativeScopeToFolderPath(payload.manuscriptPath, entry.path);
+    const path = relativeScopeToFolderPath(root.path, entry.path);
+    const file = path && app.vault.getAbstractFileByPath(path);
+    const archived = original && zip.file(original);
+    if (!path || !(file instanceof TFile) || !archived) continue;
+    const expected = await archived.async("uint8array");
+    const actual = new Uint8Array(await app.vault.readBinary(file));
+    if (expected.length === actual.length && expected.every((byte, index) => byte === actual[index])) verified.add(path);
+  }
+
+  const restored = bindPortableSheetCarnets(app.vault, root, portable, (path) => verified.has(path));
+  const existing = meta?.sheetCarnets;
+  const registry = { ...existing };
+  const occupied = new Set<string>();
+  for (const id of Object.keys(registry)) {
+    const current = getSheetCarnetRegistration(existing, id);
+    if (current && sheetCarnetOwner(app.vault, root.path, current)) occupied.add(current.path);
+  }
+  for (const [id, incoming] of Object.entries(restored)) {
+    const current = getSheetCarnetRegistration(existing, id);
+    if (current && (current.movedPath || current.path !== incoming.path || occupied.has(current.path) || incoming.ownerCreatedAt === null)) continue;
+    if (occupied.has(incoming.path)) incoming.ownerCreatedAt = null;
+    registry[id] = incoming;
+    if (incoming.ownerCreatedAt !== null) occupied.add(incoming.path);
+  }
+  return registry;
+}
 
 export type BackupContinuPreferences = {
   order: ContinuOrder;
@@ -227,6 +270,13 @@ export async function createProjectBackup(app: App, root: TFolder, settings: Bac
   await addFolderToZip(app, zip, base, backupsPath);
   if (settings.projectMeta) {
     const meta = settings.projectMeta[root.path];
+    if (meta?.sheetCarnets && Object.keys(meta.sheetCarnets).length) {
+      zip.file(SHEET_CARNETS_ENTRY, JSON.stringify({
+        version: 1,
+        manuscriptPath: root.path,
+        entries: portableSheetCarnets(app.vault, root, meta.sheetCarnets),
+      }));
+    }
     const filters = meta?.sheetFilters ?? {};
     const continuWorkspaces = Object.fromEntries(Object.entries(meta?.folderWorkspaces ?? {}).flatMap(([scope, config]) => {
       if (!config) return [];

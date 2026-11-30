@@ -8,14 +8,23 @@ export type ProjectCarnetScope = { type: "project"; projectRootPath: string; man
  * propriétaire canonique, jamais le dossier Recherche lui-même. Un Carnet
  * Recherche autonome n'a pas de `linkedResearchFolderPath`. */
 export type FolderCarnetScope = { type: "folder"; projectRootPath: string; manuscriptRootPath: string; folderPath: string; linkedResearchFolderPath?: string; recursive: true };
-export type CarnetScope = ProjectCarnetScope | FolderCarnetScope;
+export type SheetCarnetScope = { type: "sheet"; projectRootPath: string; manuscriptRootPath: string; sheetPath: string };
+export type CarnetScope = ProjectCarnetScope | FolderCarnetScope | SheetCarnetScope;
 
 function clean(path: string): string { return normalizePath(path); }
 export function isPathInsideScope(path: string, scope: CarnetScope): boolean {
+  if (scope.type === "sheet") return clean(path) === scope.sheetPath;
   const base = scope.type === "folder" ? scope.folderPath : scope.manuscriptRootPath;
   const candidate = clean(path);
   const normalizedBase = clean(base);
   return candidate === normalizedBase || candidate.startsWith(`${normalizedBase}/`);
+}
+export function createSheetCarnetScope(projectRootPath: string, manuscriptRootPath: string, sheetPath: string): SheetCarnetScope | null {
+  const project = clean(projectRootPath);
+  const manuscript = clean(manuscriptRootPath);
+  const sheet = clean(sheetPath);
+  if (!project || project === "/" || (manuscript !== project && !manuscript.startsWith(`${project}/`)) || !sheet.startsWith(`${manuscript}/`)) return null;
+  return { type: "sheet", projectRootPath: project, manuscriptRootPath: manuscript, sheetPath: sheet };
 }
 export function createFolderCarnetScope(projectRootPath: string, manuscriptRootPath: string, folderPath: string, linkedResearchFolderPath?: string | null): FolderCarnetScope | null {
   const project = clean(projectRootPath); const folder = clean(folderPath);

@@ -22,6 +22,8 @@ Les sauvegardes ZIP récentes emportent aussi les critères actifs et les filtre
 
 Les sauvegardes ZIP incluent aussi l’ordre des colonnes et le tri du Plan pour le projet et ses espaces de travail. Pour le récupérer, ouvrez le projet et lancez **Restaurer l’ordre des colonnes et le tri depuis une sauvegarde ZIP**. Choisissez un ZIP dans le coffre, puis confirmez.
 
+Pour récupérer les Carnets de feuillet, décompressez les fichiers du projet et ouvrez le manuscrit restauré. Placez le ZIP dans le coffre et choisissez **Restaurer les associations des Carnets de feuillet** dans son menu contextuel. Si le ZIP est masqué, activez l’affichage de tous les types de fichiers dans Obsidian. La restauration relie les Canvas présents aux feuillets dont le contenu correspond à l’archive et préserve les associations existantes. [Carnet de feuillet](HOW-TO-CARNET.md#carnet-dun-feuillet)
+
 ## Instantanés
 
 Un instantané marque un état précis d’un feuillet ou du projet avant une réécriture risquée. Il sert de point de comparaison et de restauration.
@@ -58,6 +60,8 @@ Le mode **Versions** retire les décorations de différences afin de lire les de
 ## Nouvelle version du manuscrit
 
 **Dupliquer comme nouvelle version** crée une copie du manuscrit sous l’espace de versions et conserve l’ordre structurel. La Recherche reste partagée afin de ne pas dupliquer inutilement la bible du projet.
+
+**Dupliquer le projet actif avec ses ressources** crée un projet indépendant à côté de l’original, avec ses ressources et ses Carnets de feuillet. Ouvrez la copie depuis le gestionnaire de projets.
 
 ## Annotations de travail
 

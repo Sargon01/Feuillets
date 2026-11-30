@@ -10,7 +10,8 @@ Un parcours possible : **capturer des idées → organiser les notes → établi
 
 - Le bouton **Carnet** du Classeur ouvre le Carnet global du projet.
 - Dans le menu contextuel d’un dossier, **Créer le Carnet** puis **Ouvrir le Carnet** donnent un espace propre à ce dossier.
-- L’onglet latéral **Carnets**, section **Carnets disponibles**, permet de retrouver les Carnets enregistrés, de les ouvrir ou de créer celui du contexte proposé. Le chemin affiché aide à distinguer les dossiers homonymes.
+- Le menu contextuel d’un feuillet du manuscrit propose les mêmes actions pour son propre Carnet. Cela fonctionne aussi avec un fichier Markdown sans frontmatter.
+- L’onglet latéral **Carnets**, section **Carnets disponibles**, affiche les Carnets enregistrés et propose celui du feuillet actif. Un suffixe de chemin distingue les homonymes.
 
 Le titre d’un Carnet de dossier est **Carnet · Nom du dossier**. Son identité est indépendante du nom du dossier : un renommage ou un déplacement suivi par Feuillets dans le projet conserve l’association. Supprimer le dossier et recréer ailleurs un dossier homonyme n’équivaut pas à déplacer le dossier initial.
 
@@ -18,9 +19,19 @@ Un dossier Recherche explicitement associé à un dossier du Classeur peut parta
 
 Voir [Classeur et navigation](CLASSEUR-ET-NAVIGATION.md), [Espaces de travail](ESPACES-DE-TRAVAIL.md) et [Recherche et dossiers associés](RECHERCHE-ET-DOSSIERS-ASSOCIES.md).
 
+### Carnet d’un feuillet
+
+**Carnet · Nom du feuillet** ouvre le même Canvas natif, avec les notes, images, cartes de fichiers, mindmaps, connexions, outils d’apparence et d’agencement. Le Plan Binder et les conversions qui créent des éléments du manuscrit ou de la Recherche sont indisponibles dans ce Carnet.
+
+L’association est enregistrée dans les réglages du projet. Le Canvas se trouve dans le dossier `Carnets` de ses ressources. Un renommage ou un déplacement suivi par Obsidian conserve le Carnet. Une copie individuelle commence sans Carnet. Les instantanés et les réécritures laissent le Canvas en place.
+
+Après suppression du feuillet ou déplacement hors du manuscrit, le Canvas reste accessible dans **Carnets**, avec la mention **feuillet absent ou remplacé**. Le retour du fichier d’origine rétablit l’association lorsque sa date de création est conservée. Un fichier recréé au même chemin peut recevoir son propre Carnet. Après suppression du Canvas, **Créer le Carnet** en crée un nouveau à la demande.
+
+L’export et l’import `.feuil` ainsi que la commande **Dupliquer le projet actif avec ses ressources** transportent les Carnets de feuillet avec leurs associations. Pour un ZIP, suivez la procédure de restauration décrite dans le guide. [Sauvegardes et versions](VERSIONNAGE-ET-SECURITE.md#sauvegardes)
+
 ## 1. Capturer sans interrompre l’écriture
 
-La commande **Carnet : noter une idée** ouvre une saisie rapide et ajoute une note texte. Depuis la palette, elle vise le Carnet global ; depuis **Carnets → Outils du Carnet**, elle utilise le Carnet choisi. Elle ne transforme pas l’idée en feuillet et n’impose pas de quitter le texte courant.
+La commande **Carnet : noter une idée** ouvre une saisie rapide et ajoute une note texte. Depuis la palette, elle vise le Carnet de feuillet s’il est ouvert et actif, et sinon le Carnet global. Dans **Carnets → Outils du Carnet**, elle utilise le Carnet choisi.
 
 Pour travailler avec le manuscrit déjà écrit :
 

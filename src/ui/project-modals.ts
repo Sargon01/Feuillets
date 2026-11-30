@@ -60,19 +60,20 @@ export class DuplicateVersionModal extends Modal {
   projectName: string;
   onSubmit: (label: string) => void;
 
-  constructor(app: App, projectName: string, onSubmit: (label: string) => void) {
+  constructor(app: App, projectName: string, onSubmit: (label: string) => void, private readonly mode: "version" | "project" = "version") {
     super(app);
     this.projectName = projectName;
     this.onSubmit = onSubmit;
   }
   onOpen(): void {
     const { contentEl } = this;
-    contentEl.createEl("h3", { text: t("modal.duplicateVersion.title", { name: this.projectName }) });
+    const complete = this.mode === "project";
+    contentEl.createEl("h3", { text: t(complete ? "modal.duplicateProject.title" : "modal.duplicateVersion.title", { name: this.projectName }) });
     contentEl.createEl("p", {
-      text: t("modal.duplicateVersion.desc"),
+      text: t(complete ? "modal.duplicateProject.desc" : "modal.duplicateVersion.desc"),
       cls: "setting-item-description",
     });
-    const input = contentEl.createEl("input", { type: "text", placeholder: t("modal.duplicateVersion.placeholder") });
+    const input = contentEl.createEl("input", { type: "text", placeholder: t(complete ? "modal.duplicateProject.placeholder" : "modal.duplicateVersion.placeholder") });
     input.addClass("feuillets-input-full");
     input.focus();
     const submit = () => {

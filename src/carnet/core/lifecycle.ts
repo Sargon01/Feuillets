@@ -120,7 +120,7 @@ export function createCarnetLifecycle(app: Pick<App, "workspace">, isCarnet: (fi
           if (cleanup) dropLinks.set(view, { canvas: view.canvas, file: view.file, cleanup });
         }
       }
-      if (isCarnet(view.file)) decorateMindmap?.(view);
+      if (recognized) decorateMindmap?.(view);
       if (!resolveTitle) continue;
       const titleEl = leafWithHeader.tabHeaderEl?.querySelector<HTMLElement>(".workspace-tab-header-inner-title");
       if (!titleEl) continue;

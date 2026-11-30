@@ -227,6 +227,7 @@ declare type PandocCitationPreviewStyle = "off" | "author-date" | "csl";
  * `{}` est un état normal (voir `S.projectMeta[path] = {}`). */
 declare type ProjectMeta = {
   folderCarnets?: Record<string, import("./carnet/core/folder-carnets.js").FolderCarnetRegistration>;
+  sheetCarnets?: import("./carnet/core/sheet-carnets.js").SheetCarnetRegistry;
   /** Préférences locales par dossier, indexées par chemin relatif au manuscrit.
    *  Porte aussi, depuis la fusion avec les anciennes racines d'ouvrage, le
    *  statut d'ouvrage de chaque dossier (FolderWorkspaceConfig.ouvrage). */

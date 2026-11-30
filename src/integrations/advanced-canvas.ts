@@ -222,6 +222,7 @@ export type FeuilletsPluginLike = {
   renderAllViews(force: boolean): void;
   getOrderedChildren(folder: TFolder): Array<TFile | TFolder>;
   isFeuilletsCarnetFile?(file: TFile | null | undefined): boolean;
+  isSheetCarnetFile?(file: TFile | null | undefined): boolean;
 };
 
 /** Stratégie de sauvegarde partagée par les modales Lot 1 (CanvasBridgeModal,
@@ -849,6 +850,7 @@ export function registerAdvancedCanvasIntegration(plugin: FeuilletsPluginLike): 
     workspace.on("canvas:selection-menu", (menu, canvas) => {
       const canvasFile = canvas.view?.file;
       if (!isFeuilletsCarnet(plugin, canvasFile)) return;
+      const canConvertStructure = !plugin.isSheetCarnetFile?.(canvasFile);
 
       let selection: FeuilletsCanvasSelectionData;
       try {
@@ -860,7 +862,7 @@ export function registerAdvancedCanvasIntegration(plugin: FeuilletsPluginLike): 
 
       // Lot 1 — inchangé : idées texte sélectionnées → manuscrit/recherche.
       const textIds = selectedNodes.filter((n) => n.type === "text").map((n) => n.id);
-      if (textIds.length > 0) {
+      if (canConvertStructure && textIds.length > 0) {
         const singular = textIds.length === 1;
         addSelectionMenuItems(menu, plugin, canvas, canvasFile, textIds, {
           manuscript: t(singular ? "advancedCanvas.toManuscriptSingular" : "advancedCanvas.toManuscript"),
@@ -880,7 +882,7 @@ export function registerAdvancedCanvasIntegration(plugin: FeuilletsPluginLike): 
           .filter((n): n is CanvasNode => !!n);
         const admissible = admissibleChapterNodes(selectedFull, isManuscriptPath);
         if (admissible.length >= 2) {
-          menu.addItem((item) =>
+          if (canConvertStructure) menu.addItem((item) =>
             item
               .setTitle(t("advancedCanvas.selectionMenu.createChapter"))
               .setIcon("folder-plus")
@@ -929,6 +931,7 @@ export function registerAdvancedCanvasIntegration(plugin: FeuilletsPluginLike): 
       if (!canvas) return;
       const canvasFile = canvas.view?.file;
       if (!isFeuilletsCarnet(plugin, canvasFile)) return;
+      const canConvertStructure = !plugin.isSheetCarnetFile?.(canvasFile);
 
       let data: FeuilletsCanvasNodeSelectionData | undefined;
       try {
@@ -945,7 +948,7 @@ export function registerAdvancedCanvasIntegration(plugin: FeuilletsPluginLike): 
         const nodeId = data.id;
         const ideaTitle = deriveTitle(data.text || "") || t("modal.canvasBridge.untitledIdea");
 
-        menu.addItem((item) =>
+        if (canConvertStructure) menu.addItem((item) =>
           item
             .setTitle(t("advancedCanvas.nodeMenu.toManuscript"))
             .setIcon("book-open")
@@ -955,7 +958,7 @@ export function registerAdvancedCanvasIntegration(plugin: FeuilletsPluginLike): 
               }).open();
             })
         );
-        menu.addItem((item) =>
+        if (canConvertStructure) menu.addItem((item) =>
           item
             .setTitle(t("advancedCanvas.nodeMenu.toResearch"))
             .setIcon("flask-conical")
@@ -995,7 +998,7 @@ export function registerAdvancedCanvasIntegration(plugin: FeuilletsPluginLike): 
       // manuscrit… », seulement s'il contient au moins un élément
       // admissible ; sinon l'action n'est simplement pas proposée. file et
       // link nodes ne reçoivent toujours aucune action dans ce Lot.
-      if (data.type === "group" && full) {
+      if (canConvertStructure && data.type === "group" && full) {
         const groupNode = full.nodes.find((n) => n.id === data.id);
         if (!groupNode) return;
         const isManuscriptPath = makeManuscriptPathChecker(plugin.app, plugin.settings);

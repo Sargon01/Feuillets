@@ -10,7 +10,8 @@ A practical path is **capture ideas → arrange notes → establish relationship
 
 - The Binder’s **Notebook** button opens the project Notebook.
 - A folder’s context menu offers **Create Notebook**, then **Open Notebook** for its own visual workspace.
-- The **Notebooks** sidebar tab, under **Available Carnets**, lets you find registered Notebooks, open them or create the suggested context’s Notebook. The displayed paths distinguish folders with identical names.
+- A manuscript sheet’s context menu offers the same actions for its own Notebook. This also works with Markdown files without frontmatter.
+- The **Notebooks** sidebar tab lists registered Notebooks and offers to create one for the active sheet. The shortest distinguishing path is shown when names repeat.
 
 A folder Notebook is titled **Notebook · Folder name**. Its identity is separate from the folder name: a rename or move tracked by Feuillets inside the project preserves the association. Deleting a folder and creating another with the same name is not the same as moving the original.
 
@@ -18,9 +19,19 @@ A Research folder explicitly linked to a Binder folder can share the **same logi
 
 See [Binder and navigation](BINDER-AND-NAVIGATION.md), [Workspaces](WORKSPACES.md) and [Research and linked folders](RESEARCH-AND-LINKED-FOLDERS.md).
 
+### A sheet’s Notebook
+
+**Notebook · Sheet name** opens a native Canvas with the same text notes, images, file cards, mind maps, connections, appearance and arrangement tools. The Binder Plan and conversions that create manuscript or Research items are unavailable in sheet Notebooks.
+
+The association lives in the project settings. The Canvas lives in the `Carnets` folder in the project’s resources. Renames and moves tracked by Obsidian preserve the Notebook. An individual sheet copy starts without a Notebook. Snapshots and rewrites leave the Canvas in place.
+
+After deleting the sheet or moving it outside the manuscript, the Canvas remains available in **Notebooks**, marked **sheet missing or replaced**. Restoring the original file recovers the association if its creation time survives. A new file at the same path can have its own Notebook. After deleting a Canvas, use **Create notebook** to make a new one on demand.
+
+Exporting and importing a `.feuil` package or using **Duplicate the active project with its resources** transfers sheet Notebooks and their associations. ZIP backups have a separate restoration step. [Backups and versions](REWRITING-BACKUPS-AND-VERSIONS.md#backups)
+
 ## 1. Capture ideas while writing
 
-**Notebook: capture an idea** opens a quick entry and adds a text note. From the command palette it targets the project Notebook; from **Notebooks → Notebook tools** it uses the chosen Notebook. It does not turn the idea into a manuscript sheet or require you to leave the current text.
+**Notebook: capture an idea** opens a quick entry and adds a text note. The command palette targets an active sheet Notebook when one is open, and the project Notebook otherwise. Under **Notebooks → Notebook tools**, it uses the chosen Notebook.
 
 To bring existing writing into your visual work:
 
