@@ -44,7 +44,7 @@ The archive manifest also keeps the information needed to rebuild the supported 
 - narrative-thread state used by the project;
 - links between Binder nodes and Research folders.
 
-A portable project includes editorial packet configurations and per-note settings whose paths stay inside the project. Feuillets restores those paths on import. Letters, outgoing packets and sent versions travel as project files. Courrier resolves draft submission plans relative to the new location and preserves historical archive YAML. Transfer the address book, Courrier preferences and any letter resources outside the project separately. Working on submissions requires both plugins in the destination vault.
+A portable project includes editorial packet configurations and per-note settings whose paths stay inside the project. Feuillets restores those paths on import. Letters, outgoing packets and sent versions travel as project files. Courrier resolves draft submission plans relative to the new location and preserves historical archive YAML. Transfer the address book, Courrier preferences and any letter resources outside the project separately. To resume tracking submissions, enable Feuillets and [Courrier 0.2.0](https://github.com/Sargon01/Courrier/releases/tag/0.2.0) or later in the destination vault.
 
 The package also carries sheet Notebook Canvases and their associations. On import, Feuillets rebinds identified owners to the copied files and updates file cards when their internal target was copied. Continuous preferences and date display formats are also preserved.
 

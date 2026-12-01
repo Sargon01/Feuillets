@@ -10,7 +10,7 @@ Feuillets separates the comfortable editor appearance from the composition of th
 
 In the Binder, open **Editorial folder** using the folder and cog icon. Open a note in the central editor. **Composition** and **Layout** on the right apply to that note. Each note has its own settings, separate from the manuscript.
 
-Choose a template and settings for each note in Edition. Feuillets alone can compose, save and duplicate a packet configuration, produce its documents. An active Courrier build with a compatible API handles the form, the letter created from the Markdown template and submission tracking. An older build may offer the individual attachment picker. Starting from an existing letter requires Courrier support for copying that letter. Send the files yourself.
+Choose a template and settings for each note in Edition. Feuillets alone can compose, save and duplicate a packet configuration, produce its documents. [Courrier 0.2.0](https://github.com/Sargon01/Courrier/releases/tag/0.2.0) or later, when enabled, handles the form, the letter created from the Markdown template and submission tracking. An older build may offer the individual attachment picker. Starting from an existing letter requires Courrier support for copying that letter. Send the files yourself.
 
 1. Click **Compose packet**. Select and order the documents, then choose a **Composite PDF**, **Separate PDFs**, or **Separate DOCX** files. The manuscript or an excerpt and the author and title header are optional. Save the configuration to reopen, edit, or duplicate it.
 2. Use **Preview** for working exports. Saving the first output creates the working folder. Change the filename to keep both outputs, or confirm replacement. An existing DOCX is copied as a separate attachment.

@@ -4,7 +4,7 @@
 
 **Website: https://sargon01.github.io/feuillets-site/**
 
-> Documentation in preparation for **Feuillets 4.0.0**. [Upcoming changes](CHANGELOG.md#400--à-paraître)
+> Documentation for **Feuillets 4.0.0**. [Release notes](CHANGELOG.md#400--2026-12-01)
 
 ## Write, organize and publish your projects in Obsidian.
 
@@ -12,7 +12,7 @@ Feuillets starts with your Markdown files. Write a book, prepare a meeting or pu
 
 - **Literary and academic writing and research.** Structure a manuscript, write in Continuous and document your sources. [An author’s workflow](docs/AUTHOR-WORKFLOW.md)
 - **Document-based and professional projects.** Organize working documents, prepare meetings and find minutes by date. [Meeting management](docs/MEETING-MANAGEMENT.md)
-- **Composition, publication and editorial submissions.** Compose a standalone sheet or a complete packet. Use Courrier to track submissions. [Composition and export](docs/COMPOSITION-AND-EXPORT.md)
+- **Composition, publication and editorial submissions.** Compose a standalone sheet or a complete packet. Use [Courrier 0.2.0](https://github.com/Sargon01/Courrier/releases/tag/0.2.0) or later to track submissions. [Composition and export](docs/COMPOSITION-AND-EXPORT.md)
 
 **Local Markdown · No account · No telemetry · No lock-in · GPL-3.0**
 

@@ -340,7 +340,7 @@ Le menu contextuel propose aussi **Afficher les caractères invisibles** ou **Ma
 
 - composition indépendante et gabarit propre à chaque note éditoriale.
 - configurations réutilisables du compositeur, PDF composite ou séparés et DOCX séparés.
-- avec Courrier compatible, préparation avec ou sans lettre, personnalisation par destinataire, suivi et archivage des versions envoyées.
+- avec [Courrier 0.2.0](https://github.com/Sargon01/Courrier/releases/tag/0.2.0) ou ultérieur, préparation avec ou sans lettre, personnalisation par destinataire, suivi et archivage des versions envoyées.
 
 ## Fiabilité des exports
 

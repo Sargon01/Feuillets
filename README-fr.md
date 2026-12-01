@@ -4,7 +4,7 @@
 
 **Site officiel : https://sargon01.github.io/feuillets-site/**
 
-> Documentation en préparation pour **Feuillets 4.0.0**. [Changements à paraître](CHANGELOG.md#400--à-paraître)
+> Documentation de **Feuillets 4.0.0**. [Notes de version](CHANGELOG.md#400--2026-12-01)
 
 ## Écrivez, organisez et publiez vos projets dans Obsidian.
 
@@ -12,7 +12,7 @@ Feuillets part de vos fichiers Markdown. Écrivez un livre, préparez une réuni
 
 - **Écriture littéraire, universitaire et recherche.** Structurez un manuscrit, écrivez en Continu et documentez vos sources. [Parcours d’auteur](docs/PARCOURS-AUTEUR.md)
 - **Projets documentaires et professionnels.** Classez les pièces de travail, préparez vos réunions et retrouvez les comptes rendus par date. [Gestion des réunions](docs/GESTION-DES-REUNIONS.md)
-- **Composition, publication et soumissions éditoriales.** Composez un feuillet autonome ou un dossier complet. Avec Courrier, suivez vos soumissions. [Composition et export](docs/COMPOSITION-ET-EXPORT.md)
+- **Composition, publication et soumissions éditoriales.** Composez un feuillet autonome ou un dossier complet. Avec [Courrier 0.2.0](https://github.com/Sargon01/Courrier/releases/tag/0.2.0) ou ultérieur, suivez vos soumissions. [Composition et export](docs/COMPOSITION-ET-EXPORT.md)
 
 **Markdown local · Aucun compte · Aucune télémétrie · Aucun verrouillage · GPL-3.0**
 

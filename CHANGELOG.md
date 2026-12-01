@@ -2,7 +2,7 @@
 
 Toutes les évolutions notables du plugin sont consignées ici.
 
-## 4.0.0 — À paraître
+## 4.0.0 — 2026-12-01
 
 ### Projets professionnels et gestion des réunions
 
@@ -27,7 +27,7 @@ Toutes les évolutions notables du plugin sont consignées ici.
 ### Dossier éditorial et soumissions
 
 - Composez des documents indépendants, chacun avec son gabarit et ses réglages. Enregistrez une configuration réutilisable pour produire un PDF composite, des PDF séparés ou des DOCX séparés.
-- Avec Courrier compatible, préparez une soumission à partir d’une lettre générique, d’une lettre Courrier existante ou sans lettre. Personnalisez les pièces par destinataire, préparez le dossier à envoyer, archivez la version transmise et dupliquez la configuration pour un autre destinataire. [Dossier éditorial et soumissions](docs/COMPOSITION-ET-EXPORT.md#dossier-éditorial-et-soumissions)
+- Avec [Courrier 0.2.0](https://github.com/Sargon01/Courrier/releases/tag/0.2.0) ou ultérieur, préparez une soumission à partir d’une lettre générique, d’une lettre Courrier existante ou sans lettre. Personnalisez les pièces par destinataire, préparez le dossier à envoyer, archivez la version transmise et dupliquez la configuration pour un autre destinataire. [Dossier éditorial et soumissions](docs/COMPOSITION-ET-EXPORT.md#dossier-éditorial-et-soumissions)
 
 ### Composition et typographie
 

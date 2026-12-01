@@ -331,7 +331,7 @@ The editor context menu also offers **Show invisible characters** or **Hide invi
 
 - Independent composition and a separate template for each editorial note.
 - Reusable packet configurations, composite or separate PDFs, and separate DOCX files.
-- With compatible Courrier, prepare a submission with or without a letter, tailor it to the recipient, track it and archive sent versions.
+- With [Courrier 0.2.0](https://github.com/Sargon01/Courrier/releases/tag/0.2.0) or later, prepare a submission with or without a letter, tailor it to the recipient, track it and archive sent versions.
 
 ## Export reliability
 
