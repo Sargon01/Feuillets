@@ -24,6 +24,8 @@ ZIP backups also include the Outline column order and sort for the project and i
 
 To recover sheet Notebooks, extract the project files and open the restored manuscript. Put the ZIP in the vault and choose **Restore sheet notebook associations** from its context menu. If the ZIP is hidden, enable **Show all file types** in Obsidian. Restoration links the available Canvases to sheets whose contents match the archive and preserves existing associations. [Sheet Notebooks](HOW-TO-NOTEBOOK.md#a-sheets-notebook)
 
+**Duplicate the active project with its resources** creates an independent project next to the original, including its resources and sheet Notebooks. Open the copy from the project manager.
+
 ## Snapshots
 
 A snapshot marks a precise state of one sheet or the project before risky rewriting. It is a comparison/restoration point.

@@ -2,6 +2,50 @@
 
 Toutes les évolutions notables du plugin sont consignées ici.
 
+## 4.0.0 — À paraître
+
+### Projets professionnels et gestion des réunions
+
+- Retrouvez les réunions, documents préparatoires et comptes rendus d’un projet Libre à l’aide du Plan, de la Chronologie et des filtres de dates. Les fichiers Markdown restent la source. [Guide des réunions](docs/GESTION-DES-REUNIONS.md)
+
+### Organisation documentaire et temporelle
+
+- Retrouvez les filtres actifs au retour dans une vue, sauvegardez des combinaisons réutilisables et choisissez les critères dans des menus par catégorie. Les anciens labels de couleur sont reconnus dans les deux langues.
+- Réorganisez les colonnes du Plan et retrouvez leur ordre, le tri et le format des dates dans le projet ou l’espace de travail.
+- Saisissez des dates naturelles ou ISO, historiques, partielles ou approximatives, avec heure facultative. L’éditeur de dates gère aussi les formes numériques compatibles avec la langue. Choisissez un affichage **Long**, **Court** ou **ISO** et filtrez par périodes fixes ou relatives.
+
+### Écriture et Continu
+
+- Ouvrez la sélection filtrée du Plan dans Continu et relisez-la dans l’ordre du Classeur ou par date. Le tri d’affichage préserve l’ordre du Classeur et de la compilation.
+- Affichez ou masquez les caractères invisibles depuis les menus contextuels de Markdown et de Continu.
+
+### Carnets
+
+- Créez un Carnet individuel depuis le menu d’un feuillet et retrouvez-le dans **Carnets**. Son UUID suit le feuillet lors des déplacements pris en charge. La copie du feuillet démarre sans Carnet. La suppression du feuillet conserve le Canvas et la restauration de l’original peut rétablir l’association.
+- Les Carnets de feuillet utilisent les outils du Canvas natif. Le Plan Binder reste disponible dans ses périmètres de projet et de dossier.
+
+### Dossier éditorial et soumissions
+
+- Composez des documents indépendants, chacun avec son gabarit et ses réglages. Enregistrez une configuration réutilisable pour produire un PDF composite, des PDF séparés ou des DOCX séparés.
+- Avec Courrier compatible, préparez une soumission à partir d’une lettre générique, d’une lettre Courrier existante ou sans lettre. Personnalisez les pièces par destinataire, préparez le dossier à envoyer, archivez la version transmise et dupliquez la configuration pour un autre destinataire. [Dossier éditorial et soumissions](docs/COMPOSITION-ET-EXPORT.md#dossier-éditorial-et-soumissions)
+
+### Composition et typographie
+
+- Appliquez des lettrines tombantes ou montantes dans les ouvertures de section, avec adaptation aux paragraphes courts et choix de petites capitales pour les dialogues. Les réglages sont conservés dans le gabarit.
+- Les DOCX respectent les familles de polices personnalisées des titres H1 à H6.
+
+### Exports et fiabilité
+
+- Suivez la préparation du PDF avant l’ouverture du dialogue natif. Le rendu reste disponible pendant le cycle d’impression.
+- Intégrez au dossier éditorial un PDF produit ailleurs. Les contrôles signalent les fichiers PDF invalides ou tronqués.
+- Les segments liminaires sans chemin conservent leur type lors de la génération des signets DOCX.
+
+### Portabilité
+
+- Les paquets `.feuil` transportent les configurations éditoriales et les réglages des documents internes au projet. Les filtres, l’organisation du Plan, les préférences du Continu et les formats de dates sont également conservés.
+- L’import `.feuil` et la duplication complète conservent les associations et les Canvas des Carnets de feuillet. Après extraction d’un ZIP récent, restaurez les associations depuis le menu contextuel de l’archive.
+
+
 ## 3.9.0 — 2026-11-23
 
 **Feuillets 3.9.0 — L’historique des réécritures**

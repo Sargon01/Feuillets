@@ -2,7 +2,7 @@
 
 > [Français](DECOUVRIR.md) · **English** · [Documentation index](README.md)
 
-Feuillets is a writing studio built **inside** Obsidian. Your manuscript remains a set of ordinary Markdown files; Feuillets adds the tools around it as the project grows.
+Feuillets helps you write, organize and publish projects in Obsidian. A manuscript, a work folder and a series of meeting minutes all use ordinary Markdown files. Try Candide to explore the writing workshop, or follow the guide to start with a Free project. [Meeting management](MEETING-MANAGEMENT.md)
 
 You do not need to learn all of Feuillets before you start.
 

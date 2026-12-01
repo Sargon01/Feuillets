@@ -57,6 +57,8 @@ A folder stores only the differences it actually needs to override. For example,
 
 Not every Feuillets setting is necessarily locally overridable. The interface exposes the supported settings and lets you return to the inherited value without copying the parent’s settings.
 
+Outline remembers column order and sorting in the project or declared workspace. Date format and Continuous display preferences can also be set at those levels. A folder that is only isolated uses the applicable settings context. [Document dates](FEATURES.md#document-dates) · [Continuous](CONTINUOUS-MODE.md#chronological-order-and-filtering)
+
 ## Workspace or independent work?
 
 An ordinary workspace changes the local working context but remains part of the project’s main editorial unit. When a folder must become a volume, book or other independently composed unit, open its workspace settings and choose **Define this folder as a work**.

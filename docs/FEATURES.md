@@ -2,6 +2,14 @@
 
 > [Français](FONCTIONNALITES.md) · **English** · [Documentation index](README.md)
 
+## Professional projects and meetings
+
+- Free projects for agendas, Research documents, minutes and decisions recorded in Markdown.
+- Relative and custom date filters, sorted Outline, Timeline and chronological Continuous for finding and reading meetings.
+- Individual export to desktop PDF or DOCX.
+
+[Meeting management](MEETING-MANAGEMENT.md)
+
 ## Manuscript and structure
 
 ### Projects and existing-vault compatibility
@@ -26,7 +34,7 @@ See [Portable `.feuil` project](PORTABLE-FEUIL-PROJECT.md).
 - drag back to root;
 - multi-select;
 - title/content search;
-- status/label/progress filters;
+- Persistent filters per view and reusable combinations per project. Menus group criteria by category and recognize legacy color label values.
 - configurable sheet preview;
 - optional per-sheet Markdown structure: H1 to H6 headings, direct navigation, collapsible branches, and subtle current-heading tracking;
 - vertical movement of a complete section by its heading, plus subtree promotion/demotion from the menu or horizontal dragging, with ATX and Setext support;
@@ -61,7 +69,7 @@ In the native Markdown editor, the context menu can offer **Footnote >**, **Anno
 
 ### Notebook
 
-- project Notebook and **Notebooks attached to folders**;
+- Project, folder and individual sheet **Notebooks** created on demand. A sheet copy starts without a Notebook. Trashing the sheet leaves its Canvas available. The Binder Plan is unavailable in a sheet Notebook.
 - real Obsidian Canvas, without a proprietary visual format;
 - folder Notebook identity preserved across rename/move operations;
 - a linked Research folder can share the same logical Notebook as its Binder folder;
@@ -316,3 +324,19 @@ In **Journal**, expand sheet groups in Binder order and page through earlier int
 History lets you inspect successive steps; it is neither a guaranteed backup nor automatic restoration. **Manual snapshots** provide reference points and passage restoration; **manuscript versions** explore another editorial direction; **ZIP backups** protect against file loss. See the [history guide](REWRITE-HISTORY.md) for recovery limits.
 
 In **Interface → Appearance**, **Show formatting marks**, or the **Show/hide formatting marks** command, displays spaces, tabs and paragraph-end marks in Markdown and Continuous editors. This optional display changes neither Markdown text nor Preview.
+
+The editor context menu also offers **Show invisible characters** or **Hide invisible characters**.
+
+## Editorial packets and submissions
+
+- Independent composition and a separate template for each editorial note.
+- Reusable packet configurations, composite or separate PDFs, and separate DOCX files.
+- With compatible Courrier, prepare a submission with or without a letter, tailor it to the recipient, track it and archive sent versions.
+
+## Export reliability
+
+- Desktop PDF with preparation feedback and print-cycle cleanup tied to native dialog events.
+- Basic PDF structure checks for editorial PDFs imported or detected in the expected destination.
+- DOCX output with custom H1–H6 font families and correct handling of pathless front-matter segments when generating bookmarks.
+
+[Composition and export](COMPOSITION-AND-EXPORT.md)

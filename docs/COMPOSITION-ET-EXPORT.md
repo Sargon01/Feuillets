@@ -10,6 +10,8 @@ Feuillets sépare l’apparence confortable de l’éditeur de la composition du
 
 Dans le Classeur, ouvrez **Dossier éditorial** avec l’icône de dossier et roue dentée. Ouvrez une note dans l’éditeur central. **Composition** et **Mise en page**, à droite, s’appliquent à cette note. Ses réglages sont indépendants de ceux du manuscrit et des autres notes.
 
+Choisissez pour chaque note son propre gabarit et ses réglages dans Édition. Feuillets seul peut composer, enregistrer et dupliquer une configuration, produire les pièces. Courrier actif avec une API compatible prend en charge le formulaire, la lettre créée à partir du modèle Markdown et le suivi des soumissions. Une version plus ancienne peut proposer le sélecteur de pièces individuel. Le parcours à partir d’une lettre existante exige la prise en charge de sa copie par Courrier. Les fichiers sont à transmettre vous-même.
+
 1. Cliquez sur **Composer le dossier**. Cochez les documents, placez-les dans l’ordre souhaité et choisissez **PDF composite**, **PDF séparés** ou **DOCX séparés**. Le manuscrit ou un extrait ainsi que l’en-tête auteur et titre sont facultatifs. Enregistrez la configuration pour la retrouver, la modifier ou la dupliquer.
 2. Utilisez **Aperçu** pour les sorties de travail. La première sortie enregistrée crée le dossier de travail. Changez le nom du fichier pour conserver les deux sorties, ou confirmez son remplacement. Un DOCX existant est copié comme pièce séparée.
 3. Avec Courrier actif, utilisez **Préparer une soumission** selon l’un de ces parcours.
@@ -22,6 +24,8 @@ Dans le Classeur, ouvrez **Dossier éditorial** avec l’icône de dossier et ro
 5. Après transmission des fichiers, choisissez **Marquer comme envoyée**. Courrier vérifie et copie le dossier dans **Versions envoyées**, puis enregistre la date d’envoi et la relance. **Dupliquer la soumission** réutilise la configuration pour un autre destinataire.
 
 Annuler le formulaire Courrier ramène au compositeur. Annuler le dialogue d’impression laisse le fichier en attente. Le dialogue natif contrôle l’enregistrement, la destination et les options d’impression. Pour un dossier composite, vérifiez les tailles et marges des différentes parties dans le PDF produit, car leur respect dépend du dialogue et du pilote. Une source supprimée ou déplacée hors du périmètre éditorial reste signalée dans la configuration. Restaurez-la ou retirez-la de la composition avant de la produire.
+
+Feuillets contrôle la structure minimale des PDF intégrés ou trouvés au chemin attendu et signale les fichiers invalides ou tronqués. Ce contrôle ne vérifie pas le contenu des pages. Les archives `.feuil` transportent les pièces et configurations éditoriales internes au projet. Les réglages de Courrier, son carnet d’adresses et ses ressources externes se transfèrent séparément. [Projet portable](PROJET-PORTABLE-FEUIL.md)
 
 ## Onglet Édition
 
@@ -134,6 +138,8 @@ Une composition peut viser :
 Le moteur évite les doublons lorsqu’un dossier et l’un de ses descendants sont tous deux sélectionnés.
 
 ## Export
+
+Sur ordinateur, **Préparation du PDF…** reste affiché pendant la composition avant le dialogue natif. Feuillets attend la fin du cycle d’impression pour libérer le rendu, sans recevoir de confirmation du fichier enregistré. Les signets PDF automatiques sont indisponibles. En DOCX, les familles personnalisées des titres H1 à H6 sont prises en compte et les segments liminaires sans fichier source gardent leur type lors de la génération des signets.
 
 La barre rapide suit quatre commandes : **Portée → Contenu → Format → Exporter**.
 

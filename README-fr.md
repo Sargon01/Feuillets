@@ -4,15 +4,15 @@
 
 **Site officiel : https://sargon01.github.io/feuillets-site/**
 
-> Documentation de **Feuillets 3.9.0**. Consultez les [notes de version](CHANGELOG.md#390--2026-11-23) pour les changements depuis la 3.8.0.
+> Documentation en préparation pour **Feuillets 4.0.0**. [Changements à paraître](CHANGELOG.md#400--à-paraître)
 
-## Écrivez tout votre livre dans Obsidian.
+## Écrivez, organisez et publiez vos projets dans Obsidian.
 
-**Feuillets garde Markdown comme manuscrit et construit autour de lui l’environnement de travail de l’auteur.**
+Feuillets part de vos fichiers Markdown. Écrivez un livre, préparez une réunion ou composez un dossier à envoyer en gardant les sources dans votre coffre. Vous pouvez adopter un dossier existant et organiser ses documents à votre manière.
 
-**Feuillets transforme de simples fichiers Markdown en un environnement complet d’écriture longue dans Obsidian.**
-
-Organisez des fichiers séparés comme un manuscrit, écrivez-en plusieurs comme un seul document continu réellement éditable, révisez votre texte, prévisualisez le livre composé et exportez-le — sans quitter votre coffre ni enfermer vos textes dans un format de projet propriétaire.
+- **Écriture littéraire, universitaire et recherche.** Structurez un manuscrit, écrivez en Continu et documentez vos sources. [Parcours d’auteur](docs/PARCOURS-AUTEUR.md)
+- **Projets documentaires et professionnels.** Classez les pièces de travail, préparez vos réunions et retrouvez les comptes rendus par date. [Gestion des réunions](docs/GESTION-DES-REUNIONS.md)
+- **Composition, publication et soumissions éditoriales.** Composez un feuillet autonome ou un dossier complet. Avec Courrier, suivez vos soumissions. [Composition et export](docs/COMPOSITION-ET-EXPORT.md)
 
 **Markdown local · Aucun compte · Aucune télémétrie · Aucun verrouillage · GPL-3.0**
 
@@ -54,7 +54,7 @@ Un feuillet peut rester un article, une nouvelle, une chronique ou un chapitre a
 
 - un **Classeur** hiérarchique ;
 - des **Cartes**, un **Plan**, un **Chemin de fer** et une **Chronologie** ;
-- un **Carnet** visuel global ou attaché à un dossier, avec **Plan du Binder** et **mindmaps** ;
+- un **Carnet** visuel de projet, de dossier ou de feuillet, avec **mindmaps** et **Plan du Binder** dans les périmètres compatibles ;
 - un espace **Recherche** ;
 - des **annotations de travail** ;
 - le mode **Continu**, pour écrire plusieurs feuillets comme un seul manuscrit ;
@@ -226,7 +226,7 @@ L’onglet **Édition** contient les surfaces liées à la production du documen
 
 La **Première page** n’existe qu’à un seul endroit : Composition. Sa présentation réutilise le même gabarit que l’Aperçu et les exports.
 
-La barre d’Édition regroupe **Portée**, **Contenu**, **Format** puis **Exporter**, avec l’actualisation de l’Aperçu. Le menu Contenu permet de publier le document complet, une extraction ou une collection. Le nom de fichier n’est plus un réglage visible : Feuillets gère le nom de sortie et conserve les valeurs historiques pour compatibilité.
+La barre d’Édition regroupe **Portée**, **Contenu**, **Format** puis **Exporter**, avec l’actualisation de l’Aperçu. Le menu Contenu permet de publier le document complet, une extraction ou une collection. Les notes du **Dossier éditorial** peuvent avoir leurs propres gabarits. Le compositeur réunit les pièces choisies et Courrier peut prendre en charge le suivi des soumissions. [Dossier éditorial et soumissions](docs/COMPOSITION-ET-EXPORT.md#dossier-éditorial-et-soumissions)
 
 ![Prévisualiser, composer et exporter un manuscrit avec l’espace Édition de Feuillets](docs/feuillets-edition-apercu.gif)
 

@@ -6,6 +6,8 @@
 
 Un outil né de l’écriture, pas d’une théorie de l’écriture.
 
+Le même principe s’applique à un compte rendu, un dossier de recherche ou une soumission. Le fichier Markdown porte le texte et reste lisible dans le coffre. Les dates, vues et outils de composition sont là pour retrouver les documents et préparer leur diffusion.
+
 ---
 
 ## Les principes

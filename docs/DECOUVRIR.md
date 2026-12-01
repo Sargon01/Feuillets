@@ -2,7 +2,7 @@
 
 > **Français** · [English](DISCOVER.md) · [Index](README.md)
 
-Feuillets est un atelier d’écriture construit **dans** Obsidian. Votre manuscrit reste constitué de fichiers Markdown ordinaires ; Feuillets ajoute autour de lui les outils nécessaires à mesure que le projet grandit.
+Feuillets vous aide à écrire, organiser et publier vos projets dans Obsidian. Un manuscrit, un dossier de travail ou une série de comptes rendus s’appuient sur les mêmes fichiers Markdown. Essayez Candide pour découvrir l’atelier d’écriture, ou suivez le guide pour partir d’un projet Libre. [Gestion des réunions](GESTION-DES-REUNIONS.md)
 
 Vous n’avez pas besoin d’apprendre tout Feuillets avant de commencer.
 

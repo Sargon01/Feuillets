@@ -4,13 +4,15 @@
 
 **Website: https://sargon01.github.io/feuillets-site/**
 
-> Documentation for **Feuillets 3.9.0**. See the [release notes](CHANGELOG.md#390--2026-11-23) for changes since 3.8.0.
+> Documentation in preparation for **Feuillets 4.0.0**. [Upcoming changes](CHANGELOG.md#400--à-paraître)
 
-## Write your whole book in Obsidian.
+## Write, organize and publish your projects in Obsidian.
 
-**Feuillets turns ordinary Markdown files into a complete long-form writing workflow inside Obsidian.**
+Feuillets starts with your Markdown files. Write a book, prepare a meeting or put together a submission while keeping the source documents in your vault. You can adopt an existing folder and organize its documents your own way.
 
-Organize separate files as a manuscript, write several of them as one continuous editable document, revise your work, preview the composed book, and export it — without leaving your vault or locking your text into a proprietary project format.
+- **Literary and academic writing and research.** Structure a manuscript, write in Continuous and document your sources. [An author’s workflow](docs/AUTHOR-WORKFLOW.md)
+- **Document-based and professional projects.** Organize working documents, prepare meetings and find minutes by date. [Meeting management](docs/MEETING-MANAGEMENT.md)
+- **Composition, publication and editorial submissions.** Compose a standalone sheet or a complete packet. Use Courrier to track submissions. [Composition and export](docs/COMPOSITION-AND-EXPORT.md)
 
 **Local Markdown · No account · No telemetry · No lock-in · GPL-3.0**
 
@@ -80,7 +82,7 @@ A sheet may remain an article, short story, column or standalone chapter. Severa
 
 - a hierarchical **Binder**;
 - **Cards**, **Outline**, **Story arcs** and **Timeline**;
-- a project or folder **Notebook** workshop: free notes, connections, inspector, styles, stacks and mind maps; the project Binder Plan opens in the project Notebook;
+- a project, folder or sheet **Notebook** workshop with free notes, connections, an inspector, styles, stacks and mind maps. The project Binder Plan opens in the project Notebook;
 - project **Research**;
 - **working annotations**;
 - **Continuous** mode, to write several sheets as one manuscript;
@@ -252,7 +254,7 @@ The **Edition** tab contains the document-production surfaces:
 
 The **First page** has one owner only: Composition. Its presentation uses the same template model as Preview and export.
 
-Edition groups **Scope**, **Content**, **Format** and **Export**, alongside Preview refresh. The Content menu selects the full document, an extraction or a collection. Output file naming is no longer exposed as a normal control; Feuillets resolves it automatically while preserving legacy values for compatibility.
+Edition groups **Scope**, **Content**, **Format** and **Export**, alongside Preview refresh. The Content menu selects the full document, an extraction or a collection. Notes in the **Editorial folder** can have their own templates. The packet composer assembles the selected documents, and Courrier can track submissions. [Editorial folder and submissions](docs/COMPOSITION-AND-EXPORT.md#editorial-folder-and-submissions)
 
 ![Preview, compose and export a manuscript with Feuillets Edition](docs/feuillets-edition-apercu.gif)
 

@@ -30,7 +30,7 @@ Depuis le Classeur ou le Plan :
 
 Les commandes **Filtrer les feuillets** et **Ordre d’affichage** sont accessibles depuis le **menu contextuel du Continu** (clic droit dans l’éditeur), le **menu natif de l’onglet** (clic droit sur l’onglet) ainsi que l’en-tête de la vue lorsqu’il est affiché :
 
-- **Ordre d’affichage** : **Ordre du Classeur** (par défaut), **Chronologique croissant** ou **Chronologique décroissant**, selon le même comparateur de dates que le Plan et la Chronologie (dates partielles, heures, dates historiques ; feuillets sans date ou à date invalide placés en fin dans l’ordre du Classeur).
+- **Ordre d’affichage** : **Ordre du Classeur** (par défaut), **Ordre chronologique croissant** ou **Ordre chronologique décroissant**, selon le même comparateur de dates que le Plan et la Chronologie (dates partielles, heures, dates historiques ; feuillets sans date ou à date invalide placés en fin dans l’ordre du Classeur).
 - **Filtres** : critères partagés (statut, étiquette, point de vue, progression, tag, filtres temporels dynamiques comme *Aujourd’hui*, *Cette semaine*, *Passées*, *À venir*, période personnalisée) et filtres enregistrés du projet.
 
 Le changement d’ordre est **strictement visuel** : il ne modifie ni le Classeur, ni les fichiers, ni l’ordre de compilation des exports. Tant qu’aucun filtre ni tri chronologique n’est actif, l’interface reste entièrement dégagée ; dès qu’un filtre ou un tri chronologique est appliqué, un bandeau compact rappelle les critères actifs, le nombre de feuillets affichés et propose une réinitialisation rapide. Lorsqu’aucun feuillet ne correspond, un état vide explicite permet d’ajuster ou réinitialiser les critères.

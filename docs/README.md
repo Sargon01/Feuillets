@@ -1,12 +1,10 @@
 # Documentation Feuillets / Feuillets documentation
 
-Feuillets est un atelier d’écriture dans Obsidian. Les fichiers Markdown restent la source du manuscrit ; les vues, Carnets et outils de publication travaillent autour d’eux.
+Feuillets aide à écrire, organiser et publier des projets dans Obsidian. Les fichiers Markdown restent la source du manuscrit, du dossier de travail ou du compte rendu.
 
-Feuillets is a writing workshop inside Obsidian. Markdown files remain the manuscript source; views, Notebooks and publishing tools work around them.
+Feuillets helps you write, organize and publish projects in Obsidian. Markdown files remain the source for manuscripts, work folders and meeting minutes.
 
-> Documentation de **Feuillets 3.9.0**. Les notes historiques restent accessibles ci-dessous.
->
-> Documentation for **Feuillets 3.9.0**. Historical release notes remain available below.
+> Documentation en préparation pour **Feuillets 4.0.0** · Documentation in preparation for **Feuillets 4.0.0**. [Changements à paraître / Upcoming changes](../CHANGELOG.md#400--à-paraître)
 
 ## Commencer / Start here
 
@@ -21,6 +19,7 @@ Feuillets is a writing workshop inside Obsidian. Markdown files remain the manus
 | 7. Renvoyer et citer / Refer and cite | [Références croisées](CROSS-REFERENCES.md) · [Citations BibTeX et CSL](CITATIONS-BIBTEX-ET-PANDOC.md) | [Cross-references](CROSS-REFERENCES-EN.md) · [BibTeX and CSL citations](BIBTEX-CITATIONS-AND-PANDOC.md) |
 | 8. Réviser / Revise | [Sauvegardes et versions](VERSIONNAGE-ET-SECURITE.md) · [Historique](REWRITE-HISTORY.md) | [Backups and versions](REWRITING-BACKUPS-AND-VERSIONS.md) · [History](REWRITE-HISTORY.md) |
 | 9. Composer et exporter / Publish | [Composition et export](COMPOSITION-ET-EXPORT.md) | [Composition and export](COMPOSITION-AND-EXPORT.md) |
+| Projet professionnel / Professional project | [Gestion des réunions](GESTION-DES-REUNIONS.md) | [Meeting management](MEETING-MANAGEMENT.md) |
 
 ## Comprendre le projet / Understand the project
 

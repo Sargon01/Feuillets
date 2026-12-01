@@ -80,7 +80,7 @@ The Binder can select several sheets or folders for operations that accept a mul
 
 ## Search and filters
 
-Binder search can cover titles and, depending on the setting, sheet contents. Filters can combine status, label and progress.
+Binder search can cover titles and, depending on the setting, sheet contents. The filter menu groups choices by category. Combine date with status, label or progress.
 
 Each project restores its active filters when you switch projects, reopen a view or restart Obsidian. Binder criteria are independent of the Board and Outline. The Board menu also offers POV and tags. Story Arc keeps its own criteria and saved filters. Historical YAML values for colour labels are recognised in both languages.
 

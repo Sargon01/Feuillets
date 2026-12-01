@@ -56,6 +56,8 @@ Un dossier ne stocke que les différences qu’il doit réellement surcharger. P
 
 Tous les réglages Feuillets ne sont pas nécessairement surchargeables localement. L’interface indique les réglages pris en charge et permet de revenir à la valeur héritée sans recopier les réglages du parent.
 
+Le Plan mémorise l’ordre des colonnes et le tri dans le projet ou l’espace de travail déclaré. Le format des dates et les préférences d’affichage de Continu se règlent aussi à ces échelles. Les dossiers simplement isolés utilisent le contexte de réglage applicable. [Dates documentaires](FONCTIONNALITES.md#dates-documentaires) · [Continu](MODE-CONTINU.md#ordre-chronologique-et-filtrage)
+
 ## Espace de travail ou ouvrage indépendant ?
 
 Un espace ordinaire modifie le contexte local de travail mais reste dans l’unité éditoriale principale du projet. Lorsqu’un dossier doit devenir un tome, un livre ou une autre unité composée indépendamment, ouvrez ses réglages d’espace puis choisissez **Définir ce dossier comme ouvrage**.

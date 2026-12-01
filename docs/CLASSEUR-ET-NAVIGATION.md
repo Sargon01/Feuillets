@@ -80,7 +80,7 @@ Le Classeur permet de sélectionner plusieurs feuillets ou dossiers pour les op�
 
 ## Recherche et filtres
 
-La recherche du Classeur peut porter sur les titres et, selon le réglage, le contenu des feuillets. Les filtres peuvent combiner statut, label et progression.
+La recherche du Classeur peut porter sur les titres et, selon le réglage, le contenu des feuillets. Les filtres peuvent combiner statut, label, progression et date. Chaque catégorie ouvre ses propres choix.
 
 Chaque projet retrouve ses filtres après un changement de projet, la réouverture d’une vue ou le redémarrage d’Obsidian. Les critères du Classeur restent indépendants de ceux du Tableau et du Plan. Le menu du Tableau comprend aussi le point de vue et les tags. La Trame conserve ses propres critères et filtres enregistrés. Les anciennes valeurs YAML des labels de couleur sont reconnues dans les deux langues.
 

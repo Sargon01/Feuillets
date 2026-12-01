@@ -2,6 +2,14 @@
 
 > **Français** · [English](FEATURES.md) · [Index](README.md)
 
+## Projets professionnels et réunions
+
+- projet Libre pour les ordres du jour, les documents de Recherche, les comptes rendus et les décisions consignées en Markdown.
+- filtres de dates relatifs et personnalisés, Plan trié, Chronologie et Continu chronologique pour retrouver et relire les réunions.
+- export individuel en PDF sur ordinateur ou en DOCX.
+
+[Gestion des réunions](GESTION-DES-REUNIONS.md)
+
 ## Manuscrit et structure
 
 ### Projets et compatibilité avec les coffres existants
@@ -26,7 +34,7 @@ Voir [Projet portable `.feuil`](PROJET-PORTABLE-FEUIL.md).
 - glisser-déposer vers la racine ;
 - sélection multiple ;
 - recherche titre/contenu ;
-- filtres statut/label/progression ;
+- filtres persistants par vue et combinaisons enregistrées par projet. Les menus regroupent les critères par catégorie et reconnaissent les anciennes valeurs des labels de couleur.
 - aperçu configurable des feuillets ;
 - structure Markdown optionnelle par feuillet : titres H1 à H6, navigation directe, repli des branches et suivi discret du titre courant ;
 - déplacement vertical d’une section complète par ses titres, promotion/rétrogradation de toute une sous-arborescence par menu ou glisser horizontal, avec prise en charge ATX et Setext ;
@@ -61,7 +69,7 @@ Dans l’éditeur Markdown natif, le menu contextuel propose selon le contexte *
 
 ### Carnet
 
-- Carnet global du projet et **Carnets attachés aux dossiers** ;
+- Carnet du projet, **Carnets de dossier** et **Carnets de feuillet** créés à la demande. Une copie de feuillet repart sans Carnet. La corbeille du feuillet laisse son Canvas intact. Le Plan du Binder est indisponible dans un Carnet de feuillet.
 - vrai Canvas Obsidian, sans format visuel propriétaire ;
 - identité du Carnet de dossier conservée lors des renommages/déplacements ;
 - un dossier Recherche associé peut partager le même Carnet logique que son dossier Binder ;
@@ -325,3 +333,19 @@ Dans **Journal**, ouvrez les groupes repliables classés dans l’ordre du Class
 L’historique permet de consulter les étapes successives, sans garantir une sauvegarde ni une restauration automatique. Les **snapshots manuels** créent des points de référence et permettent de restaurer des passages ; les **versions du manuscrit** servent à explorer une autre direction ; les **sauvegardes ZIP** protègent contre la perte de fichiers. Voir le [guide de l’historique](REWRITE-HISTORY.md) pour les limites de récupération.
 
 Dans **Interface → Apparence**, **Afficher les caractères invisibles**, ou la commande **Afficher/masquer les caractères invisibles**, affiche les espaces, tabulations et marques de fin de paragraphe dans Markdown et Continu. Cette option facultative ne modifie ni le texte Markdown ni l’aperçu.
+
+Le menu contextuel propose aussi **Afficher les caractères invisibles** ou **Masquer les caractères invisibles**.
+
+## Dossier éditorial et soumissions
+
+- composition indépendante et gabarit propre à chaque note éditoriale.
+- configurations réutilisables du compositeur, PDF composite ou séparés et DOCX séparés.
+- avec Courrier compatible, préparation avec ou sans lettre, personnalisation par destinataire, suivi et archivage des versions envoyées.
+
+## Fiabilité des exports
+
+- PDF sur ordinateur avec indication de préparation et fermeture du cycle d’impression liée aux événements du dialogue natif.
+- contrôle de la structure minimale des PDF éditoriaux intégrés ou détectés dans la destination attendue.
+- DOCX avec familles de polices personnalisées H1–H6 et traitement correct des segments liminaires sans chemin lors de la génération des signets.
+
+[Composition et export](COMPOSITION-ET-EXPORT.md)

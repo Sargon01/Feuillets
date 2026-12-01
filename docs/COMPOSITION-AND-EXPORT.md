@@ -10,6 +10,8 @@ Feuillets separates the comfortable editor appearance from the composition of th
 
 In the Binder, open **Editorial folder** using the folder and cog icon. Open a note in the central editor. **Composition** and **Layout** on the right apply to that note. Each note has its own settings, separate from the manuscript.
 
+Choose a template and settings for each note in Edition. Feuillets alone can compose, save and duplicate a packet configuration, produce its documents. An active Courrier build with a compatible API handles the form, the letter created from the Markdown template and submission tracking. An older build may offer the individual attachment picker. Starting from an existing letter requires Courrier support for copying that letter. Send the files yourself.
+
 1. Click **Compose packet**. Select and order the documents, then choose a **Composite PDF**, **Separate PDFs**, or **Separate DOCX** files. The manuscript or an excerpt and the author and title header are optional. Save the configuration to reopen, edit, or duplicate it.
 2. Use **Preview** for working exports. Saving the first output creates the working folder. Change the filename to keep both outputs, or confirm replacement. An existing DOCX is copied as a separate attachment.
 3. With Courrier active, choose **Prepare a submission** using one of these routes.
@@ -22,6 +24,8 @@ In the Binder, open **Editorial folder** using the folder and cog icon. Open a n
 5. After sending the files, choose **Mark as sent**. Courrier checks and copies the packet into sent versions, then records the sent and follow-up dates. **Duplicate submission** reuses the configuration for another recipient.
 
 Cancelling the Courrier form returns to the composer. Cancelling the print dialog leaves the PDF pending. The native dialog controls saving, the destination, and print settings. For a composite packet, check each part’s paper size and margins in the resulting PDF because the print dialog and driver affect them. If you delete a source or move it outside the editorial area, the configuration continues to show it. Restore the source or remove it from the composition before generating the packet.
+
+Feuillets checks the basic structure of PDFs imported or found at the expected path and flags invalid or truncated files. This check does not verify page contents. A `.feuil` archive carries editorial documents and configurations within the project. Transfer Courrier settings, address book and external resources separately. [Portable project](PORTABLE-FEUIL-PROJECT.md)
 
 ## Edition tab
 
@@ -106,6 +110,8 @@ Opening treatments appear in **Preview**, **PDF** and **DOCX**. Preview and PDF 
 Composition can target one sheet, a folder and descendants, a file/folder selection, or the whole project. Descendants are deduplicated when both a parent folder and child are selected.
 
 ## Export
+
+On desktop, **Preparing PDF…** is shown while the document is composed before the native dialog opens. Feuillets waits for the print cycle to finish before releasing the rendering, without receiving confirmation of the saved file. Automatic PDF bookmarks are unavailable. DOCX output respects custom font families for H1–H6, and pathless front-matter segments retain their type during bookmark generation.
 
 The compact toolbar follows **Scope → Content → Format → Export**.
 

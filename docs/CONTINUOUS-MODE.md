@@ -25,7 +25,7 @@ Use the Binder or the Outline to open a folder or scope continuously. A selectio
 
 The **Filter sheets** and **Display order** commands are available from the **Continuous context menu** (right-click in the editor), the **native tab menu** (right-click on the tab), and the view header actions when shown:
 
-- **Display order**: **Binder order** (default), **Chronological (oldest first)**, or **Chronological (newest first)**, reusing the shared comparator from Outline and Timeline (partial dates, times, historical dates; undated or invalid-date sheets placed at the end in Binder order).
+- **Display order**: **Binder order** (default), **Chronological ascending** or **Chronological descending**, reusing the shared comparator from Outline and Timeline (partial dates, times, historical dates; undated or invalid-date sheets placed at the end in Binder order).
 - **Filters**: shared criteria (status, label, POV, progress, tag, dynamic relative date filters such as *Today*, *This week*, *Past*, *Upcoming*, custom ranges) and project saved filters.
 
 Changing the display order is **display-only**: it never alters Binder order, source files, or export compilation order. When unfiltered and in Binder order, Continuous keeps its clean distraction-free layout; whenever a filter or chronological order is active, a compact status strip shows the active state, sheet count, and a quick reset action. When no sheets match, an explicit empty state lets you adjust or clear the filter.

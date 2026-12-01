@@ -6,6 +6,8 @@
 
 An instrument born from writing, not from a theory of writing.
 
+The same principle applies to meeting minutes, a research folder or a submission. The Markdown file holds the text and stays readable in the vault. Dates, views and composition tools help you find documents and prepare them for readers.
+
 ---
 
 ## Principles
