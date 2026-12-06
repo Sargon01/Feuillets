@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { effectiveHyphenation, pageContentGeometry } from "../src/services/export-pdf.js";
+import { effectiveHyphenation, normalizeStandaloneFiguresForPagination, pageContentGeometry } from "../src/services/export-pdf.js";
 import { EXPORT_TEMPLATES } from "../src/utils/export-templates.js";
 import {
   CONTINUATION_STYLE,
@@ -13,10 +13,12 @@ import {
   FRAGMENT_CONTINUATION_CLASS,
   FRAGMENT_CONTINUES_CLASS,
   FRAGMENT_START_CLASS,
+  OVERSIZED_IMAGE_MIN_HEIGHT_PX,
   applyFragmentPresentation,
   canSplit,
   documentMediaGroupAfter,
   largestFittingDocumentMediaScale,
+  largestFittingScale,
   paginateDom,
   paginateDomCooperatively,
   wordBoundaries,
@@ -755,4 +757,496 @@ test("figure img always carries max-width: 100% — the natural-size width invar
 test("only the Document-profile templates (documentSimple) call composeDocumentMedia — Manuscrit/Roman/APA7/Thèse/moderne do not carry profile: \"document\"", () => {
   const documentProfileKeys = BUILTIN_TEMPLATE_CATALOG.filter((key) => EXPORT_TEMPLATES[key].profile === "document");
   assert.deepEqual(documentProfileKeys, ["documentSimple"]);
+});
+
+/* --- Oversized figure & image-list pagination regression tests ----------- */
+
+function createLayoutMockElement(tagName, { attrs = {}, children = [], baseHeight = 0, baseWidth = 0, text = "" } = {}) {
+  const attrMap = new Map(Object.entries(attrs));
+  const node = {
+    nodeType: 1,
+    tagName: tagName.toUpperCase(),
+    childNodes: [],
+    parentNode: null,
+    _baseHeight: baseHeight,
+    _baseWidth: baseWidth,
+    style: {
+      height: "",
+      setProperty(k, v) {
+        const cur = attrMap.get("style") || "";
+        attrMap.set("style", cur ? `${cur}; ${k}: ${v}` : `${k}: ${v}`);
+      },
+    },
+    classList: {
+      contains(name) { return (attrMap.get("class") || "").split(/\s+/).includes(name); },
+      add(name) {
+        const list = (attrMap.get("class") || "").split(/\s+/).filter(Boolean);
+        if (!list.includes(name)) list.push(name);
+        attrMap.set("class", list.join(" "));
+      },
+      remove(name) {
+        const list = (attrMap.get("class") || "").split(/\s+/).filter((c) => c && c !== name);
+        if (list.length) attrMap.set("class", list.join(" "));
+        else attrMap.delete("class");
+      },
+    },
+    get className() { return attrMap.get("class") || ""; },
+    set className(v) { attrMap.set("class", v); },
+    get attributes() {
+      return Array.from(attrMap.entries()).map(([name, value]) => ({ name, value }));
+    },
+    getAttribute(name) { return attrMap.has(name) ? attrMap.get(name) : null; },
+    hasAttribute(name) { return attrMap.has(name); },
+    setAttribute(name, value) { attrMap.set(name, String(value)); },
+    removeAttribute(name) { attrMap.delete(name); },
+    get children() { return this.childNodes.filter((c) => c.nodeType === 1); },
+    get textContent() { return text + this.childNodes.map((c) => c.textContent || c.nodeValue || "").join(""); },
+    appendChild(child) {
+      child.parentNode = this;
+      this.childNodes.push(child);
+      return child;
+    },
+    removeChild(child) {
+      const idx = this.childNodes.indexOf(child);
+      if (idx >= 0) this.childNodes.splice(idx, 1);
+      child.parentNode = null;
+      return child;
+    },
+    remove() {
+      if (this.parentNode) this.parentNode.removeChild(this);
+    },
+    replaceWith(other) {
+      if (!this.parentNode) return;
+      const idx = this.parentNode.childNodes.indexOf(this);
+      if (idx >= 0) {
+        other.parentNode = this.parentNode;
+        this.parentNode.childNodes.splice(idx, 1, other);
+      }
+      this.parentNode = null;
+    },
+    querySelectorAll(selector) {
+      const want = selector.toUpperCase();
+      const out = [];
+      const visit = (el) => {
+        for (const child of el.children) {
+          if (child.tagName === want) out.push(child);
+          visit(child);
+        }
+      };
+      visit(this);
+      return out;
+    },
+    querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; },
+    get offsetHeight() {
+      if (this.tagName === "IMG") {
+        const style = attrMap.get("style") || "";
+        const hMatches = [...style.matchAll(/(?:^|;\s*)height:\s*(\d+(?:\.\d+)?)px/gi)];
+        const mhMatches = [...style.matchAll(/max-height:\s*(\d+(?:\.\d+)?)px/gi)];
+        let h = hMatches.length ? Number(hMatches.at(-1)[1]) : this._baseHeight;
+        if (mhMatches.length) h = Math.min(h, Number(mhMatches.at(-1)[1]));
+        return h;
+      }
+      if (this._baseHeight > 0 && this.children.length === 0) return this._baseHeight;
+      return this._baseHeight + this.children.reduce((sum, c) => sum + c.offsetHeight, 0);
+    },
+    get offsetWidth() {
+      if (this.tagName === "IMG") {
+        const style = attrMap.get("style") || "";
+        const wMatches = [...style.matchAll(/(?:^|;\s*)width:\s*(\d+(?:\.\d+)?)px/gi)];
+        const mwMatches = [...style.matchAll(/max-width:\s*(\d+(?:\.\d+)?)px/gi)];
+        let w = wMatches.length ? Number(wMatches.at(-1)[1]) : this._baseWidth;
+        if (mwMatches.length) w = Math.min(w, Number(mwMatches.at(-1)[1]));
+        return w;
+      }
+      return this._baseWidth;
+    },
+    getBoundingClientRect() {
+      return { width: this.offsetWidth, height: this.offsetHeight, top: 0, left: 0, right: this.offsetWidth, bottom: this.offsetHeight };
+    },
+    get clientHeight() {
+      const explicit = Number.parseFloat(this.style.height || "");
+      if (Number.isFinite(explicit) && explicit > 0) return explicit;
+      const m = /height:\s*(\d+(?:\.\d+)?)px/i.exec(attrMap.get("style") || "");
+      return m ? Number(m[1]) : 1000;
+    },
+    get clientWidth() { return 680; },
+    get scrollWidth() { return 680; },
+    get scrollHeight() { return this.children.reduce((sum, c) => sum + c.offsetHeight, 0); },
+    cloneNode(deep = false) {
+      const copy = createLayoutMockElement(tagName, {
+        attrs: Object.fromEntries(attrMap.entries()),
+        baseHeight: this._baseHeight,
+        baseWidth: this._baseWidth,
+        text,
+      });
+      if (deep) {
+        for (const child of this.childNodes) {
+          copy.appendChild(child.nodeType === 1 ? child.cloneNode(true) : { ...child });
+        }
+      }
+      return copy;
+    },
+  };
+  for (const child of children) node.appendChild(child);
+  return node;
+}
+
+function withLayoutMockDom(fn) {
+  const prevDoc = globalThis.document;
+  const prevCreateDiv = globalThis.createDiv;
+  const body = createLayoutMockElement("body");
+  globalThis.document = { body };
+  globalThis.createDiv = (opts = {}) => createLayoutMockElement("div", { attrs: opts.cls ? { class: opts.cls } : {} });
+  try {
+    return fn();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.createDiv = prevCreateDiv;
+  }
+}
+
+test("pagination-engine : largestFittingScale respecte la borne plancher et ne dépasse jamais 1", () => {
+  assert.equal(largestFittingScale(() => true, 0.1), 1);
+  assert.equal(largestFittingScale(() => false, 0.1), null);
+  const s = largestFittingScale((v) => v <= 0.85, 0.1, 8);
+  assert.ok(s !== null && s <= 0.85 && s > 0.84);
+});
+
+test("export-pdf : normalizeStandaloneFiguresForPagination promeut <p><figure> en préservant attributs et texte mixte", () => {
+  const fig = createLayoutMockElement("figure", { children: [createLayoutMockElement("img"), createLayoutMockElement("figcaption", { text: "Légende" })] });
+  const standaloneP = createLayoutMockElement("p", {
+    attrs: { "data-source-start-line": "9", class: "feuillets-page-break-before" },
+    children: [{ nodeType: 3, nodeValue: "  " }, fig, { nodeType: 3, nodeValue: "\n" }],
+  });
+  const mixedP = createLayoutMockElement("p", {
+    children: [{ nodeType: 3, nodeValue: "Texte adjacent " }, createLayoutMockElement("figure", { children: [createLayoutMockElement("img")] })],
+  });
+  const plainP = createLayoutMockElement("p", { text: "Paragraphe ordinaire" });
+
+  const normalized = normalizeStandaloneFiguresForPagination([standaloneP, mixedP, plainP]);
+  assert.equal(normalized[0].tagName, "FIGURE");
+  assert.equal(normalized[0].getAttribute("data-source-start-line"), "9");
+  assert.equal(normalized[0].classList.contains("feuillets-page-break-before"), true);
+  assert.equal(normalized[1].tagName, "P", "mixed text + figure paragraph must stay <p>");
+  assert.equal(normalized[2], plainP, "plain text paragraph must remain strictly identical");
+});
+
+test("pagination-engine : figure verticale dépassant une page (cas Virchow) est réduite proportionnellement en réservant la légende et les notes", () => {
+  const pages = withLayoutMockDom(() => {
+    const intro = createLayoutMockElement("p", { baseHeight: 300, text: "Intro" });
+    const virchowImg = createLayoutMockElement("img", { baseWidth: 680, baseHeight: 1095 });
+    const virchowCap = createLayoutMockElement("figcaption", { baseHeight: 35, text: "Illustration Virchow (1860)" });
+    const virchowFig = createLayoutMockElement("figure", { baseHeight: 30, children: [virchowImg, virchowCap] });
+    const after = createLayoutMockElement("p", { baseHeight: 120, text: "Suite" });
+
+    return paginateDom([intro, virchowFig, after], {
+      widthPx: 680,
+      heightPx: 1009,
+      fontFamily: "Georgia, serif",
+      fontSizePt: 11,
+      lineHeight: 1.5,
+      reservedBottomAreaProvider: (bodyNodes) =>
+        bodyNodes.some((n) => n.tagName === "FIGURE") ? createLayoutMockElement("div", { baseHeight: 45 }) : null,
+    });
+  });
+
+  assert.equal(pages.length, 3);
+  const figNode = pages[1].bodyNodes[0];
+  assert.equal(figNode.tagName, "FIGURE");
+  assert.equal(figNode.getAttribute("data-pagination-oversized"), null, "figure resized to fit must not be flagged oversized");
+  const resizedImg = figNode.querySelector("img");
+  assert.ok(resizedImg.offsetHeight <= 1009 - 45 - 35 - 30, "image height must leave room for caption, margins, and footnotes");
+  assert.ok(resizedImg.offsetHeight >= 880, "binary search must keep near-maximal readable height");
+  assert.match(resizedImg.getAttribute("style") || "", /box-sizing: border-box; width: \d+(?:\.\d+)?px; height: \d+(?:\.\d+)?px; max-width: \d+(?:\.\d+)?px; max-height: \d+(?:\.\d+)?px/);
+  assert.ok(Math.abs((resizedImg.offsetWidth / resizedImg.offsetHeight) - (680 / 1095)) < 0.002, "aspect ratio must match original displayed geometry");
+});
+
+test("pagination-engine : figure qui tient sur une page vide se déplace intacte sans réduction", () => {
+  const pages = withLayoutMockDom(() => {
+    const intro = createLayoutMockElement("p", { baseHeight: 600, text: "Intro" });
+    const img = createLayoutMockElement("img", { attrs: { width: "400" }, baseWidth: 400, baseHeight: 500 });
+    const cap = createLayoutMockElement("figcaption", { baseHeight: 30, text: "Légende" });
+    const fig = createLayoutMockElement("figure", { baseHeight: 20, children: [img, cap] });
+    return paginateDom([intro, fig], {
+      widthPx: 680, heightPx: 1009, fontFamily: "Georgia, serif", fontSizePt: 11, lineHeight: 1.5,
+    });
+  });
+
+  assert.equal(pages.length, 2);
+  const img = pages[1].bodyNodes[0].querySelector("img");
+  assert.equal(img.getAttribute("style"), null, "image fitting on empty page must keep exact user dimensions untouched");
+});
+
+test("pagination-engine : liste dépassant une page avec illustration (cas Mitosis) se scinde entre <li> et garde l'illustration à taille réelle", () => {
+  const pages = withLayoutMockDom(() => {
+    const mitosisImg = createLayoutMockElement("img", { baseWidth: 640, baseHeight: 556 });
+    const mitosisCap = createLayoutMockElement("figcaption", { baseHeight: 43, text: "Étapes de la mitose" });
+    const mitosisFig = createLayoutMockElement("figure", { baseHeight: 24, children: [mitosisImg, mitosisCap] });
+    const ol = createLayoutMockElement("ol", {
+      attrs: { start: "2" },
+      children: [
+        createLayoutMockElement("li", { baseHeight: 200, text: "Prophase" }),
+        createLayoutMockElement("li", { baseHeight: 150, text: "Métaphase" }),
+        createLayoutMockElement("li", { baseHeight: 160, text: "Anaphase" }),
+        createLayoutMockElement("li", { baseHeight: 80, text: "Cytocinèse", children: [mitosisFig] }),
+      ],
+    });
+    return paginateDom([ol], {
+      widthPx: 680, heightPx: 1009, fontFamily: "Georgia, serif", fontSizePt: 11, lineHeight: 1.5,
+    });
+  });
+
+  assert.equal(pages.length, 2);
+  assert.equal(pages[0].bodyNodes[0].children.length, 3, "first 3 items fit on page 1");
+  assert.equal(pages[0].bodyNodes[0].getAttribute("start"), "2");
+  assert.equal(pages[1].bodyNodes[0].children.length, 1, "4th item with mitosis figure moves intact to page 2");
+  assert.equal(pages[1].bodyNodes[0].getAttribute("start"), "5", "ordered list numbering continues seamlessly");
+  assert.equal(pages[1].bodyNodes[0].querySelector("img").getAttribute("style"), null, "mitosis image keeps 100% full size");
+});
+
+test("pagination-engine : situation impossible (légende > 1 page) préserve une image lisible et pose data-pagination-oversized", () => {
+  const pages = withLayoutMockDom(() => {
+    const img = createLayoutMockElement("img", { baseWidth: 680, baseHeight: 600 });
+    const hugeCaption = createLayoutMockElement("figcaption", { baseHeight: 1200, text: "Légende géante" });
+    const fig = createLayoutMockElement("figure", { baseHeight: 20, children: [img, hugeCaption] });
+    return paginateDom([fig], {
+      widthPx: 680, heightPx: 1009, fontFamily: "Georgia, serif", fontSizePt: 11, lineHeight: 1.5,
+    });
+  });
+
+  assert.equal(pages.length, 1);
+  assert.equal(pages[0].bodyNodes[0].getAttribute("data-pagination-oversized"), "true");
+  const img = pages[0].bodyNodes[0].querySelector("img");
+  assert.ok(img.offsetHeight >= OVERSIZED_IMAGE_MIN_HEIGHT_PX, "must never crush image below readable floor");
+  assert.equal(img.getAttribute("style"), null, "unsolvable caption overflow leaves image uncrushed");
+});
+
+test("pagination-engine : une liste purement textuelle sans image n'est pas modifiée par le repli image", () => {
+  const pages = withLayoutMockDom(() => {
+    const ul = createLayoutMockElement("ul", {
+      children: [
+        createLayoutMockElement("li", { baseHeight: 600, text: "Item 1" }),
+        createLayoutMockElement("li", { baseHeight: 600, text: "Item 2" }),
+      ],
+    });
+    return paginateDom([ul], {
+      widthPx: 680, heightPx: 1009, fontFamily: "Georgia, serif", fontSizePt: 11, lineHeight: 1.5,
+    });
+  });
+
+  assert.equal(pages.length, 1, "text-only list keeps exact HEAD behavior");
+  assert.equal(pages[0].bodyNodes[0].getAttribute("data-pagination-oversized"), "true");
+});
+
+test("pagination-engine : liste <ol start=\"2\"> avec <li value=\"10\"> préserve exactement 2, 10, 11, 12 sur plusieurs pages", () => {
+  const pages = withLayoutMockDom(() => {
+    const ol = createLayoutMockElement("ol", {
+      attrs: { start: "2", id: "list-a", "data-source-path": "ch1.md", "data-source-block-path": "ch1.md", "data-source-start-line": "12" },
+      children: [
+        createLayoutMockElement("li", { baseHeight: 350, text: "Premier" }),
+        createLayoutMockElement("li", { attrs: { value: "10" }, baseHeight: 350, text: "Reprise à 10" }),
+        createLayoutMockElement("li", {
+          baseHeight: 400,
+          text: "Onzième",
+          children: [createLayoutMockElement("img", { baseWidth: 200, baseHeight: 100 })],
+        }),
+        createLayoutMockElement("li", { baseHeight: 350, text: "Douzième" }),
+      ],
+    });
+    return paginateDom([ol], {
+      widthPx: 680, heightPx: 800, fontFamily: "Georgia, serif", fontSizePt: 11, lineHeight: 1.5,
+    });
+  });
+
+  assert.equal(pages.length, 3);
+  assert.equal(pages[0].bodyNodes[0].getAttribute("start"), "2");
+  assert.equal(pages[0].bodyNodes[0].children.length, 2);
+  assert.equal(pages[0].bodyNodes[0].children[1].getAttribute("value"), "10");
+  assert.equal(pages[0].bodyNodes[0].getAttribute("data-source-path"), "ch1.md");
+  assert.equal(pages[0].bodyNodes[0].getAttribute("id"), "list-a");
+
+  assert.equal(pages[1].bodyNodes[0].getAttribute("start"), "11");
+  assert.equal(pages[1].bodyNodes[0].children.length, 1);
+  assert.equal(pages[1].bodyNodes[0].getAttribute("data-source-path"), null, "continuation chunk must not duplicate data-source-path");
+  assert.equal(pages[1].bodyNodes[0].getAttribute("id"), null, "continuation chunk must not duplicate id");
+  assert.equal(pages[1].bodyNodes[0].getAttribute("data-source-block-path"), "ch1.md", "block marker stays on continuation chunk");
+  assert.equal(pages[1].bodyNodes[0].getAttribute("data-source-start-line"), "12");
+
+  assert.equal(pages[2].bodyNodes[0].getAttribute("start"), "12");
+  assert.equal(pages[2].bodyNodes[0].children.length, 1);
+  assert.equal(pages[2].bodyNodes[0].getAttribute("data-source-path"), null);
+});
+
+test("pagination-engine : liste <ol reversed> sans start préserve 4, 3, 2, 1 et ignore les <li> imbriqués dans le décompte externe", () => {
+  const pages = withLayoutMockDom(() => {
+    const nested = createLayoutMockElement("ol", {
+      attrs: { reversed: "" },
+      children: [
+        createLayoutMockElement("li", { baseHeight: 80, text: "Sous-élément 2" }),
+        createLayoutMockElement("li", { baseHeight: 80, text: "Sous-élément 1" }),
+      ],
+    });
+    const ol = createLayoutMockElement("ol", {
+      attrs: { reversed: "" },
+      children: [
+        createLayoutMockElement("li", { baseHeight: 200, text: "Quatre", children: [nested] }),
+        createLayoutMockElement("li", { baseHeight: 350, text: "Trois" }),
+        createLayoutMockElement("li", {
+          baseHeight: 400,
+          text: "Deux",
+          children: [createLayoutMockElement("img", { baseWidth: 200, baseHeight: 100 })],
+        }),
+        createLayoutMockElement("li", { baseHeight: 350, text: "Un" }),
+      ],
+    });
+    return paginateDom([ol], {
+      widthPx: 680, heightPx: 800, fontFamily: "Georgia, serif", fontSizePt: 11, lineHeight: 1.5,
+    });
+  });
+
+  assert.equal(pages.length, 3);
+  assert.equal(pages[0].bodyNodes[0].hasAttribute("reversed"), true);
+  assert.equal(pages[0].bodyNodes[0].getAttribute("start"), "4", "first chunk of reversed list without start must fix start=4 (ignoring nested <li>)");
+  assert.equal(pages[0].bodyNodes[0].children.length, 2);
+  assert.equal(pages[0].bodyNodes[0].children[0].querySelector("ol").hasAttribute("reversed"), true, "nested reversed list stays intact");
+  assert.equal(pages[0].bodyNodes[0].children[0].querySelector("ol").getAttribute("start"), null);
+
+  assert.equal(pages[1].bodyNodes[0].hasAttribute("reversed"), true);
+  assert.equal(pages[1].bodyNodes[0].getAttribute("start"), "2");
+  assert.equal(pages[2].bodyNodes[0].hasAttribute("reversed"), true);
+  assert.equal(pages[2].bodyNodes[0].getAttribute("start"), "1");
+});
+
+test("pagination-engine : image affichée à 600 × 400 px conserve son ratio 3:2 sans width:auto/height:auto", () => {
+  const pages = withLayoutMockDom(() => {
+    const img = createLayoutMockElement("img", {
+      attrs: { style: "width: 600px; height: 400px; border-radius: 4px" },
+      baseWidth: 600,
+      baseHeight: 400,
+    });
+    const cap = createLayoutMockElement("figcaption", { baseHeight: 120, text: "Légende" });
+    const fig = createLayoutMockElement("figure", { baseHeight: 20, children: [img, cap] });
+    return paginateDom([fig], {
+      widthPx: 680, heightPx: 440, fontFamily: "Georgia, serif", fontSizePt: 11, lineHeight: 1.5,
+    });
+  });
+
+  assert.equal(pages.length, 1);
+  assert.equal(pages[0].bodyNodes[0].getAttribute("data-pagination-oversized"), null);
+  const img = pages[0].bodyNodes[0].querySelector("img");
+  const style = img.getAttribute("style") || "";
+  assert.doesNotMatch(style, /width:\s*auto|height:\s*auto/i, "must never override displayed ratio with auto sizing");
+  assert.match(style, /border-radius:\s*4px/, "must preserve initial author inline declarations");
+  assert.ok(img.offsetHeight <= 300, "image must shrink to fit caption within 440px page");
+  assert.ok(img.offsetHeight <= 400 && img.offsetWidth <= 600, "must never enlarge image");
+  assert.ok(Math.abs((img.offsetWidth / img.offsetHeight) - (600 / 400)) < 0.005, "must keep exact 600:400 displayed ratio");
+});
+
+test("pagination-engine : un candidat à l'échelle 1 qui tient dans la page est accepté (jamais rejeté en oversized)", () => {
+  const pages = withLayoutMockDom(() => {
+    const img = createLayoutMockElement("img", { baseWidth: 600, baseHeight: 400 });
+    // Reproduce an element whose initial unstyled layout overflows (e.g. via
+    // extra CSS constraint) while the explicit scale=1 box-sizing sizing fits.
+    Object.defineProperty(img, "offsetHeight", {
+      get() {
+        const style = this.getAttribute("style") || "";
+        const m = /max-height:\s*(\d+(?:\.\d+)?)px/i.exec(style);
+        return m ? Math.min(400, Number(m[1])) : 450;
+      },
+    });
+    const fig = createLayoutMockElement("figure", { baseHeight: 0, children: [img] });
+    return paginateDom([fig], {
+      widthPx: 680, heightPx: 420, fontFamily: "Georgia, serif", fontSizePt: 11, lineHeight: 1.5,
+    });
+  });
+
+  assert.equal(pages.length, 1);
+  assert.equal(pages[0].bodyNodes[0].getAttribute("data-pagination-oversized"), null, "fitting scale=1 candidate must be accepted");
+  const img = pages[0].bodyNodes[0].querySelector("img");
+  assert.ok(img.offsetHeight <= 420);
+});
+
+test("pagination-engine : si aucune réduction ne convient, les styles initiaux de l'image sont restaurés à l'identique", () => {
+  const initialStyle = "width: 600px; height: 400px; border: 2px solid navy";
+  const pages = withLayoutMockDom(() => {
+    const imgStyled = createLayoutMockElement("img", { attrs: { style: initialStyle }, baseWidth: 600, baseHeight: 400 });
+    const imgBare = createLayoutMockElement("img", { baseWidth: 300, baseHeight: 200 });
+    const hugeCaption = createLayoutMockElement("figcaption", { baseHeight: 1200, text: "Légende géante" });
+    const fig = createLayoutMockElement("figure", { baseHeight: 20, children: [imgStyled, imgBare, hugeCaption] });
+    return paginateDom([fig], {
+      widthPx: 680, heightPx: 1009, fontFamily: "Georgia, serif", fontSizePt: 11, lineHeight: 1.5,
+    });
+  });
+
+  assert.equal(pages.length, 1);
+  assert.equal(pages[0].bodyNodes[0].getAttribute("data-pagination-oversized"), "true");
+  const imgs = pages[0].bodyNodes[0].querySelectorAll("img");
+  assert.equal(imgs[0].getAttribute("style"), initialStyle, "existing inline style must be restored verbatim");
+  assert.equal(imgs[1].hasAttribute("style"), false, "absent style attribute must stay absent");
+});
+
+test("pagination-engine : la scission de liste illustrée reste strictement linéaire O(N) en clonages et mesures (32 → 256 éléments)", () => {
+  const measureList = (count) => {
+    let liClones = 0;
+    let shellClones = 0;
+    let measurements = 0;
+    const pages = withLayoutMockDom(() => {
+      const origCreateDiv = globalThis.createDiv;
+      globalThis.createDiv = (opts = {}) => {
+        const div = origCreateDiv(opts);
+        const origScrollHeight = Object.getOwnPropertyDescriptor(div, "scrollHeight").get;
+        Object.defineProperty(div, "scrollHeight", {
+          get() {
+            if (this.classList.contains("pagination-engine-page-content")) measurements++;
+            return origScrollHeight.call(this);
+          },
+        });
+        return div;
+      };
+
+      const wrapClone = (node, kind) => {
+        const origClone = node.cloneNode.bind(node);
+        node.cloneNode = (deep = false) => {
+          if (kind === "li") liClones++;
+          else if (kind === "ol" && !deep) shellClones++;
+          const copy = origClone(deep);
+          wrapClone(copy, kind);
+          if (deep && kind === "ol") {
+            for (const child of copy.children) wrapClone(child, "li");
+          }
+          return copy;
+        };
+      };
+
+      const items = [];
+      for (let i = 0; i < count; i++) {
+        const li = createLayoutMockElement("li", {
+          baseHeight: 200,
+          text: `Item ${i + 1}`,
+          children: i === count - 1 ? [createLayoutMockElement("img", { baseWidth: 200, baseHeight: 120 })] : [],
+        });
+        wrapClone(li, "li");
+        items.push(li);
+      }
+      const ol = createLayoutMockElement("ol", { children: items });
+      wrapClone(ol, "ol");
+      return paginateDom([ol], {
+        widthPx: 680, heightPx: 850, fontFamily: "Georgia, serif", fontSizePt: 11, lineHeight: 1.5,
+      });
+    });
+    return { pages: pages.length, liClones, shellClones, measurements };
+  };
+
+  const r32 = measureList(32);
+  const r64 = measureList(64);
+  const r128 = measureList(128);
+  const r256 = measureList(256);
+
+  assert.equal(r32.liClones, 32, "each <li> must be cloned exactly once (initial source clone only)");
+  assert.equal(r64.liClones, 64);
+  assert.equal(r128.liClones, 128);
+  assert.equal(r256.liClones, 256);
+  assert.equal(r256.shellClones, r256.pages, "one shallow list shell per output page");
+  assert.ok(r256.measurements <= r256.pages + 256 + 10, `DOM measurements must scale linearly (got ${r256.measurements})`);
+  assert.ok(r256.measurements / r32.measurements < 9, `256/32 measurement ratio must be ~8x, not ~64x (got ${(r256.measurements / r32.measurements).toFixed(2)}x)`);
 });

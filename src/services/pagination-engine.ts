@@ -50,16 +50,20 @@ export const CONTINUATION_STYLE = { "text-indent": "0", "margin-top": "0" };
 export const CONTINUES_JUSTIFY_STYLE = { "text-align-last": "justify" };
 export const DOCUMENT_MEDIA_MIN_SCALE = 0.8;
 const DOCUMENT_MEDIA_SCALE_PROPERTY = "--feuillets-doc-media-scale";
+export const OVERSIZED_IMAGE_MIN_HEIGHT_PX = 96;
+const OVERSIZED_IMAGE_SCALE_ITERATIONS = 8;
 
-/** Recherche déterministe de la plus grande échelle qui tient, sans jamais
- * descendre sous la borne documentaire de 80 %. */
-export function largestFittingDocumentMediaScale(
+/** Recherche dichotomique déterministe de la plus grande échelle dans
+ * `[minScale, 1]` qui tient dans la boîte de composition. */
+export function largestFittingScale(
   fits: (scale: number) => boolean,
+  minScale: number,
   iterations = 6
 ): number | null {
   if (fits(1)) return 1;
-  if (!fits(DOCUMENT_MEDIA_MIN_SCALE)) return null;
-  let low = DOCUMENT_MEDIA_MIN_SCALE;
+  const clampedMin = Math.min(1, Math.max(0, minScale));
+  if (!fits(clampedMin)) return null;
+  let low = clampedMin;
   let high = 1;
   for (let index = 0; index < iterations; index++) {
     const middle = (low + high) / 2;
@@ -67,6 +71,15 @@ export function largestFittingDocumentMediaScale(
     else high = middle;
   }
   return low;
+}
+
+/** Recherche déterministe de la plus grande échelle qui tient, sans jamais
+ * descendre sous la borne documentaire de 80 %. */
+export function largestFittingDocumentMediaScale(
+  fits: (scale: number) => boolean,
+  iterations = 6
+): number | null {
+  return largestFittingScale(fits, DOCUMENT_MEDIA_MIN_SCALE, iterations);
 }
 
 type CompositionPage = {
@@ -300,6 +313,140 @@ function stackedDocumentMediaChildren(node: Element): Element[] {
     ...(figure ? [figure.cloneNode(true) as Element] : []),
     ...(content ? Array.from(content.children).map((child) => child.cloneNode(true) as Element) : []),
   ];
+}
+
+type OversizedImageMetric = {
+  img: Element;
+  baseWidth: number;
+  baseHeight: number;
+  baseStyle: string | null;
+};
+
+type ListOrdinalInfo = {
+  isOrdered: boolean;
+  isReversed: boolean;
+  ordinals: Array<number | null>;
+};
+
+function parseHtmlInteger(raw: string | null): number | null {
+  if (raw === null) return null;
+  const match = /^[ \t\n\f\r]*([+-]?[0-9]+)/u.exec(raw);
+  if (!match) return null;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+function isOversizedImageList(node: Element): boolean {
+  const tag = node.tagName.toLowerCase();
+  return (tag === "ul" || tag === "ol") && node.children.length > 1 && Boolean(node.querySelector("img"));
+}
+
+function computeListOrdinals(list: Element, items: readonly Element[]): ListOrdinalInfo {
+  const isOrdered = list.tagName.toLowerCase() === "ol";
+  if (!isOrdered) {
+    return { isOrdered: false, isReversed: false, ordinals: items.map(() => null) };
+  }
+  const isReversed = list.hasAttribute("reversed");
+  const liCount = items.reduce((count, child) => count + (child.tagName.toLowerCase() === "li" ? 1 : 0), 0);
+  const parsedStart = parseHtmlInteger(list.getAttribute("start"));
+  let current = parsedStart !== null ? parsedStart : (isReversed ? liCount : 1);
+  const step = isReversed ? -1 : 1;
+  const ordinals: Array<number | null> = [];
+  for (const item of items) {
+    if (item.tagName.toLowerCase() !== "li") {
+      ordinals.push(null);
+      continue;
+    }
+    const explicitValue = parseHtmlInteger(item.getAttribute("value"));
+    const ordinal = explicitValue !== null ? explicitValue : current;
+    ordinals.push(ordinal);
+    current = ordinal + step;
+  }
+  return { isOrdered: true, isReversed, ordinals };
+}
+
+function cloneListShell(
+  list: Element,
+  ordinalInfo: ListOrdinalInfo,
+  firstItemIndex: number,
+  isContinuation: boolean
+): Element {
+  const clone = list.cloneNode(false) as Element;
+  if (isContinuation) {
+    clone.classList.remove("feuillets-page-break-before");
+    clone.removeAttribute("id");
+    clone.removeAttribute("data-source-path");
+  }
+  if (ordinalInfo.isOrdered) {
+    let firstOrdinal: number | null = null;
+    for (let index = firstItemIndex; index < ordinalInfo.ordinals.length; index++) {
+      if (ordinalInfo.ordinals[index] !== null) {
+        firstOrdinal = ordinalInfo.ordinals[index];
+        break;
+      }
+    }
+    if (firstOrdinal !== null && (isContinuation || ordinalInfo.isReversed)) {
+      clone.setAttribute("start", String(firstOrdinal));
+    }
+  }
+  return clone;
+}
+
+function formatScaledPx(value: number, maxValue: number): string {
+  const clamped = Math.min(maxValue, Math.max(1, Math.floor(value * 100) / 100));
+  return `${clamped}px`;
+}
+
+function measureOversizedImages(block: Element, content: HTMLElement): OversizedImageMetric[] {
+  content.appendChild(block);
+  try {
+    return Array.from(block.querySelectorAll("img")).map((img) => {
+      const el = img as HTMLElement;
+      const rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+      const baseWidth = (rect && rect.width > 0 ? rect.width : 0)
+        || el.offsetWidth
+        || Number.parseFloat(el.getAttribute("width") || "0")
+        || 0;
+      const baseHeight = (rect && rect.height > 0 ? rect.height : 0)
+        || el.offsetHeight
+        || Number.parseFloat(el.getAttribute("height") || "0")
+        || 0;
+      return {
+        img,
+        baseWidth,
+        baseHeight,
+        baseStyle: el.getAttribute("style"),
+      };
+    });
+  } finally {
+    content.removeChild(block);
+  }
+}
+
+function applyOversizedImageScale(
+  metrics: readonly OversizedImageMetric[],
+  scale: number
+): void {
+  const clampedScale = Math.min(1, Math.max(0, scale));
+  for (const metric of metrics) {
+    if (metric.baseHeight <= 0) continue;
+    const targetHeight = formatScaledPx(metric.baseHeight * clampedScale, metric.baseHeight);
+    const sizing = metric.baseWidth > 0
+      ? (() => {
+        const targetWidth = formatScaledPx(metric.baseWidth * clampedScale, metric.baseWidth);
+        return `box-sizing: border-box; width: ${targetWidth}; height: ${targetHeight}; max-width: ${targetWidth}; max-height: ${targetHeight}`;
+      })()
+      : `box-sizing: border-box; height: ${targetHeight}; max-width: 100%; max-height: ${targetHeight}`;
+    const prefix = metric.baseStyle ? metric.baseStyle.replace(/;\s*$/u, "") : "";
+    metric.img.setAttribute("style", prefix ? `${prefix}; ${sizing}` : sizing);
+  }
+}
+
+function restoreOversizedImageStyles(metrics: readonly OversizedImageMetric[]): void {
+  for (const metric of metrics) {
+    if (metric.baseStyle === null) metric.img.removeAttribute("style");
+    else metric.img.setAttribute("style", metric.baseStyle);
+  }
 }
 
 function styleComposition(content: HTMLElement, geometry: PaginationGeometry) {
@@ -594,6 +741,87 @@ function* paginateDomSteps(nodes: Element[], geometry: PaginationGeometry): Gene
           const stackedChildren = stackedDocumentMediaChildren(source);
           if (stackedChildren.length) {
             pending.unshift(...stackedChildren);
+            continue;
+          }
+        }
+        const tryFitOversizedImages = (block: Element): boolean => {
+          const metrics = measureOversizedImages(block, page.content);
+          const scalable = metrics.filter((metric) => metric.baseHeight > 0);
+          if (scalable.length === 0) return false;
+          const minScale = Math.min(
+            1,
+            Math.max(...scalable.map((metric) => Math.min(1, OVERSIZED_IMAGE_MIN_HEIGHT_PX / metric.baseHeight)))
+          );
+          const scale = largestFittingScale((value) => {
+            applyOversizedImageScale(metrics, value);
+            return appendIfFits(block);
+          }, minScale, OVERSIZED_IMAGE_SCALE_ITERATIONS);
+          if (scale !== null) {
+            applyOversizedImageScale(metrics, scale);
+            return true;
+          }
+          restoreOversizedImageStyles(metrics);
+          return false;
+        };
+        // Fallback strictly isolated to image-bearing blocks that still exceed
+        // an empty page: split multi-item lists between <li> elements in one
+        // linear pass (reusing existing <li> nodes without suffix cloning) so
+        // illustrations keep full size when their own item fits on a page.
+        if (isOversizedImageList(source)) {
+          const items = Array.from(source.children);
+          const ordinalInfo = computeListOrdinals(source, items);
+          let cursor = 0;
+          let isContinuation = false;
+          while (cursor < items.length) {
+            const chunk = cloneListShell(source, ordinalInfo, cursor, isContinuation);
+            page.content.appendChild(chunk);
+            let taken = 0;
+            while (cursor + taken < items.length) {
+              const item = items[cursor + taken];
+              chunk.appendChild(item);
+              const itemFits = !overflowsWithReservedBottomArea(page.content, geometry, root);
+              yield;
+              if (!itemFits) {
+                chunk.removeChild(item);
+                break;
+              }
+              taken++;
+            }
+            if (taken > 0) {
+              retain(chunk);
+              cursor += taken;
+              isContinuation = true;
+              if (cursor < items.length) nextPage();
+              continue;
+            }
+            // A single list item exceeds an empty page: move it into the shell
+            // and scale its images proportionally before falling back.
+            page.content.removeChild(chunk);
+            chunk.appendChild(items[cursor]);
+            let scaled = false;
+            if (chunk.querySelector("img")) {
+              scaled = tryFitOversizedImages(chunk);
+              yield;
+            }
+            if (!scaled) chunk.setAttribute("data-pagination-oversized", "true");
+            place(chunk);
+            cursor += 1;
+            isContinuation = true;
+            if (cursor < items.length || !scaled) nextPage();
+          }
+          if (front) nextPage();
+          continue;
+        }
+        // Proportionally downscale images inside an oversized block from their
+        // actual displayed geometry so image, figcaption, margins and reserved
+        // footnotes fit together. Never shrink below OVERSIZED_IMAGE_MIN_HEIGHT_PX
+        // or enlarge images; restore initial styles untouched if unsolvable.
+        if (source.querySelector("img")) {
+          const scaled = tryFitOversizedImages(source);
+          yield;
+          if (scaled) {
+            place(source);
+            if (front) nextPage();
             continue;
           }
         }

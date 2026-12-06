@@ -266,6 +266,52 @@ function createFootnoteReservedBottomAreaProvider(
   };
 }
 
+/**
+ * Promote standalone `<p><figure>…</figure></p>` to `<figure>` in the cloned
+ * pagination tree so HTML5 reparsing never splits `<p><figure>` into phantom
+ * empty `<p></p>` siblings. Preserves source markers, classes, styles, and
+ * leaves mixed text+figure `<p>` blocks untouched.
+ */
+export function normalizeStandaloneFiguresForPagination(elements: Element[]): Element[] {
+  const unwrap = (el: Element): Element => {
+    const tag = el.tagName.toLowerCase();
+    if (tag === "p") {
+      const meaningful = Array.from(el.childNodes ?? []).filter(
+        (node) => node.nodeType !== 3 || (node.nodeValue ?? "").trim().length > 0
+      );
+      if (
+        meaningful.length === 1 &&
+        meaningful[0].nodeType === 1 &&
+        (meaningful[0] as Element).tagName.toLowerCase() === "figure"
+      ) {
+        const figure = meaningful[0] as Element;
+        for (const attr of Array.from(el.attributes ?? [])) {
+          if (attr.name === "class") {
+            const merged = `${figure.getAttribute("class") ?? ""} ${attr.value}`.trim();
+            if (merged) figure.setAttribute("class", merged);
+          } else if (attr.name === "style") {
+            const existing = figure.getAttribute("style");
+            figure.setAttribute("style", existing ? `${attr.value}; ${existing}` : attr.value);
+          } else if (!figure.hasAttribute(attr.name)) {
+            figure.setAttribute(attr.name, attr.value);
+          }
+        }
+        return figure;
+      }
+    }
+    if (tag === "ul" || tag === "ol" || tag === "li" || tag === "div") {
+      for (const child of Array.from(el.children ?? [])) {
+        const normalized = unwrap(child);
+        if (normalized !== child && typeof child.replaceWith === "function") {
+          child.replaceWith(normalized);
+        }
+      }
+    }
+    return el;
+  };
+  return elements.map(unwrap);
+}
+
 /** Préparation commune aux consommateurs synchrone et coopératif. */
 function prepareManuscriptPagination(
   containerEl: HTMLElement,
@@ -286,9 +332,11 @@ function prepareManuscriptPagination(
   const contentGeometry = pageContentGeometry(pageGeometry.widthMm, pageGeometry.heightMm, mTop, mBottom, mLeft, mRight);
   const columnCount = Math.max(1, Math.round(tpl.columns?.count ?? 1));
   const columnGapPt = Math.max(0, tpl.columns?.gutterPt ?? 0);
-  const elements = Array.from(containerEl.children)
-    .map((el) => el.cloneNode(true))
-    .filter((node): node is Element => "tagName" in node && "classList" in node);
+  const elements = normalizeStandaloneFiguresForPagination(
+    Array.from(containerEl.children)
+      .map((el) => el.cloneNode(true))
+      .filter((node): node is Element => "tagName" in node && "classList" in node)
+  );
 
   // Normalize display markers in footnote references (Finition typographique)
   if (footnotes && footnotes.length > 0) {
