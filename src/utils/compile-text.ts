@@ -8,6 +8,7 @@
 import { parser } from "@lezer/markdown";
 import { parseMarkdownWithBoundedDestinations } from "./markdown-destination-parser.js";
 import { pandocImageAttributeEnd } from "../services/image-markdown.js";
+import { scanTechnicalSyntax, type InlineMarkdownSpan } from "./compile-technical-syntax.js";
 import { frenchTypography } from "./core.js";
 import { renamespaceFootnotes, renumberFootnotesAcrossTexts } from "./footnotes.js";
 
@@ -101,26 +102,42 @@ interface MarkdownPiece {
  * Full references have a separate key. In shortcut and collapsed references
  * the first bracketed span is itself the key, even though it also displays. */
 function splitTechnicalMarkdown(text: string, sharedReferences?: ReadonlySet<string>): MarkdownPiece[] {
-  if (!/[[<`~\\]/.test(text)) return [{ text, technical: false }];
+  const pieces: MarkdownPiece[] = [];
+  let position = 0;
+  let inline = new Map<number, InlineMarkdownSpan>();
+  const appendReadable = (to: number) => {
+    scanTechnicalSyntax(text, position, to, inline, (from, end, technical) => {
+      pieces.push({ text: text.slice(from, end), technical });
+    });
+    inline = new Map();
+  };
+  if (!/[[<`~\\]/.test(text)) {
+    appendReadable(text.length);
+    return pieces;
+  }
 
   const tree = parseMarkdownWithBoundedDestinations(text, compilationParser);
   const localReferences = new Set<string>();
   if (!sharedReferences && text.includes("]:")) addReferenceKeys(text, tree, localReferences);
   const references = sharedReferences ?? localReferences;
 
-  const pieces: MarkdownPiece[] = [];
-  let position = 0;
   const protect = (from: number, to: number) => {
     if (to <= position) return;
-    if (from > position) pieces.push({ text: text.slice(position, from), technical: false });
+    if (from > position) appendReadable(from);
     pieces.push({ text: text.slice(Math.max(from, position), to), technical: true });
     position = to;
   };
   tree.iterate({
     enter(node) {
       if (node.to <= position) return false;
+      if (node.name === "Escape" || node.name === "ObsidianWikilink") {
+        // Inline math can contain Markdown escapes. Keep them available as
+        // source text, while retaining their protection in the prose pass.
+        inline.set(node.from, { to: node.to, kind: node.name === "Escape" ? "escape" : "wikilink" });
+        return false;
+      }
       if (node.name === "InlineCode" || node.name === "FencedCode" || node.name === "CodeBlock" ||
-          node.name === "Escape" || node.name === "Autolink" ||
+          node.name === "Autolink" ||
           (node.name === "LinkReference" && !text.startsWith("[^", node.from))) {
         protect(node.from, node.to);
         return false;
@@ -137,7 +154,11 @@ function splitTechnicalMarkdown(text: string, sharedReferences?: ReadonlySet<str
           return false;
         }
         const explicit = label || node.node.getChild("URL") || node.node.getChild("LinkTitle");
-        if (explicit) {
+        if (label && !image && !references.has(referenceKey(text.slice(label.from, label.to)))) {
+          // Unresolved [a][b] can also be consecutive LaTeX options. The
+          // syntax scanner keeps both Markdown marks opaque to math.
+          inline.set(node.from, { to: node.from + 1, kind: "reference" });
+        } else if (explicit) {
           protect(node.from, node.from + (image ? 2 : 1));
         } else if (references.size && references.has(referenceKey(text.slice(node.from + (image ? 1 : 0), node.to)))) {
           protect(node.from, image ? pandocImageAttributeEnd(text, node.to) : node.to);
@@ -146,7 +167,11 @@ function splitTechnicalMarkdown(text: string, sharedReferences?: ReadonlySet<str
       }
       if (node.name === "LinkLabel" && (node.node.parent?.name === "Link" || node.node.parent?.name === "Image")) {
         const end = node.node.parent.name === "Image" ? pandocImageAttributeEnd(text, node.to) : node.to;
-        protect(node.from - 1, end);
+        if (node.node.parent.name === "Image" || references.has(referenceKey(text.slice(node.from, node.to)))) {
+          protect(node.from - 1, end);
+        } else {
+          inline.set(node.from - 1, { to: end, kind: "reference" });
+        }
         return false;
       }
       if (node.name !== "LinkMark" || text[node.from] !== "(") return;
@@ -156,7 +181,7 @@ function splitTechnicalMarkdown(text: string, sharedReferences?: ReadonlySet<str
       protect(node.from - 1, end);
     },
   });
-  pieces.push({ text: text.slice(position), technical: false });
+  appendReadable(text.length);
   return pieces;
 }
 
@@ -184,9 +209,16 @@ export function applyCompileTransforms(
   applyFrenchTypography = false,
   references?: ReadonlySet<string>,
 ): string {
-  return splitTechnicalMarkdown(str, references).map((piece) => {
+  return splitTechnicalMarkdown(str, references).map((piece, index, pieces) => {
     if (piece.technical) return piece.text;
-    const readable = stripWikilinks(renamespaceFootnotes(piece.text, footnotePrefix));
-    return applyFrenchTypography ? frenchTypography(readable, false) : readable;
+    const readable = stripWikilinks(renamespaceFootnotes(piece.text, footnotePrefix))
+      .replace(/(\\\\)|\\[ \u00a0]/g, (_match, escapedBackslash: string | undefined) => escapedBackslash ?? "\u00a0");
+    if (!applyFrenchTypography) return readable;
+    const previous = pieces[index - 1];
+    // The historical rule also inserts a space after the last character of
+    // a token when the following punctuation belongs to prose.
+    const spacing = previous?.technical && /[\wÀ-ÿ…!?.]$/.test(previous.text) && /^[;:!?]/.test(readable)
+      ? "\u202f" : "";
+    return spacing + frenchTypography(readable, false);
   }).join("");
 }

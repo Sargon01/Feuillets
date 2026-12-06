@@ -341,6 +341,13 @@ test("frenchTypography", async (t) => {
       `Utilise \`git commit -m "msg"\` puis «${NB}valide${NB}».`
     );
   });
+
+  await t.test("insère l’espace fine quand le signe est collé au mot suivant", () => {
+    assert.equal(
+      frenchTypography("Attention:danger\nQuoi?Tu plaisantes !\nVraiment!Impossible.", false),
+      `Attention${NB}:danger\nQuoi${NB}?Tu plaisantes${NB}!\nVraiment${NB}!Impossible.`,
+    );
+  });
 });
 
 test("stripMarkdown", async (t) => {
