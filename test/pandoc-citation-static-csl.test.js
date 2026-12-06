@@ -1648,3 +1648,206 @@ test("Static notes: an unmappable split citation leaves body, notes and bibliogr
   assert.equal(f.requests.length, 0);
   assert.equal(f.container.outerHTML, before);
 });
+
+function appendCitationLines(doc, parent, lines) {
+  lines.forEach((text, index) => {
+    if (index) parent.appendChild(doc.createElement("br"));
+    parent.appendChild(doc.createTextNode(text));
+  });
+}
+
+test("Static CSL: joined and Obsidian-split groups yield the same ordered citations and bibliography", async (t) => {
+  const lines = [
+    "[@doe2023] puis [@smith2024,",
+    "\n; @doe2023] puis [@doe2023,",
+    "\n; @smith2024] et [@smith2024].",
+    "\nLigne suivante.",
+  ];
+  const source = lines.join("");
+  const expectedItems = [["doe2023"], ["smith2024", "doe2023"], ["doe2023", "smith2024"], ["smith2024"]];
+  const expectedLabels = expectedItems.map((items) => items.join(" + "));
+  const handler = (request) => bibliographyResult(request, {
+    citations: request.clusters.map((cluster) => {
+      const plainText = cluster.items.map((item) => item.id).join(" + ");
+      return { clusterId: cluster.id, plainText, content: [{ type: "text", text: plainText }] };
+    }),
+  });
+
+  for (const anchor of [false, true]) {
+    const outputs = [];
+    for (const split of [false, true]) {
+      const f = bibliographyFixture(t, { source, anchor, handler });
+      if (split) {
+        f.p.textContent = "";
+        appendCitationLines(f.doc, f.p, lines);
+      }
+      const trailingBreak = f.p.querySelectorAll("br").at(-1);
+
+      assert.equal(await f.run(), true);
+      assert.equal(f.requests.length, 1);
+      assert.equal(f.requests[0].includeBibliography, anchor);
+      assert.deepEqual(f.requests[0].clusters.map((cluster) =>
+        cluster.items.map((item) => item.id)), expectedItems);
+      assert.deepEqual(f.p.querySelectorAll(".feuillets-csl-citation").map((span) => span.textContent), expectedLabels);
+      assert.deepEqual(f.p.querySelectorAll("br"), split ? [trailingBreak] : []);
+      assert.equal(Boolean(f.container.querySelector(".feuillets-csl-bibliography")), anchor);
+      outputs.push(f.p.textContent);
+    }
+    assert.deepEqual(outputs, Array(2).fill(
+      `${expectedLabels[0]} puis ${expectedLabels[1]} puis ${expectedLabels[2]} et ${expectedLabels[3]}.\nLigne suivante.`));
+  }
+});
+
+test("Static CSL: an unresolved multiline group keeps its original break and text", async (t) => {
+  const lines = ["A [@known2026]. B [@known2026,", "\n; @missing9999]. C [@known2026]."];
+  const f = bibliographyFixture(t, { source: lines.join(""), handler: partialCslResult });
+  f.p.textContent = "";
+  appendCitationLines(f.doc, f.p, lines);
+  const originalBreak = f.p.querySelector("br");
+
+  assert.equal(await f.run(), true);
+  assert.deepEqual(f.requests[0].clusters.map((cluster) =>
+    cluster.items.map((item) => item.id)), [["known2026"], ["known2026", "missing9999"], ["known2026"]]);
+  assert.equal(f.p.querySelectorAll(".feuillets-csl-citation").length, 2);
+  assert.equal(f.p.querySelector("br"), originalBreak);
+  assert.match(f.p.textContent, /\[@known2026,\n; @missing9999\]/);
+  assert.equal(f.container.querySelectorAll(".feuillets-csl-bibliography-entry").length, 1);
+});
+
+test("Static CSL: a break without source newline evidence cannot join a group", async (t) => {
+  const lines = ["[@doe2023] Puis [@smith2024,", "; @doe2023]."];
+  const f = bibliographyFixture(t, { source: lines.join("\n") });
+  f.p.textContent = "";
+  appendCitationLines(f.doc, f.p, lines);
+  const before = f.container.outerHTML;
+  assert.equal(await f.run(), false);
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.container.outerHTML, before);
+});
+
+test("Static CSL: a break changed during citation resolution aborts all replacements", async (t) => {
+  const lines = ["[@doe2023] Puis [@smith2024,", "\n; @doe2023]."];
+  const f = bibliographyFixture(t, { source: lines.join(""), handler: (request) => {
+    f.p.querySelector("br").setAttribute("class", "changed");
+    expected = f.container.outerHTML;
+    return bibliographyResult(request);
+  } });
+  let expected;
+  f.p.textContent = "";
+  appendCitationLines(f.doc, f.p, lines);
+  assert.equal(await f.run(), false);
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.container.outerHTML, expected);
+});
+
+test("Static CSL: a break containing a child cannot be consumed by a citation", async (t) => {
+  const lines = ["[@doe2023] Puis [@smith2024,", "\n; @doe2023]."];
+  const f = bibliographyFixture(t, { source: lines.join("") });
+  f.p.textContent = "";
+  appendCitationLines(f.doc, f.p, lines);
+  const child = f.doc.createElement("em");
+  child.textContent = "Preserve this content";
+  const br = f.p.querySelector("br");
+  br.appendChild(child);
+
+  const before = f.container.outerHTML;
+  assert.equal(await f.run(), false);
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.container.outerHTML, before);
+  assert.equal(child.parentNode, br);
+});
+
+for (const [label, change] of [
+  ["paragraph leaves the container", (f, outside) => outside.appendChild(f.p)],
+  ["anchor leaves the container", (f, outside) => outside.appendChild(f.anchorEl)],
+  ["anchor moves within the container", (f) => f.container.insertBefore(f.anchorEl, f.p)],
+  ["paragraphs change order", (f, _outside, other) => f.container.insertBefore(other, f.p)],
+  ["paragraph enters a protected context", (f) => {
+    const link = f.doc.createElement("a");
+    link.setAttribute("href", "#target");
+    f.container.insertBefore(link, f.p);
+    link.appendChild(f.p);
+  }],
+  ["a preceding note call shifts the citing note index", (f, _outside, other) => {
+    const call = addNoteCall(f.doc, other, "earlier");
+    other.insertBefore(call, other.querySelector("sup"));
+  }],
+]) {
+  test(`Static CSL: preserve the DOM when ${label} during provider rendering`, async (t) => {
+    const lines = ["[@doe2023] puis [@smith2024,", "\n; @doe2023]."];
+    for (const split of [false, true]) {
+      let expected;
+      const f = bibliographyFixture(t, { source: lines.join(""), handler: async (request) => {
+        await Promise.resolve();
+        change(f, outside, other);
+        expected = [f.container.outerHTML, outside.outerHTML];
+        return bibliographyResult(request);
+      } });
+      const outside = f.doc.createElement("div");
+      const other = f.doc.createElement("p");
+      other.textContent = "Before the call [@smith2024]. ";
+      addNoteCall(f.doc, other, "citing");
+      f.container.insertBefore(other, f.anchorEl);
+      addNoteDefinitions(f.doc, f.container, [["citing", "[@doe2023]."], ["earlier", "No citation."]]);
+      if (split) {
+        f.p.textContent = "";
+        appendCitationLines(f.doc, f.p, lines);
+      }
+
+      assert.equal(await f.run(), false);
+      assert.equal(f.requests.length, 1);
+      assert.deepEqual(f.requests[0].clusters.map((cluster) => cluster.noteIndex), [undefined, undefined, undefined, 1]);
+      assert.deepEqual([f.container.outerHTML, outside.outerHTML], expected);
+    }
+  });
+}
+
+test("Static CSL: final validation reads the children of a shared parent once", async (t) => {
+  let verifying = false;
+  let reads = 0;
+  const f = bibliographyFixture(t, { anchor: false, handler: (request) => {
+    verifying = true;
+    return bibliographyResult(request);
+  } });
+  f.p.textContent = "";
+  for (let index = 0; index < 100; index++) {
+    f.p.appendChild(f.doc.createTextNode(" [@doe2023]. "));
+    const em = f.doc.createElement("em");
+    em.textContent = "prose.";
+    f.p.appendChild(em);
+  }
+  const children = f.p.childNodes;
+  Object.defineProperty(f.p, "childNodes", { get() {
+    if (verifying) reads++;
+    return children;
+  } });
+  const insertBefore = f.p.insertBefore;
+  f.p.insertBefore = function (node, reference) {
+    verifying = false;
+    return insertBefore.call(this, node, reference);
+  };
+  assert.equal(await f.run(), true);
+  assert.equal(f.p.querySelectorAll(".feuillets-csl-citation").length, 100);
+  assert.equal(reads, 1);
+});
+
+test("Static notes: a multiline citation keeps its note index and backreference", async (t) => {
+  const f = bibliographyFixture(t);
+  f.p.textContent = "[@doe2023] ";
+  const call = addNoteCall(f.doc, f.p, "fn1");
+  f.p.appendChild(f.doc.createTextNode(" [@smith2024]"));
+  const notes = addNoteDefinitions(f.doc, f.container, [["fn1", ""]]);
+  const paragraph = notes.querySelector("p");
+  const backref = paragraph.querySelector("a");
+  paragraph.removeChild(backref);
+  appendCitationLines(f.doc, paragraph, ["[@smith2024,", "\n; @doe2023]."]);
+  paragraph.appendChild(backref);
+
+  assert.equal(await f.run(), true);
+  assert.deepEqual(f.requests[0].clusters.map((cluster) =>
+    [cluster.noteIndex, cluster.items.map((item) => item.id)]),
+    [[undefined, ["doe2023"]], [1, ["smith2024", "doe2023"]], [undefined, ["smith2024"]]]);
+  assert.equal(notes.querySelectorAll(".feuillets-csl-citation").length, 1);
+  assert.equal(notes.querySelector("a"), backref);
+  assert.equal(f.p.querySelector("sup"), call);
+});

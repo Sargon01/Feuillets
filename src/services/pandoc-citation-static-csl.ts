@@ -10,7 +10,7 @@
  * - Multi-bibliography resolution delegates to resolveCompositeCslResources.
  * - Single citeproc request per static document via CslCitationHost.renderPreparedDocument().
  * - Prepare all substitutions before mutation; unresolved whole clusters remain raw.
- * - Structural inconsistencies and global errors leave the entire DOM unchanged.
+ * - Structural inconsistencies and preparation errors abort before any DOM write.
  * - Ephemeral Host session always disposed in finally.
  * - Pure DOM operations: zero innerHTML, zero outerHTML, zero DOMParser.
  * - Respects textNode.ownerDocument for all created elements and spans.
@@ -175,28 +175,36 @@ function isProtectedElement(element: Element): boolean {
 const DOM_TEXT_NODE = 3;
 const DOM_ELEMENT_NODE = 1;
 
-type NoteAwareDomText = { textNode: Text; noteIndex?: number };
+type DomTextPart = { node: Node; text: string };
+type DomTextRun = {
+  parent: Node;
+  parts: DomTextPart[];
+  text: string;
+  noteIndex: number | undefined;
+  occurrences: readonly ParsedPandocCitationOccurrence[];
+};
+type CitationRegion = { text: string; occurrences: { from: number; to: number; raw: string }[] };
 
-function collectNoteAwareTextNodes(container: HTMLElement): NoteAwareDomText[] | null {
+function isPlainBreak(node: Node | undefined): boolean {
+  return node?.nodeType === DOM_ELEMENT_NODE
+    && (node as Element).tagName === "BR"
+    && (node as Element).attributes.length === 0
+    && node.childNodes.length === 0;
+}
+
+function collectNoteAwareTextNodes(container: HTMLElement): DomTextRun[] | null {
   const notes = pairDomFootnotes(container);
   if (!notes) return null;
   const firstCalls = new Map(notes.map((note) => [note.call, note]));
-  const texts: NoteAwareDomText[] = [];
-  const regions: { text: string; raw: string[] }[] = [];
+  const runs: DomTextRun[] = [];
+  const regions: CitationRegion[] = [];
   const createRegion = () => {
-    const region: { text: string; raw: string[] } = { text: "", raw: [] };
+    const region: CitationRegion = { text: "", occurrences: [] };
     regions.push(region);
     return region;
   };
   const blockTags = new Set(["P", "DIV", "LI", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE", "TD", "TH"]);
-  const visit = (node: Node, noteIndex: number | undefined, region: { text: string; raw: string[] }): void => {
-    if (node.nodeType === DOM_TEXT_NODE) {
-      const text = node.nodeValue ?? "";
-      region.text += text;
-      region.raw.push(...parsePandocCitationDocument(text).occurrences.map((occurrence) => occurrence.raw));
-      texts.push({ textNode: node as Text, ...(noteIndex !== undefined ? { noteIndex } : {}) });
-      return;
-    }
+  const visit = (node: Node, noteIndex: number | undefined, region: CitationRegion): void => {
     if (node.nodeType !== DOM_ELEMENT_NODE) return;
     const element = node as Element;
     if (isFootnoteSection(element) || isProtectedElement(element)) { region.text += " "; return; }
@@ -207,38 +215,135 @@ function collectNoteAwareTextNodes(container: HTMLElement): NoteAwareDomText[] |
       return;
     }
     const currentRegion = blockTags.has(element.tagName) ? createRegion() : region;
-    for (const child of Array.from(node.childNodes)) visit(child, noteIndex, currentRegion);
+    const children = Array.from(node.childNodes);
+    for (let index = 0; index < children.length; index++) {
+      const child = children[index];
+      if (child.nodeType !== DOM_TEXT_NODE) {
+        visit(child, noteIndex, currentRegion);
+        continue;
+      }
+
+      const parts: DomTextPart[] = [{ node: child, text: child.nodeValue ?? "" }];
+      // Obsidian emits a BR followed by a text node that still starts with
+      // the original newline. The BR adds no character to parser input.
+      while (isPlainBreak(children[index + 1])
+        && children[index + 2]?.nodeType === DOM_TEXT_NODE
+        && children[index + 2].nodeValue?.startsWith("\n")) {
+        parts.push({ node: children[index + 1], text: "" },
+          { node: children[index + 2], text: children[index + 2].nodeValue ?? "" });
+        index += 2;
+      }
+      const text = parts.map((part) => part.text).join("");
+      const occurrences = parsePandocCitationDocument(text).occurrences;
+      const offset = currentRegion.text.length;
+      currentRegion.text += text;
+      for (const { from, to, raw } of occurrences) {
+        currentRegion.occurrences.push({ from: offset + from, to: offset + to, raw });
+      }
+      if (occurrences.length) runs.push({ parent: node, parts, text, noteIndex, occurrences });
+    }
   };
   visit(container, undefined, createRegion());
-  // A citation split across DOM nodes has no safe replacement mapping.
-  if (regions.some((region) => {
-    const raw = parsePandocCitationDocument(region.text).occurrences.map((occurrence) => occurrence.raw);
-    return raw.length !== region.raw.length || raw.some((value, index) => value !== region.raw[index]);
+  // Reject groups that would need a replacement outside a verified sibling run.
+  if (regions.some(({ text, occurrences }) => {
+    const combined = parsePandocCitationDocument(text).occurrences;
+    return combined.length !== occurrences.length || combined.some(({ from, to, raw }, index) => {
+      const local = occurrences[index];
+      return from !== local.from || to !== local.to || raw !== local.raw;
+    });
   })) return null;
-  return texts;
+  return runs;
 }
 
 type DomOccurrenceMapping = {
-  readonly textNode: Text;
-  readonly localFrom: number;
-  readonly localTo: number;
-  readonly raw: string;
+  readonly from: number;
+  readonly to: number;
   readonly clusterId: string;
 };
 
+type RenderedDomOccurrence = { from: number; to: number; span: HTMLElement };
+
 type PreparedDomReplacement = {
-  readonly textNode: Text;
+  readonly node: Node;
   readonly parent: Node;
-  readonly originalValue: string;
   readonly nodes: Node[];
 };
+
+function* domContextNodes(container: Node): Generator<Node> {
+  const pending = [container];
+  while (pending.length) {
+    const node = pending.pop()!;
+    yield node;
+    const children = node.childNodes;
+    for (let index = children.length - 1; index >= 0; index--) pending.push(children[index]);
+  }
+}
+
+function captureDomContext(container: HTMLElement) {
+  const { ownerDocument, parentNode } = container;
+  const entries = Array.from(domContextNodes(container), (node) => ({
+    node,
+    parent: node.parentNode,
+    value: node.nodeValue,
+    attributes: node.nodeType === DOM_ELEMENT_NODE
+      ? Array.from((node as Element).attributes, ({ name, value, namespaceURI }) => ({ name, value, namespaceURI }))
+      : [],
+  }));
+  return () => {
+    if (container.ownerDocument !== ownerDocument || container.parentNode !== parentNode) return false;
+    let index = 0;
+    for (const node of domContextNodes(container)) {
+      const entry = entries[index++];
+      if (!entry || entry.node !== node || entry.parent !== node.parentNode || entry.value !== node.nodeValue) return false;
+      if (node.nodeType !== DOM_ELEMENT_NODE) continue;
+      const attributes = (node as Element).attributes;
+      if (attributes.length !== entry.attributes.length || entry.attributes.some(({ name, value, namespaceURI }, i) => {
+        const attribute = attributes[i];
+        return attribute.name !== name || attribute.value !== value || attribute.namespaceURI !== namespaceURI;
+      })) return false;
+    }
+    return index === entries.length;
+  };
+}
+
+/** Prepare edits per node so breaks outside a rendered group retain their identity. */
+function prepareRunReplacements(
+  run: DomTextRun,
+  items: readonly RenderedDomOccurrence[],
+  ownerDocument: Document,
+  replacements: PreparedDomReplacement[]
+): void {
+  let index = 0;
+  let offset = 0;
+  for (const { node, text } of run.parts) {
+    const end = offset + text.length;
+    const next = items[index];
+    if (next && next.from < end) {
+      const nodes: Node[] = [];
+      let cursor = 0;
+      // A zero-width BR is removed only inside a rendered occurrence.
+      while (index < items.length && items[index].from < end) {
+        const { from, to, span } = items[index];
+        const localFrom = from - offset;
+        if (localFrom > cursor) nodes.push(ownerDocument.createTextNode(text.slice(cursor, localFrom)));
+        if (localFrom >= 0) nodes.push(span);
+        cursor = to - offset;
+        if (to > end) break;
+        index++;
+      }
+      if (cursor < text.length) nodes.push(ownerDocument.createTextNode(text.slice(cursor)));
+      replacements.push({ node, parent: run.parent, nodes });
+    }
+    offset = end;
+  }
+}
 
 /**
  * Applies native CSL citations to a static rendered DOM container.
  *
  * Scans the final container DOM for Pandoc citation patterns, resolves
  * multi-bibliography CSL resources, executes a single citeproc request on the Host,
- * validates the snapshot, and performs an atomic in-memory DOM transformation.
+ * validates both snapshots, then applies the prepared DOM edits synchronously.
  */
 export async function applyNativeCslToStaticRender(
   options: StaticCslRenderOptions
@@ -252,22 +357,24 @@ export async function applyNativeCslToStaticRender(
     return false;
   }
 
-  const eligibleTextNodes = collectNoteAwareTextNodes(container);
-  if (!eligibleTextNodes || eligibleTextNodes.length === 0) {
+  const runs = collectNoteAwareTextNodes(container);
+  if (!runs?.length) {
     return false;
   }
+  // Sibling ranges alone cannot detect moved subtrees, shifted footnote
+  // indices, changes to protected contexts, or a relocated anchor.
+  const isCurrentDomContext = captureDomContext(container);
 
   const clusters: CitationClusterInput[] = [];
   const globalOccurrences: ParsedPandocCitationOccurrence[] = [];
-  const domMappings: DomOccurrenceMapping[] = [];
+  const mappingsByRun = new Map<DomTextRun, DomOccurrenceMapping[]>();
 
   let syntheticOffset = 0;
-  for (const { textNode, noteIndex } of eligibleTextNodes) {
-    const localText = textNode.nodeValue || "";
-    if (!localText) continue;
-
-    const parsed = parsePandocCitationDocument(localText);
-    for (const occ of parsed.occurrences) {
+  for (const run of runs) {
+    const { text, noteIndex, occurrences } = run;
+    const mappings: DomOccurrenceMapping[] = [];
+    mappingsByRun.set(run, mappings);
+    for (const occ of occurrences) {
       const globalFrom = syntheticOffset + occ.from;
       const globalTo = syntheticOffset + occ.to;
       const clusterId = `citation:${globalFrom}:${globalTo}`;
@@ -287,20 +394,10 @@ export async function applyNativeCslToStaticRender(
         cluster,
       });
 
-      domMappings.push({
-        textNode,
-        localFrom: occ.from,
-        localTo: occ.to,
-        raw: occ.raw,
-        clusterId,
-      });
+      mappings.push({ from: occ.from, to: occ.to, clusterId });
     }
 
-    syntheticOffset += localText.length + 1;
-  }
-
-  if (globalOccurrences.length === 0) {
-    return false;
+    syntheticOffset += text.length + 1;
   }
 
   const compositeSources: CompositeCslSource[] = [];
@@ -393,27 +490,11 @@ export async function applyNativeCslToStaticRender(
       }
     }
 
-    // Build replacement spans in memory before any DOM mutation
-    const occurrencesByNode = new Map<Text, DomOccurrenceMapping[]>();
-    for (const mapping of domMappings) {
-      let list = occurrencesByNode.get(mapping.textNode);
-      if (!list) {
-        list = [];
-        occurrencesByNode.set(mapping.textNode, list);
-      }
-      list.push(mapping);
-    }
-
     const preparedReplacements: PreparedDomReplacement[] = [];
-
-    for (const [textNode, mappings] of occurrencesByNode) {
-      const ownerDocument = textNode.ownerDocument;
-      if (!ownerDocument || !textNode.parentNode) return false;
-
-      mappings.sort((a, b) => a.localFrom - b.localFrom);
-
-      const items: { localFrom: number; localTo: number; span: HTMLElement }[] = [];
-
+    for (const [run, mappings] of mappingsByRun) {
+      const ownerDocument = run.parts[0].node.ownerDocument;
+      if (!ownerDocument) return false;
+      const items: RenderedDomOccurrence[] = [];
       for (const mapping of mappings) {
         const rendered = snapshot.citationByClusterId.get(mapping.clusterId);
         if (!rendered) continue;
@@ -422,35 +503,19 @@ export async function applyNativeCslToStaticRender(
         span.setAttribute("data-cluster-id", mapping.clusterId);
         span.setAttribute("data-csl-cluster-id", mapping.clusterId);
         renderCitationNodes(rendered.content, span, ownerDocument);
-
-        items.push({
-          localFrom: mapping.localFrom,
-          localTo: mapping.localTo,
-          span,
-        });
+        items.push({ from: mapping.from, to: mapping.to, span });
       }
-
-      const originalValue = textNode.nodeValue || "";
-      if (mappings.some((mapping) => originalValue.slice(mapping.localFrom, mapping.localTo) !== mapping.raw)) return false;
-      if (!items.length) continue;
-      const nodes: Node[] = [];
-      let cursor = 0;
-      for (const item of items) {
-        if (item.localFrom > cursor) nodes.push(ownerDocument.createTextNode(originalValue.slice(cursor, item.localFrom)));
-        nodes.push(item.span);
-        cursor = item.localTo;
-      }
-      if (cursor < originalValue.length) nodes.push(ownerDocument.createTextNode(originalValue.slice(cursor)));
-      preparedReplacements.push({ textNode, parent: textNode.parentNode, originalValue, nodes });
+      if (items.length) prepareRunReplacements(run, items, ownerDocument, preparedReplacements);
     }
 
-    if (preparedReplacements.some(({ textNode, parent, originalValue }) => textNode.parentNode !== parent || textNode.nodeValue !== originalValue)) return false;
+    if (!isCurrentDomContext()) return false;
 
-    // All pre-checks and element constructions succeeded; perform atomic replacement
-    for (const replacement of preparedReplacements) {
-      const { textNode, parent, nodes } = replacement;
-      for (const node of nodes) parent.insertBefore(node, textNode);
-      parent.removeChild(textNode);
+    // No await or element construction after validation. Native edits to this
+    // detached DOM normally complete synchronously; there is no rollback if a
+    // DOM operation unexpectedly throws after the first write.
+    for (const { node, parent, nodes } of preparedReplacements) {
+      for (const replacement of nodes) parent.insertBefore(replacement, node);
+      parent.removeChild(node);
     }
 
     if (anchor?.parentNode) {

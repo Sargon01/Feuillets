@@ -9,6 +9,7 @@ import {
   getCslOccurrencesForSegment,
   isSegmentCiting,
 } from "../src/services/scrivenings-csl-document.js";
+import { buildNoteAwarePandocCitationDocument } from "../src/services/pandoc-citation-notes.js";
 
 function makeDoc(entries) {
   const fileEntries = entries.map(([path, content]) => ({
@@ -17,6 +18,26 @@ function makeDoc(entries) {
   }));
   return buildScriveningsDocument(fileEntries);
 }
+
+test("Markdown and Continu keep multiline groups and source offsets", () => {
+  const source = "Avant [@doe2023]. Groupe [@smith2024,\n; @doe2023].";
+  const markdown = buildNoteAwarePandocCitationDocument(source).document;
+  const prefix = "Première scène [@other2020].";
+  const continu = buildScriveningsCslDocument(makeDoc([
+    ["fileA.md", prefix],
+    ["fileB.md", source],
+  ]));
+  const group = markdown.occurrences[1];
+  assert.equal(markdown.occurrences.length, 2);
+  assert.equal(group.raw, "[@smith2024,\n; @doe2023]");
+  assert.deepEqual(group.cluster.items.map((item) => item.id), ["smith2024", "doe2023"]);
+  const after = continu.occurrences[2];
+  assert.equal(continu.occurrences.length, 3);
+  assert.equal(after.raw, group.raw);
+  assert.equal(after.from, prefix.length + 1 + group.from);
+  assert.equal(after.to, prefix.length + 1 + group.to);
+  assert.deepEqual(after.cluster.items, group.cluster.items);
+});
 
 test("A. two segments, one citation each", () => {
   const doc = makeDoc([
