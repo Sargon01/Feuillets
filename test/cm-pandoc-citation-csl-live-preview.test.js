@@ -34,6 +34,13 @@ import {
 import {
   createScriveningsCitationExtension,
 } from "../src/utils/cm-scrivenings-citations.js";
+import {
+  createEditorImageCaptionExtension,
+} from "../src/utils/cm-editor-image-caption.js";
+import {
+  captionCitationSnapshot,
+  publishCaptionCitations,
+} from "../src/utils/cm-image-embed-dom.js";
 import { createFakeVault } from "./helpers/fake-vault.js";
 
 class FakeWidgetElement {
@@ -1739,4 +1746,416 @@ test("CSL Live Preview: provider error diagnostics clear decorations and preserv
   assert.equal(f.getProviderCallCount(), 2);
   assert.equal(getDecoCount(instance.decorations), 0);
   assert.equal(view.state.doc.toString(), text);
+});
+
+function createLivePreviewCaptionHarness(t, options = {}) {
+  const f = createCslFixture(options);
+  const imageFile = new TFile(`${f.project.path}/figure.png`);
+  imageFile.extension = "png";
+  imageFile.parent = f.project;
+  f.project.children.push(imageFile);
+  f.vault.getResourcePath = (file) => `app://local/${file.path}`;
+  const origGetByPath = f.vault.getAbstractFileByPath.bind(f.vault);
+  f.vault.getAbstractFileByPath = (p) => (p === imageFile.path ? imageFile : origGetByPath(p));
+  f.app.metadataCache = {
+    getFirstLinkpathDest: (linkpath) => (linkpath === "figure.png" || linkpath === imageFile.path ? imageFile : null),
+  };
+
+  const captionExtension = createEditorImageCaptionExtension(() => f.settings);
+  // Preserve Prec.highest so Feuillets' image widget always wins over Obsidian's native embed.
+  assert.equal(captionExtension?.prec, "highest");
+  const CaptionPlugin = captionExtension.extension;
+  const CitationPlugin = createPandocCitationLivePreviewExtension(() => f.settings, () => f.host);
+
+  let currentFile = options.file ?? f.docFile;
+  let currentLivePreview = true;
+  let dispatchCount = 0;
+  let pendingDispatchResolve = null;
+
+  const initialText = options.initialText ?? "Avant.\n\n![Une légende longue [@alpha]](figure.png)\n\nAprès.";
+  const doc = makeFakeDoc(initialText);
+  const dom = new FakeWidgetElement("div");
+  dom.ownerDocument = new FakeDocument();
+
+  const view = {
+    state: {
+      doc,
+      selection: { ranges: options.selection ?? [{ from: initialText.length, to: initialText.length }] },
+      field(field) {
+        if (field === editorInfoField) return { app: f.app, file: currentFile };
+        if (field === editorLivePreviewField) return currentLivePreview;
+        return undefined;
+      },
+    },
+    visibleRanges: options.visibleRanges ?? [{ from: 0, to: doc.length }],
+    viewport: options.viewport ?? { from: 0, to: doc.length },
+    requestMeasure() {},
+    focus() {},
+    dom,
+    dispatch() {
+      dispatchCount++;
+      // Simulate real CodeMirror 6 precedence: Prec.highest image caption plugin runs BEFORE citation plugin.
+      runUpdate({ view });
+      if (pendingDispatchResolve) {
+        const resolve = pendingDispatchResolve;
+        pendingDispatchResolve = null;
+        resolve();
+      }
+    },
+  };
+
+  // Construct in real CM6 precedence order: Prec.highest caption plugin before default citation plugin.
+  const captionPlugin = new CaptionPlugin(view);
+  const citationPlugin = new CitationPlugin(view);
+
+  function runUpdate(update) {
+    captionPlugin.update(update);
+    citationPlugin.update(update);
+  }
+
+  t.after(() => {
+    captionPlugin.destroy();
+    citationPlugin.destroy();
+    f.host.dispose();
+  });
+
+  return {
+    f,
+    view,
+    captionPlugin,
+    citationPlugin,
+    getDispatchCount: () => dispatchCount,
+    waitForNextDispatch: () => new Promise((resolve) => { pendingDispatchResolve = resolve; }),
+    setFile(file) { currentFile = file; },
+    setLivePreview(enabled) { currentLivePreview = enabled; },
+    applyDoc(text, { selection, visibleRanges, viewport, docChanged = true, viewportChanged = false, selectionSet = false } = {}) {
+      const nextDoc = makeFakeDoc(text);
+      view.state = {
+        ...view.state,
+        doc: nextDoc,
+        selection: { ranges: selection ?? [{ from: text.length, to: text.length }] },
+      };
+      view.visibleRanges = visibleRanges ?? [{ from: 0, to: nextDoc.length }];
+      view.viewport = viewport ?? { from: 0, to: nextDoc.length };
+      runUpdate({ view, docChanged, viewportChanged, selectionSet });
+    },
+    scrollTo({ visibleRanges, viewport }) {
+      view.visibleRanges = visibleRanges;
+      view.viewport = viewport;
+      runUpdate({ view, viewportChanged: true });
+    },
+    moveSelection(from, to = from) {
+      view.state = {
+        ...view.state,
+        selection: { ranges: [{ from, to }] },
+      };
+      runUpdate({ view, selectionSet: true });
+    },
+    captionWidget() {
+      return captionPlugin.decorations[0]?.widget ?? null;
+    },
+    captionSliceFor(index = 0) {
+      const widget = this.captionWidget();
+      assert.ok(widget, "expected a caption widget");
+      const entry = widget.richCaption.citations[index];
+      assert.ok(entry, `expected caption citation at index ${index}`);
+      return widget.richCaption.source.slice(entry.from - widget.richCaption.from, entry.to - widget.richCaption.from);
+    },
+  };
+}
+
+test("Live Preview caption sync: insertion/deletion before illustration keeps offsets aligned and below preserves widget reuse", async (t) => {
+  const h = createLivePreviewCaptionHarness(t);
+  await h.waitForNextDispatch();
+
+  assert.equal(h.f.getProviderCallCount(), 1);
+  assert.equal(h.getDispatchCount(), 1);
+  assert.equal(h.captionSliceFor(0), "[@alpha]");
+  assert.equal(h.captionWidget().richCaption.citations[0].citation.plainText, "[1]");
+
+  // 1a. Insert prose BEFORE the illustration: caption widget (Prec.highest) immediately gets shifted offsets in the same update.
+  h.applyDoc("Avant avec ajout.\n\n![Une légende longue [@alpha]](figure.png)\n\nAprès.");
+  assert.equal(h.captionSliceFor(0), "[@alpha]");
+  assert.equal(h.captionWidget().richCaption.citations[0].citation.plainText, "[1]");
+  assert.equal(h.f.getProviderCallCount(), 1, "pure prose edit must not recalculate CSL");
+  assert.equal(h.getDispatchCount(), 1, "must not trigger an extra dispatch");
+
+  // 1b. Delete prose BEFORE the illustration: offsets shift back cleanly.
+  h.applyDoc("A.\n\n![Une légende longue [@alpha]](figure.png)\n\nAprès.");
+  assert.equal(h.captionSliceFor(0), "[@alpha]");
+  assert.equal(h.f.getProviderCallCount(), 1);
+  assert.equal(h.getDispatchCount(), 1);
+
+  // 1c. Edit prose BELOW the illustration: widget.eq() stays true so DOM is reused without reconstruction.
+  const beforeWidget = h.captionWidget();
+  h.applyDoc("A.\n\n![Une légende longue [@alpha]](figure.png)\n\nAprès modification.");
+  const afterWidget = h.captionWidget();
+  assert.equal(afterWidget.eq(beforeWidget), true, "editing prose below image must reuse existing caption widget");
+  assert.equal(h.captionSliceFor(0), "[@alpha]");
+  assert.equal(h.f.getProviderCallCount(), 1);
+  assert.equal(h.getDispatchCount(), 1);
+});
+
+test("Live Preview caption sync: caption edit clears stale citation immediately and updates once CSL resolves", async (t) => {
+  const h = createLivePreviewCaptionHarness(t);
+  await h.waitForNextDispatch();
+  assert.equal(h.captionWidget().richCaption.citations[0].citation.plainText, "[1]");
+
+  // 2. Modify caption citekey: stale citation is cleared synchronously before debounce resolves.
+  const nextDispatch = h.waitForNextDispatch();
+  h.applyDoc("Avant.\n\n![Nouvelle légende [@beta]](figure.png)\n\nAprès.");
+  assert.equal(h.captionWidget().richCaption.citations.length, 0, "stale citation must not remain while debounce is pending");
+
+  await nextDispatch;
+  assert.equal(h.f.getProviderCallCount(), 2);
+  assert.equal(h.captionSliceFor(0), "[@beta]");
+  assert.equal(h.captionWidget().richCaption.citations[0].citation.plainText, "[1]");
+});
+
+test("Live Preview caption sync: scrolling an illustration into the viewport formats its caption immediately", async (t) => {
+  const text = "Intro [@smith2024].\n" + "Ligne de prose.\n".repeat(12) + "![Schéma [@alpha]](figure.png)\nFin.";
+  const imgStart = text.indexOf("![Schéma");
+  const imgEnd = text.indexOf("\nFin.");
+
+  const h = createLivePreviewCaptionHarness(t, {
+    initialText: text,
+    visibleRanges: [{ from: 0, to: 40 }],
+    viewport: { from: 0, to: 40 },
+    selection: [{ from: 0, to: 0 }],
+  });
+  await h.waitForNextDispatch();
+  assert.equal(h.captionWidget(), null, "image is initially outside viewport");
+  assert.equal(h.f.getProviderCallCount(), 1);
+
+  // 3. Scroll down so the illustration enters viewport: formatted on the very first scroll update.
+  h.scrollTo({
+    visibleRanges: [{ from: imgStart, to: imgEnd }],
+    viewport: { from: imgStart, to: imgEnd },
+  });
+  assert.equal(h.captionSliceFor(0), "[@alpha]");
+  assert.equal(h.captionWidget().richCaption.citations[0].citation.plainText, "[2]");
+  assert.equal(h.f.getProviderCallCount(), 1, "scrolling must not recalculate CSL");
+  assert.equal(h.getDispatchCount(), 1, "scrolling must not cause an extra dispatch");
+});
+
+test("Live Preview caption sync: CSL style change and bibliography unavailability never leave stale citations", async (t) => {
+  let styleLabel = "StyleA";
+  let bibUnavailable = false;
+  const h = createLivePreviewCaptionHarness(t, {
+    providerHandler: async (req) => {
+      if (bibUnavailable) {
+        return {
+          documentId: req.documentId,
+          revision: req.revision,
+          citations: [],
+          bibliography: null,
+          diagnostics: [{ severity: "error", code: "UNKNOWN_CITEKEY", message: "Missing bib" }],
+        };
+      }
+      return {
+        documentId: req.documentId,
+        revision: req.revision,
+        citations: req.clusters.map((c, idx) => ({
+          clusterId: c.id,
+          plainText: `${styleLabel}-${idx + 1}`,
+          content: [{ type: "text", text: `${styleLabel}-${idx + 1}` }],
+        })),
+        bibliography: null,
+        diagnostics: [],
+      };
+    },
+  });
+  await h.waitForNextDispatch();
+  const widgetStyleA = h.captionWidget();
+  assert.equal(widgetStyleA.richCaption.citations[0].citation.plainText, "StyleA-1");
+
+  // 4. Change CSL style and invalidate host: caption widget updates to StyleB.
+  styleLabel = "StyleB";
+  let dispatched = h.waitForNextDispatch();
+  h.f.host.invalidateResource(h.f.cslFile.path);
+  await dispatched;
+  const widgetStyleB = h.captionWidget();
+  assert.equal(widgetStyleB.eq(widgetStyleA), false);
+  assert.equal(widgetStyleB.richCaption.citations[0].citation.plainText, "StyleB-1");
+
+  // 5. Bibliography becomes unavailable: fail-closed clears caption citations with zero stale remnants.
+  bibUnavailable = true;
+  dispatched = h.waitForNextDispatch();
+  h.f.host.invalidateAllResources();
+  await dispatched;
+  assert.equal(h.captionWidget().richCaption.citations.length, 0, "no stale citation may remain after bibliography error");
+  assert.equal(captionCitationSnapshot(h.view).length, 0);
+});
+
+test("Live Preview caption sync: rapid file switch, session invalidation, and cursor source reveal", async (t) => {
+  let pendingResolveB = null;
+  const h = createLivePreviewCaptionHarness(t, {
+    providerHandler: async (req) => {
+      if (req.documentId.endsWith(h.f.docBFile.path)) {
+        await new Promise((resolve) => { pendingResolveB = resolve; });
+      }
+      return {
+        documentId: req.documentId,
+        revision: req.revision,
+        citations: req.clusters.map((c, idx) => ({
+          clusterId: c.id,
+          plainText: `${req.documentId.endsWith(h.f.docBFile.path) ? "B" : "A"}-${idx + 1}`,
+          content: [{ type: "text", text: `${req.documentId.endsWith(h.f.docBFile.path) ? "B" : "A"}-${idx + 1}` }],
+        })),
+        bibliography: null,
+        diagnostics: [],
+      };
+    },
+  });
+  await h.waitForNextDispatch();
+  assert.equal(h.captionWidget().richCaption.citations[0].citation.plainText, "A-1");
+
+  // 8. Cursor reaches the captioned image line: both image widget and citation decoration yield raw source.
+  const textA = h.view.state.doc.toString();
+  const imgLinePos = textA.indexOf("![Une légende");
+  h.moveSelection(imgLinePos + 5);
+  assert.equal(h.captionWidget(), null, "cursor on image line reveals raw Markdown source");
+  assert.equal(getDecoCount(h.citationPlugin.decorations), 0, "citation decoration also yields on edited image line");
+
+  // Cursor leaves the line: formatted caption widget returns without recalculating CSL.
+  h.moveSelection(textA.length);
+  assert.equal(h.captionWidget().richCaption.citations[0].citation.plainText, "A-1");
+  assert.equal(h.f.getProviderCallCount(), 1);
+
+  // 6. Rapid file switch A -> B (overlapping offsets, no citations or pending CSL) -> A in the same EditorView.
+  h.setFile(h.f.docBFile);
+  h.applyDoc("Avant.\n\n![Une légende sans citation ici](figure.png)\n\nAprès.");
+  assert.equal(h.captionWidget().richCaption.citations.length, 0, "file A citations must never leak into file B");
+
+  // Switch back to file A before file B's async response finishes.
+  const backToA = h.waitForNextDispatch();
+  h.setFile(h.f.docFile);
+  h.applyDoc(textA);
+  assert.equal(h.captionWidget().richCaption.citations.length, 0, "awaiting fresh session for file A");
+  if (pendingResolveB) pendingResolveB();
+  await backToA;
+  assert.equal(h.captionWidget().richCaption.citations[0].citation.plainText, "A-1");
+
+  // 7. Session invalidation via style=off and doc-mismatch guard: zero stale citations remain.
+  h.f.settings.projectMeta[h.f.project.path].pandocCitationPreviewStyle = "off";
+  h.moveSelection(0);
+  assert.equal(h.captionWidget().richCaption.citations.length, 0);
+  assert.equal(captionCitationSnapshot(h.view).length, 0);
+
+  // Direct doc-mismatch invariant: a snapshot published for one doc is never read against a different doc.
+  const fakeView = { state: { doc: makeFakeDoc("doc 1") } };
+  publishCaptionCitations(fakeView, [{ from: 0, to: 5, citation: { clusterId: "c1", plainText: "[1]", content: [] } }]);
+  assert.equal(captionCitationSnapshot(fakeView).length, 1);
+  fakeView.state = { doc: makeFakeDoc("doc 2") };
+  assert.equal(captionCitationSnapshot(fakeView).length, 0);
+});
+
+test("Live Preview caption sync: stale async CSL failure after undo never erases restored valid citation", async (t) => {
+  for (const failureMode of ["error-snapshot", "reject"]) {
+    let betaStartedResolve = null;
+    let settleBeta = null;
+    const waitForBetaStart = () => new Promise((resolve) => { betaStartedResolve = resolve; });
+
+    const initialText = "Avant.\n\n![Une légende [@alpha]](figure.png)\n\nAprès.";
+    const betaText = "Avant.\n\n![Une légende [@beta]](figure.png)\n\nAprès.";
+
+    const h = createLivePreviewCaptionHarness(t, {
+      initialText,
+      providerHandler: async (req) => {
+        const key = req.clusters[0]?.items[0]?.id;
+        if (key === "beta") {
+          const promise = new Promise((resolve, reject) => { settleBeta = { resolve, reject }; });
+          betaStartedResolve?.();
+          await promise;
+          return {
+            documentId: req.documentId,
+            revision: req.revision,
+            citations: [],
+            bibliography: null,
+            diagnostics: [{ severity: "error", code: "UNKNOWN_CITEKEY", message: "Beta failed" }],
+          };
+        }
+        return {
+          documentId: req.documentId,
+          revision: req.revision,
+          citations: req.clusters.map((c) => ({
+            clusterId: c.id,
+            plainText: "Alpha (2020)",
+            content: [{ type: "text", text: "Alpha (2020)" }],
+          })),
+          bibliography: null,
+          diagnostics: [],
+        };
+      },
+    });
+
+    await h.waitForNextDispatch();
+    assert.equal(h.captionSliceFor(0), "[@alpha]");
+    assert.equal(h.captionWidget().richCaption.citations[0].citation.plainText, "Alpha (2020)");
+
+    // 2-3. Replace [@alpha] by [@beta] and wait until the async CSL request for Beta is in-flight.
+    const betaStarted = waitForBetaStart();
+    h.applyDoc(betaText);
+    assert.equal(h.captionWidget().richCaption.citations.length, 0);
+    await betaStarted;
+
+    // 4-5. Undo back to [@alpha] while Beta is still in-flight: Alpha is restored immediately from snapshot.
+    const dispatchesBeforeUndo = h.getDispatchCount();
+    h.applyDoc(initialText);
+    assert.equal(h.captionSliceFor(0), "[@alpha]");
+    assert.equal(h.captionWidget().richCaption.citations[0].citation.plainText, "Alpha (2020)");
+
+    // 6. Fail the stale Beta request late (either error snapshot or rejected promise): Alpha must stay intact.
+    if (failureMode === "reject") settleBeta.reject(new Error("late beta failure"));
+    else settleBeta.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    assert.equal(h.captionSliceFor(0), "[@alpha]", `Alpha must survive late stale ${failureMode}`);
+    assert.equal(h.captionWidget().richCaption.citations[0].citation.plainText, "Alpha (2020)");
+    assert.equal(captionCitationSnapshot(h.view).length, 1);
+    assert.equal(h.getDispatchCount(), dispatchesBeforeUndo, "stale failure must not dispatch");
+  }
+});
+
+test("Live Preview caption sync: async CSL failure matching the current document reverts cleanly to raw syntax", async (t) => {
+  for (const failureMode of ["error-snapshot", "reject"]) {
+    let failCurrent = false;
+    const h = createLivePreviewCaptionHarness(t, {
+      initialText: "Avant.\n\n![Une légende [@alpha]](figure.png)\n\nAprès.",
+      providerHandler: async (req) => {
+        if (failCurrent) {
+          if (failureMode === "reject") throw new Error("current document CSL error");
+          return {
+            documentId: req.documentId,
+            revision: req.revision,
+            citations: [],
+            bibliography: null,
+            diagnostics: [{ severity: "error", code: "UNKNOWN_CITEKEY", message: "Current failed" }],
+          };
+        }
+        return {
+          documentId: req.documentId,
+          revision: req.revision,
+          citations: req.clusters.map((c) => ({
+            clusterId: c.id,
+            plainText: "Alpha (2020)",
+            content: [{ type: "text", text: "Alpha (2020)" }],
+          })),
+          bibliography: null,
+          diagnostics: [],
+        };
+      },
+    });
+
+    await h.waitForNextDispatch();
+    assert.equal(h.captionWidget().richCaption.citations[0].citation.plainText, "Alpha (2020)");
+
+    failCurrent = true;
+    const dispatched = h.waitForNextDispatch();
+    h.f.host.invalidateAllResources();
+    await dispatched;
+
+    assert.equal(h.captionWidget().richCaption.citations.length, 0, `current ${failureMode} must clear caption citation`);
+    assert.equal(captionCitationSnapshot(h.view).length, 0);
+  }
 });

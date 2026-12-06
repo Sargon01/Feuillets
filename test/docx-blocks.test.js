@@ -469,3 +469,20 @@ test("DOCX tables retain native structure, cell formatting and surrounding block
   assert.ok(xml.indexOf("After table") > xml.indexOf("</w:tbl>"));
   assert.equal((tableXml.match(/<w:tc>[\s\S]*?<w:p[\s>]/g) || []).length, 6);
 });
+
+test("DOCX caption keeps inline formatting and CSL superscript once", () => {
+  const img = elDeep("IMG");
+  const citation = elDeep("SPAN", { children: [texte("12")] });
+  citation.classList.contains = (cls) => cls === "feuillets-csl-valign-sup";
+  const rich = elDeep("FIGCAPTION", { children: [
+    elDeep("STRONG", { children: [texte("Panel")] }), texte(" "),
+    elDeep("CODE", { children: [texte("code")] }), citation,
+  ] });
+  const image = elDeep("P", { children: [elDeep("FIGURE", { children: [img, rich] })] });
+  const paragraph = captionParagraphFor(image, new Map([[img, { caption: "Raw **Panel** [@key]" }]]));
+  assert.deepEqual(runTexts(paragraph), ["Panel", " ", "code", "12"]);
+  const xml = JSON.stringify(paragraph);
+  assert.match(xml, /"rootKey":"w:b"/);
+  assert.match(xml, /Courier New/);
+  assert.match(xml, /superscript/);
+});

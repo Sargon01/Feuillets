@@ -74,3 +74,11 @@ test("generateTableOfIllustrations : ignore les pages Front", () => {
   const segments = [seg("![Portrait de l’auteur](auteur.png)", "titre")];
   assert.equal(generateTableOfIllustrations(segments), null);
 });
+
+test("illustration table copies rich labels without introducing CSL occurrences", () => {
+  const segments = [seg("![**Panel** [@only, p. 12] and @shared](figure.png \"@only\"){#fig:panel}")];
+  assert.deepEqual(extractIllustrationCaptions(segments), ["**Panel** [@only, p. 12] and @shared"]);
+  const table = generateTableOfIllustrations(segments);
+  assert.match(table, /- \*\*Panel\*\*/);
+  assert.doesNotMatch(table, /@only|@shared/);
+});

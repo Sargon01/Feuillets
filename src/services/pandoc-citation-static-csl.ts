@@ -33,6 +33,7 @@ import { createPandocCitationSpan } from "./pandoc-citation-preview.js";
 import { CSL_BIBLIOGRAPHY_ANCHOR_ATTR } from "./csl-bibliography-anchor.js";
 import { applyCslBibliographyLayout, createCslBibliographyElement } from "./csl-bibliography-layout.js";
 import { isFootnoteCall, isFootnoteSection, pairDomFootnotes } from "./footnote-dom.js";
+import { ILLUSTRATION_TABLE_CLASS } from "./tables-generator.js";
 import { t } from "../i18n/index.js";
 
 export const STATIC_RENDER_ATTR = "data-feuillets-static-render";
@@ -166,7 +167,7 @@ export type StaticCslRenderOptions = {
 const PROTECTED_TAGS = new Set(["CODE", "PRE", "SCRIPT", "STYLE", "A"]);
 
 function isProtectedElement(element: Element): boolean {
-  if (PROTECTED_TAGS.has(element.tagName)) return true;
+  if (PROTECTED_TAGS.has(element.tagName) || element.classList?.contains(ILLUSTRATION_TABLE_CLASS)) return true;
   if (element.classList && element.classList.contains("feuillets-csl-citation")) return true;
   if (element.classList && element.classList.contains("feuillets-csl-bibliography")) return true;
   return false;
@@ -203,7 +204,7 @@ function collectNoteAwareTextNodes(container: HTMLElement): DomTextRun[] | null 
     regions.push(region);
     return region;
   };
-  const blockTags = new Set(["P", "DIV", "LI", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE", "TD", "TH"]);
+  const blockTags = new Set(["P", "DIV", "LI", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE", "TD", "TH", "FIGCAPTION"]);
   const visit = (node: Node, noteIndex: number | undefined, region: CitationRegion): void => {
     if (node.nodeType !== DOM_ELEMENT_NODE) return;
     const element = node as Element;

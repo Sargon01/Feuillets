@@ -64,7 +64,7 @@ interface ScopedDocument {
  * Strictly uses ownerDocument.defaultView?.createEl if present on this document's window,
  * otherwise falls back strictly to ownerDocument.createElement.
  */
-function createScopedElement<K extends keyof HTMLElementTagNameMap>(
+export function createScopedElement<K extends keyof HTMLElementTagNameMap>(
   ownerDocument: ScopedDocument,
   tagName: K
 ): HTMLElementTagNameMap[K] {

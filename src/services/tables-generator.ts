@@ -16,7 +16,12 @@
 
 import { translate, getLocale, type Locale } from "../i18n/index.js";
 
-const IMAGE_WITH_ALT = /!\[([^\]]+)\]\([^)]*\)/g;
+import { parseMarkdownWithBoundedDestinations } from "../utils/markdown-destination-parser.js";
+import { parseMarkdownImageNode, pandocImageAttributeEnd } from "./image-markdown.js";
+import { parsePandocCitationDocument } from "./pandoc-citation-parser.js";
+
+export const ILLUSTRATION_TABLE_MARKER = "FEUILLETS-ILLUSTRATION-TABLE";
+export const ILLUSTRATION_TABLE_CLASS = "feuillets-illustration-table";
 
 /** Légendes d'illustrations réellement présentes dans le manuscrit compilé,
  * dans leur ordre réel — les pages Front sont IGNORÉES (comme pour Sommaire/
@@ -29,12 +34,18 @@ export function extractIllustrationCaptions(segments: CompileSegment[]): string[
   for (const segment of segments) {
     if (segment.frontType) continue;
     const text = segment.text || "";
-    for (const match of text.matchAll(IMAGE_WITH_ALT)) {
-      const caption = match[1].trim();
-      if (!caption || seen.has(caption)) continue;
-      seen.add(caption);
-      out.push(caption);
-    }
+    if (!text.includes("![")) continue;
+    parseMarkdownWithBoundedDestinations(text).iterate({
+      enter(node) {
+        if (node.name !== "Image") return;
+        const caption = parseMarkdownImageNode(text, node.node, pandocImageAttributeEnd(text, node.to))?.caption?.trim();
+        if (caption && !seen.has(caption)) {
+          seen.add(caption);
+          out.push(caption);
+        }
+        return false;
+      },
+    });
   }
   return out;
 }
@@ -45,7 +56,17 @@ export function extractIllustrationCaptions(segments: CompileSegment[]): string[
  * la Phase 7, contrairement à Sommaire/TDM qui affichent toujours leur
  * titre). */
 export function generateTableOfIllustrations(segments: CompileSegment[], locale: Locale = getLocale()): string | null {
-  const captions = extractIllustrationCaptions(segments);
+  // The list is a copy. Cite the work only where the actual figure occurs.
+  const captions = extractIllustrationCaptions(segments).map((caption) => {
+    const parts: string[] = [];
+    let from = 0;
+    for (const occurrence of parsePandocCitationDocument(caption).occurrences) {
+      parts.push(caption.slice(from, occurrence.from));
+      from = occurrence.to;
+    }
+    parts.push(caption.slice(from));
+    return parts.join("").trim();
+  }).filter(Boolean);
   if (!captions.length) return null;
   return `# ${translate(locale, "tables.illustrationsLabel")}\n\n${captions.map((c) => `- ${c}`).join("\n")}\n`;
 }

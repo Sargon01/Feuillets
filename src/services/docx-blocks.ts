@@ -154,19 +154,21 @@ function docxImageType(ext: string | undefined): "jpg" | "png" | "gif" | "bmp" |
  * @param {ExportImages} [images]
  * @returns {any|null} `null` si le paragraphe n'a pas d'image, ou pas de texte.
  */
-export function captionParagraphFor(el: ExportDomElement, images: ExportImages = new Map()) {
+export function captionParagraphFor(el: ExportDomElement, images: ExportImages = new Map(), footnoteIdByHref = new Map<string, number>()) {
   if (!el || el.tagName !== "P") return null;
   const imgEl = el.querySelector("img");
   if (!imgEl) return null;
 
+  const figureCaption = el.querySelector("figcaption");
   const match = images.get(imgEl);
   const captionText = (match && match.caption ? match.caption : imgEl.getAttribute("alt")) || "";
-  if (!captionText) return null;
+  if (!figureCaption && !captionText) return null;
+  const marks = { italics: true, size: 18, color: "666666" };
 
   return new Paragraph({
     alignment: AlignmentType.CENTER,
     spacing: { before: 80, after: 200 },
-    children: [new TextRun({ text: captionText, italics: true, size: 18, color: "666666" })],
+    children: figureCaption ? inlineChildren(figureCaption, footnoteIdByHref, images, marks) : [new TextRun({ text: captionText, ...marks })],
   });
 }
 
@@ -243,6 +245,7 @@ export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<strin
     const nextMarks = { ...marks };
     if (tag === "strong" || tag === "b") nextMarks.bold = true;
     if (tag === "em" || tag === "i") nextMarks.italics = true;
+    if (tag === "code" && el.tagName === "FIGCAPTION") nextMarks.font = "Courier New";
     if (resolveBookmark) {
       if (tag === "u") nextMarks.underline = {};
       if (tag === "s" || tag === "del") nextMarks.strike = true;
@@ -716,7 +719,7 @@ export function blockToParagraphs(
         ),
       }),
     ];
-    const captionPara = captionParagraphFor(el, images);
+    const captionPara = captionParagraphFor(el, images, footnoteIdByHref);
     if (captionPara) paragraphs.push(captionPara);
     return paragraphs;
   }

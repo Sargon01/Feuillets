@@ -3,7 +3,7 @@ import { StateField } from "@codemirror/state";
 import { parser, Table } from "@lezer/markdown";
 import { parseMarkdownWithBoundedDestinations } from "./markdown-destination-parser.js";
 import { imageLinkpath, parseImageMarkdown } from "../services/image-markdown.js";
-import { buildImageEmbedDom } from "./cm-image-embed-dom.js";
+import { buildImageEmbedDom, captionCitations, captionCitationSnapshot, disposeImageEmbedDom, sameCaptionCitations, type RichImageCaption } from "./cm-image-embed-dom.js";
 
 const scriveningsMarkdownParser = parser.configure([Table]);
 
@@ -991,11 +991,13 @@ const CM_SCRIVENINGS_HEADING_CLASSES: Record<ScriveningsHeadingLevel, string> = 
   6: "cm-scrivenings-heading-h6",
 };
 
+export type ScriveningsCaptionContext = (offset: number) => Pick<RichImageCaption, "app" | "sourcePath"> | null;
+
 class ScriveningsImageWidget extends (ImageWidgetType as { new (): ImageWidgetInstance }) {
   private readonly image: ScriveningsImageNode;
   private readonly source: string;
 
-  constructor(image: ScriveningsImageNode, source: string) {
+  constructor(image: ScriveningsImageNode, source: string, private readonly richCaption?: RichImageCaption) {
     super();
     this.image = image;
     this.source = source;
@@ -1011,6 +1013,7 @@ class ScriveningsImageWidget extends (ImageWidgetType as { new (): ImageWidgetIn
       src: this.source,
       alt: this.image.alt ?? "",
       caption: this.image.alt,
+      richCaption: this.richCaption,
       width: this.image.width,
       height: this.image.height,
       onLoad: () => view?.requestMeasure?.(),
@@ -1021,8 +1024,13 @@ class ScriveningsImageWidget extends (ImageWidgetType as { new (): ImageWidgetIn
   }
 
   eq(other: unknown): boolean {
-    return other instanceof ScriveningsImageWidget && other.source === this.source && other.image.from === this.image.from;
+    return other instanceof ScriveningsImageWidget && other.source === this.source && other.image.from === this.image.from
+      && other.image.alt === this.image.alt && other.image.width === this.image.width && other.image.height === this.image.height
+      && other.richCaption?.source === this.richCaption?.source && other.richCaption?.sourcePath === this.richCaption?.sourcePath
+      && sameCaptionCitations(other.richCaption?.citations ?? [], this.richCaption?.citations ?? []);
   }
+
+  destroy(dom: HTMLElement): void { disposeImageEmbedDom(dom); }
 
   ignoreEvent(): boolean {
     return true;
@@ -1077,7 +1085,7 @@ export function scriveningsHeadingClass(level: ScriveningsHeadingLevel): string 
   return CM_SCRIVENINGS_HEADING_CLASSES[level];
 }
 
-function buildDecorationSet(plan: ScriveningsMarkdownDecorationPlan): DecorationSet {
+function buildDecorationSet(plan: ScriveningsMarkdownDecorationPlan, view: EditorViewInstance, captionContext?: ScriveningsCaptionContext): DecorationSet {
   if (typeof DecorationTyped?.set !== "function") return DecorationTyped?.none;
   const ranges: DecoRange[] = [];
   for (const span of plan.styleRanges) {
@@ -1102,7 +1110,15 @@ function buildDecorationSet(plan: ScriveningsMarkdownDecorationPlan): Decoration
   }
   for (const image of plan.imageWidgets) {
     if (typeof DecorationTyped.replace !== "function") continue;
-    ranges.push(DecorationTyped.replace({ widget: new ScriveningsImageWidget(image.image, image.source) }).range(image.from, image.to));
+    const context = image.image.alt && captionContext?.(image.from);
+    let richCaption: RichImageCaption | undefined;
+    if (context && image.image.alt) {
+      const markdown = view.state.doc.sliceString(image.from, image.to);
+      const source = markdown.includes("\\") ? parseImageMarkdown(markdown, true)?.caption ?? image.image.alt : image.image.alt;
+      const from = image.from + 2;
+      richCaption = { ...context, source, from, citations: captionCitations(view, from, from + source.length) };
+    }
+    ranges.push(DecorationTyped.replace({ widget: new ScriveningsImageWidget(image.image, image.source, richCaption) }).range(image.from, image.to));
   }
   return DecorationTyped.set(ranges, true);
 }
@@ -1154,19 +1170,24 @@ export function createScriveningsTableDecorationsField(boundariesField: unknown)
  * PASSÉ EN PARAMÈTRE (voir en-tête de fichier — jamais importé de
  * cm-scrivenings.ts) : c'est le `scriveningsBoundariesField` de ce module,
  * fourni par `createScriveningsMarkdownExtensions` ci-dessous. */
-export function createScriveningsMarkdownPlugin(boundariesField: unknown, resolveImage?: ScriveningsImageResolver): unknown {
+export function createScriveningsMarkdownPlugin(boundariesField: unknown, resolveImage?: ScriveningsImageResolver, captionContext?: ScriveningsCaptionContext): unknown {
   if (typeof ViewPluginTyped?.fromClass !== "function") return [];
   return ViewPluginTyped.fromClass(
     class {
       decorations: DecorationSet;
 
+      private citations: ReturnType<typeof captionCitationSnapshot>;
+
       constructor(view: EditorViewInstance) {
-        this.decorations = buildDecorationSet(buildPlanFromView(view, boundariesField, resolveImage));
+        this.citations = captionCitationSnapshot(view);
+        this.decorations = buildDecorationSet(buildPlanFromView(view, boundariesField, resolveImage), view, captionContext);
       }
 
       update(update: ViewUpdateLike) {
-        if (update.docChanged || update.viewportChanged || update.selectionSet) {
-          this.decorations = buildDecorationSet(buildPlanFromView(update.view, boundariesField, resolveImage));
+        const citations = captionCitationSnapshot(update.view);
+        if (update.docChanged || update.viewportChanged || update.selectionSet || citations !== this.citations) {
+          this.citations = citations;
+          this.decorations = buildDecorationSet(buildPlanFromView(update.view, boundariesField, resolveImage), update.view, captionContext);
         }
       }
     },
@@ -1306,6 +1327,6 @@ export function createScriveningsToggleCommand(boundariesField: unknown, type: S
  * Obsidian). `createScriveningsToggleCommand` (ci-dessus) reste la manière
  * d'obtenir les commandes elles-mêmes.
  */
-export function createScriveningsMarkdownExtensions(boundariesField: unknown, resolveImage?: ScriveningsImageResolver): unknown[] {
-  return [createScriveningsTableDecorationsField(boundariesField), createScriveningsMarkdownPlugin(boundariesField, resolveImage)];
+export function createScriveningsMarkdownExtensions(boundariesField: unknown, resolveImage?: ScriveningsImageResolver, captionContext?: ScriveningsCaptionContext): unknown[] {
+  return [createScriveningsTableDecorationsField(boundariesField), createScriveningsMarkdownPlugin(boundariesField, resolveImage, captionContext)];
 }

@@ -1398,19 +1398,6 @@ export class ScriveningsView extends ItemView {
         () => this._compileScope && this.session.document ? { scope: this._compileScope, document: this.session.document,
           isDirty: (path) => this.isCrossReferenceFileDirty(path) } : null,
         () => this.plugin.getWorkspaceFolder?.() ?? null),
-      ...createScriveningsExtensions(imageResolver),
-      ...(this.plugin.formattingMarks?.extension({
-        boundaries: (state) => (state.field(scriveningsBoundariesField, false) as number[] | undefined) ?? [],
-        paragraphEndLookup: (view) => {
-          const boundaries = (view.state.field(scriveningsBoundariesField, false) as number[] | undefined) ?? [];
-          return scriveningsParagraphEndLookup(view.state.doc, boundaries, view.visibleRanges);
-        },
-      }) ?? []),
-      ...createScriveningsEnterTypographyExtension(this.plugin.settings),
-      ...createLiveTypographyExtension(() => this.plugin.settings, (state, from, to) => {
-        const boundaries = (state.field(scriveningsBoundariesField, false) as number[] | undefined) ?? [];
-        return typographySegmentContext(state, boundaries, from, to);
-      }),
       createScriveningsCitationExtension(
         scriveningsBoundariesField,
         this.plugin.app,
@@ -1424,6 +1411,22 @@ export class ScriveningsView extends ItemView {
             }
           : undefined
       ),
+      ...createScriveningsExtensions(imageResolver, (offset) => {
+        const segment = segmentAt(this.session.document ?? document, offset);
+        return segment ? { app: this.plugin.app, sourcePath: segment.file.path } : null;
+      }),
+      ...(this.plugin.formattingMarks?.extension({
+        boundaries: (state) => (state.field(scriveningsBoundariesField, false) as number[] | undefined) ?? [],
+        paragraphEndLookup: (view) => {
+          const boundaries = (view.state.field(scriveningsBoundariesField, false) as number[] | undefined) ?? [];
+          return scriveningsParagraphEndLookup(view.state.doc, boundaries, view.visibleRanges);
+        },
+      }) ?? []),
+      ...createScriveningsEnterTypographyExtension(this.plugin.settings),
+      ...createLiveTypographyExtension(() => this.plugin.settings, (state, from, to) => {
+        const boundaries = (state.field(scriveningsBoundariesField, false) as number[] | undefined) ?? [];
+        return typographySegmentContext(state, boundaries, from, to);
+      }),
       scriveningsChangeListener((changes) => this.handleEditorChanges(changes)),
       EditorViewCtorTyped.updateListener.of((update) => {
         if (!update.selectionSet && !update.docChanged) return;

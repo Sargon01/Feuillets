@@ -4,7 +4,7 @@ import { editorInfoField, editorLivePreviewField, type App, type TFile } from "o
 import { imageLinkpath, parseImageMarkdown, type ParsedImageMarkdown } from "../services/image-markdown.js";
 import { getProjectFolder, feuilletsAuxiliaryRootPath } from "../services/folder-structure.js";
 import { selectionOverlaps } from "./cm-pandoc-citation-live-preview.js";
-import { buildImageEmbedDom } from "./cm-image-embed-dom.js";
+import { buildImageEmbedDom, captionCitations, disposeImageEmbedDom, isCaptionedImageLine, sameCaptionCitations, syncCaptionCitations, type RichImageCaption } from "./cm-image-embed-dom.js";
 
 /**
  * Normal-editor rendering of a CAPTIONED standalone local image — one whose
@@ -101,6 +101,7 @@ interface EditorSelectionRange {
   to: number;
 }
 interface EditorSelectionLike {
+  main?: EditorSelectionRange;
   ranges: readonly EditorSelectionRange[];
 }
 interface EditorLineLike {
@@ -124,6 +125,7 @@ interface EditorViewInstance {
   state: EditorStateLike;
   visibleRanges?: ReadonlyArray<{ from: number; to: number }>;
   requestMeasure?: () => void;
+  domAtPos?(pos: number): { node: Node };
   dispatch(spec: Record<string, unknown>): void;
   focus(): void;
 }
@@ -206,7 +208,8 @@ class EditorImageCaptionWidget extends WidgetTypeTyped {
     private readonly parsed: ParsedImageMarkdown,
     private readonly src: string,
     private readonly sourceFrom: number,
-    private readonly sourceTo: number
+    private readonly sourceTo: number,
+    private readonly richCaption: RichImageCaption
   ) {
     super();
   }
@@ -218,6 +221,9 @@ class EditorImageCaptionWidget extends WidgetTypeTyped {
       other.sourceFrom === this.sourceFrom &&
       other.sourceTo === this.sourceTo &&
       other.parsed.caption === this.parsed.caption &&
+      other.richCaption.source === this.richCaption.source &&
+      other.richCaption.sourcePath === this.richCaption.sourcePath &&
+      sameCaptionCitations(other.richCaption.citations, this.richCaption.citations) &&
       other.parsed.width === this.parsed.width &&
       other.parsed.height === this.parsed.height
     );
@@ -228,6 +234,7 @@ class EditorImageCaptionWidget extends WidgetTypeTyped {
       src: this.src,
       alt: this.parsed.caption ?? "",
       caption: this.parsed.caption,
+      richCaption: this.richCaption,
       width: this.parsed.width,
       height: this.parsed.height,
       onLoad: () => view?.requestMeasure?.(),
@@ -253,6 +260,8 @@ class EditorImageCaptionWidget extends WidgetTypeTyped {
 
     return root;
   }
+
+  destroy(dom: HTMLElement): void { disposeImageEmbedDom(dom); }
 
   /** Always true: Feuillets owns pointer interaction on this widget
    * completely (see the `mousedown` listener in `toDOM()` and this module's
@@ -290,9 +299,14 @@ function buildDecorations(view: EditorViewInstance, getSettings: () => Feuillets
         if (!selectionOverlaps(view.state.selection, span.from, span.to)) {
           const src = resolveEditorImageSource(info.app, imageLinkpath(parsed), file.path);
           if (src) {
+            const source = line.text.includes("\\") ? parseImageMarkdown(line.text, true)?.caption ?? parsed.caption : parsed.caption;
+            const captionFrom = span.from + 2;
             decos.push(
               DecorationTyped.replace({
-                widget: new EditorImageCaptionWidget(parsed, src, span.from, span.to),
+                widget: new EditorImageCaptionWidget(parsed, src, span.from, span.to, {
+                  app: info.app, sourcePath: file.path, source, from: captionFrom,
+                  citations: captionCitations(view, captionFrom, captionFrom + source.length),
+                }),
               }).range(span.from, span.to)
             );
           }
@@ -331,6 +345,7 @@ export function createEditorImageCaptionExtension(getSettings: () => FeuilletsSe
   const plugin = ViewPluginTyped.fromClass(
     class {
       decorations: DecorationSet;
+      private editingLine: number | null = null;
 
       constructor(private view: EditorViewInstance) {
         this.decorations = buildDecorations(view, getSettings);
@@ -338,8 +353,34 @@ export function createEditorImageCaptionExtension(getSettings: () => FeuilletsSe
 
       update(update: ViewUpdateLike): void {
         this.view = update.view;
+        syncCaptionCitations(this.view, update);
         this.decorations = buildDecorations(this.view, getSettings);
+        this.revealNativeImageSource();
       }
+
+      private revealNativeImageSource(): void {
+        const { state } = this.view;
+        const selection = state.selection.main ?? state.selection.ranges[0];
+        if (!this.view.domAtPos || !selection || state.field<boolean>(editorLivePreviewField, false) === false) return;
+        const info = state.field<EditorInfoLike>(editorInfoField, false);
+        if (!info || !isEligibleProjectMarkdownFile(info.app, getSettings(), info.file)) return;
+        const line = state.doc.lineAt(selection.from);
+        const editingLine = isCaptionedImageLine(line.text) ? line.from : null;
+        if (editingLine === this.editingLine) return;
+        this.editingLine = editingLine;
+        if (editingLine === null) return;
+
+        // Some complex captions remain folded by Obsidian's embed widget
+        // after our decoration is removed. Use its own line-scoped edit action.
+        queueMicrotask(() => {
+          if (this.editingLine !== editingLine || this.view.state.doc !== state.doc) return;
+          const node = this.view.domAtPos?.(editingLine).node;
+          const element = node?.nodeType === 1 ? node as Element : node?.parentElement;
+          element?.closest(".cm-line")?.querySelector<HTMLElement>(".image-embed .edit-block-button")?.click();
+        });
+      }
+
+      destroy(): void { this.editingLine = null; }
     },
     {
       decorations: (v: { decorations: DecorationSet }) => v.decorations,

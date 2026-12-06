@@ -5,7 +5,7 @@ import type { TFile } from "obsidian";
 import { boundaryOffsets, type ScriveningsDocument } from "../services/scrivenings-document.js";
 import { emptyLinesPlugin } from "./cm-empty-lines.js";
 import { paragraphIndentPlugin } from "./cm-paragraph-indent.js";
-import { createScriveningsMarkdownExtensions, createScriveningsToggleCommand, type ScriveningsImageResolver } from "./cm-scrivenings-markdown.js";
+import { createScriveningsMarkdownExtensions, createScriveningsToggleCommand, type ScriveningsImageResolver, type ScriveningsCaptionContext } from "./cm-scrivenings-markdown.js";
 import { createParagraphReorderExtension } from "./cm-paragraph-reorder.js";
 
 /**
@@ -516,7 +516,7 @@ export function scriveningsChangeListener(onChanges: (changes: { from: number; t
  * `feuillets-paragraph-indent`, réutilisées telles quelles, jamais
  * réimplémentées). `scriveningsChangeListener(...)` reste ajoutée à part par
  * ScriveningsView : elle a besoin d'un callback propre à l'instance. */
-export function createScriveningsExtensions(imageResolver?: ScriveningsImageResolver): unknown[] {
+export function createScriveningsExtensions(imageResolver?: ScriveningsImageResolver, captionContext?: ScriveningsCaptionContext): unknown[] {
   return [
   scriveningsBoundariesField,
   scriveningsBoundaryGuard,
@@ -525,7 +525,7 @@ export function createScriveningsExtensions(imageResolver?: ScriveningsImageReso
   scriveningsHistory,
   scriveningsPriorityKeymap,
   scriveningsHistoryKeymap,
-  ...createScriveningsMarkdownExtensions(scriveningsBoundariesField, imageResolver),
+  ...createScriveningsMarkdownExtensions(scriveningsBoundariesField, imageResolver, captionContext),
   emptyLinesPlugin,
   paragraphIndentPlugin,
   ...createParagraphReorderExtension(scriveningsBoundariesField),

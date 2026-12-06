@@ -1,3 +1,10 @@
+import { Component, type App } from "obsidian";
+import type { RenderedCitation } from "../api/citation-engine.js";
+import { createScopedElement, renderCitationNodes } from "../services/citation-render-nodes.js";
+import { renderImageCaptions } from "../services/image-caption-render.js";
+import { parseImageMarkdown } from "../services/image-markdown.js";
+import { applyCompileTransforms } from "./compile-text.js";
+
 /**
  * DOM shape shared by every inline image-embed widget in Feuillets: Continu's
  * `ScriveningsImageWidget` (cm-scrivenings-markdown.ts) and the normal
@@ -23,6 +30,7 @@ export interface ImageEmbedDomInput {
   alt: string;
   /** Caption text to display below the image, or absent/blank for none. */
   caption?: string;
+  richCaption?: RichImageCaption;
   width?: number;
   height?: number;
   onLoad?: () => void;
@@ -43,6 +51,138 @@ export function buildImageEmbedDom(input: ImageEmbedDomInput): HTMLElement {
     const caption = createSpan({ cls: "cm-scrivenings-image-caption" });
     caption.setText(input.caption);
     root.appendChild(caption);
+    if (input.richCaption) renderEditorCaption(root, caption, input.richCaption, input.onLoad);
   }
   return root;
+}
+
+export function isCaptionedImageLine(text: string): boolean {
+  return text.trimStart().startsWith("![") && Boolean(parseImageMarkdown(text)?.caption);
+}
+
+export interface CaptionCitation {
+  from: number;
+  to: number;
+  citation: RenderedCitation;
+}
+
+interface CaptionCitationEntry {
+  readonly doc: unknown;
+  readonly citations: readonly CaptionCitation[];
+}
+
+type CaptionCitationSyncer = (update: unknown) => void;
+
+const noCitations: readonly CaptionCitation[] = [];
+const citationsByView = new WeakMap<object, CaptionCitationEntry>();
+const syncersByView = new WeakMap<object, CaptionCitationSyncer>();
+
+function viewDocument(view: object): unknown {
+  return (view as { state?: { doc?: unknown } }).state?.doc;
+}
+
+export function sameCaptionCitations(a: readonly CaptionCitation[], b: readonly CaptionCitation[]): boolean {
+  return a.length === b.length && a.every((x, i) => x.from === b[i].from && x.to === b[i].to && x.citation === b[i].citation);
+}
+
+/** The document's citation extension publishes the same results it decorates,
+ * bound to the exact document snapshot whose source offsets they reference. */
+export function publishCaptionCitations(view: object, citations: readonly CaptionCitation[]): void {
+  const doc = viewDocument(view);
+  const current = citationsByView.get(view);
+  if (current && sameCaptionCitations(current.citations, citations)) {
+    if (current.doc !== doc) citationsByView.set(view, { doc, citations: current.citations });
+    return;
+  }
+  citationsByView.set(view, { doc, citations: citations.length ? citations : noCitations });
+}
+
+export function registerCaptionCitationSync(view: object, sync: CaptionCitationSyncer): void {
+  syncersByView.set(view, sync);
+}
+
+export function unregisterCaptionCitationSync(view: object, sync: CaptionCitationSyncer): void {
+  if (syncersByView.get(view) === sync) syncersByView.delete(view);
+}
+
+/** Pulls the citation plugin's update synchronously when a higher-precedence
+ * image widget extension runs before it in the same CodeMirror update cycle. */
+export function syncCaptionCitations(view: object, update: unknown): void {
+  syncersByView.get(view)?.(update);
+}
+
+export function captionCitationSnapshot(view: object): readonly CaptionCitation[] {
+  const entry = citationsByView.get(view);
+  if (!entry) return noCitations;
+  const doc = viewDocument(view);
+  return doc === undefined || entry.doc === doc ? entry.citations : noCitations;
+}
+
+export function captionCitations(view: object, from: number, to: number): readonly CaptionCitation[] {
+  return captionCitationSnapshot(view).filter((entry) => entry.from >= from && entry.to <= to).sort((a, b) => a.from - b.from);
+}
+
+export interface RichImageCaption {
+  app: App;
+  sourcePath: string;
+  source: string;
+  from: number;
+  citations: readonly CaptionCitation[];
+}
+
+const captionComponents = new WeakMap<HTMLElement, Component>();
+
+export function disposeImageEmbedDom(root: HTMLElement): void {
+  const component = captionComponents.get(root);
+  captionComponents.delete(root);
+  component?.unload();
+}
+
+function renderEditorCaption(root: HTMLElement, caption: HTMLElement, input: RichImageCaption, onLoad?: () => void): void {
+  if (!input.citations.length && !/[*_`$\\&]/.test(input.source)) return;
+  let prefix = "FEUILLETSCITE";
+  while (input.source.includes(prefix)) prefix += "X";
+  const parts: string[] = [];
+  let from = 0;
+  input.citations.forEach((entry, i) => {
+    parts.push(input.source.slice(from, entry.from - input.from), `${prefix}${i}SLOT`);
+    from = entry.to - input.from;
+  });
+  parts.push(input.source.slice(from));
+  const source = applyCompileTransforms(parts.join(""), "", false);
+  const component = new Component();
+  captionComponents.set(root, component);
+  component.load();
+
+  void renderImageCaptions(input.app, [source], input.sourcePath, component, root.ownerDocument).then((captions) => {
+    if (captionComponents.get(root) !== component) return;
+    const rendered = captions.get(0);
+    if (!rendered) return;
+    const doc = root.ownerDocument;
+    const walker = doc.createTreeWalker(rendered, 4);
+    const nodes: Text[] = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+    const slots = new RegExp(`${prefix}(\\d+)SLOT`, "g");
+    for (const node of nodes) {
+      const replacement: (Node | string)[] = [];
+      let offset = 0;
+      for (const match of node.data.matchAll(slots)) {
+        const entry = input.citations[Number(match[1])];
+        if (!entry || match.index === undefined) continue;
+        replacement.push(node.data.slice(offset, match.index));
+        const citation = createScopedElement(doc, "span");
+        citation.className = "feuillets-csl-citation";
+        renderCitationNodes(entry.citation.content, citation, doc);
+        replacement.push(citation);
+        offset = match.index + match[0].length;
+      }
+      if (!offset) continue;
+      replacement.push(node.data.slice(offset));
+      node.replaceWith(...replacement);
+    }
+    caption.replaceChildren(...Array.from(rendered.childNodes));
+    onLoad?.();
+  }).catch(() => {
+    if (captionComponents.get(root) === component) disposeImageEmbedDom(root);
+  });
 }

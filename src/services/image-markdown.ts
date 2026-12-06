@@ -78,7 +78,7 @@ export function stripAngleBrackets(destination: string): string {
  * agnostic, so it stays reusable for callers with different extension
  * policies).
  */
-export function parseImageMarkdown(embed: string): ParsedImageMarkdown | null {
+export function parseImageMarkdown(embed: string, preserveCaptionEscapes = false): ParsedImageMarkdown | null {
   const trimmed = embed.trim();
   if (trimmed.startsWith("![[") && trimmed.endsWith("]]")) {
     const inner = trimmed.slice(3, -2);
@@ -92,7 +92,7 @@ export function parseImageMarkdown(embed: string): ParsedImageMarkdown | null {
 
   const image = parseMarkdownWithBoundedDestinations(trimmed).topNode.firstChild?.firstChild;
   if (image?.name === "Image" && image.from === 0 && image.getChild("URL")) {
-    return parseMarkdownImageNode(trimmed, image, trimmed.length);
+    return parseMarkdownImageNode(trimmed, image, trimmed.length, preserveCaptionEscapes);
   }
 
   // Feuillets already accepts bare paths containing spaces in standalone
@@ -102,12 +102,13 @@ export function parseImageMarkdown(embed: string): ParsedImageMarkdown | null {
   if (closeAlt < 0) return null;
   const target = stripAngleBrackets(trimmed.slice(closeAlt + 2, -1));
   if (!target) return null;
-  const caption = unescapeImageCaption(trimmed.slice(2, closeAlt));
+  const source = trimmed.slice(2, closeAlt);
+  const caption = preserveCaptionEscapes ? source : unescapeImageCaption(source);
   return { syntax: "markdown", target, ...(caption ? { caption } : {}) };
 }
 
 /** Reads an inline image already located by the shared Markdown grammar. */
-export function parseMarkdownImageNode(text: string, image: SyntaxNode, end: number): ParsedImageMarkdown | null {
+export function parseMarkdownImageNode(text: string, image: SyntaxNode, end: number, preserveCaptionEscapes = false): ParsedImageMarkdown | null {
   const url = image.getChild("URL");
   if (!url) return null;
   const suffixEnd = pandocImageAttributeEnd(text, image.to);
@@ -116,7 +117,8 @@ export function parseMarkdownImageNode(text: string, image: SyntaxNode, end: num
   if (!target) return null;
   const open = image.getChildren("LinkMark").find((mark) => text[mark.from] === "(");
   if (!open) return null;
-  const caption = unescapeImageCaption(text.slice(image.from + 2, open.from - 1));
+  const source = text.slice(image.from + 2, open.from - 1);
+  const caption = preserveCaptionEscapes ? source : unescapeImageCaption(source);
   const title = image.getChild("LinkTitle");
   const attributes = text.slice(image.to, suffixEnd);
   const originalTail = text.slice(open.from, image.to);

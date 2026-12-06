@@ -1,3 +1,4 @@
+import { isCaptionedImageLine, publishCaptionCitations, type CaptionCitation } from "./cm-image-embed-dom.js";
 import { Decoration, ViewPlugin } from "@codemirror/view";
 import { normalizePath, TFolder, type App, type TFile } from "obsidian";
 import {
@@ -82,6 +83,7 @@ interface EditorStateLike {
 interface EditorViewInstance {
   state: EditorStateLike;
   visibleRanges?: ReadonlyArray<{ from: number; to: number }>;
+  viewport?: { from: number; to: number };
   dispatch(spec: Record<string, unknown>): void;
   dom: HTMLElement;
 }
@@ -354,6 +356,7 @@ export function createScriveningsCitationExtension(
       }
 
       private cleanupCslSession(): void {
+        publishCaptionCitations(this.view, []);
         if (this.debounceTimer !== null) {
           window.clearTimeout(this.debounceTimer);
           this.debounceTimer = null;
@@ -569,24 +572,30 @@ export function createScriveningsCitationExtension(
         }
       }
 
+      private clearCaptionCitations(decorations: DecorationSet): DecorationSet {
+        publishCaptionCitations(this.view, []);
+        return decorations;
+      }
+
       private buildCslDecorations(): DecorationSet {
         if (typeof DecorationTyped?.set !== "function" || !this.view.visibleRanges || !this.view.state?.doc) {
-          return DecorationTyped?.none ?? [];
+          return this.clearCaptionCitations(DecorationTyped?.none ?? []);
         }
 
         if (!this.readySnapshot || !this.readyCslDoc) {
-          return DecorationTyped.none;
+          return this.clearCaptionCitations(DecorationTyped.none);
         }
 
         const liveDoc = this.getLiveDocument();
-        if (!liveDoc) return DecorationTyped.none;
+        if (!liveDoc) return this.clearCaptionCitations(DecorationTyped.none);
 
         const currentCslDoc = buildScriveningsCslDocument(liveDoc);
         if (!areCitationSequencesSemanticallyEqual(currentCslDoc.clusters, this.readySnapshot.parsedDocument.clusters)) {
-          return DecorationTyped.none;
+          return this.clearCaptionCitations(DecorationTyped.none);
         }
 
         const decos: DecorationRange[] = [];
+        const captions: CaptionCitation[] = [];
         const visibleRanges = this.view.visibleRanges;
         const selection = this.view.state.selection;
         const occurrences = currentCslDoc.occurrences;
@@ -607,13 +616,19 @@ export function createScriveningsCitationExtension(
               break;
             }
           }
-          if (!isVisible) continue;
-
-          if (selectionOverlaps(selection, occ.from, occ.to)) continue;
+          // A replacement widget hides its source from visibleRanges.
+          // Its caption is still on screen when that source is in the viewport.
+          const viewport = this.view.viewport;
+          const inViewport = viewport && occ.from <= viewport.to && occ.to >= viewport.from;
+          if (!isVisible && !inViewport) continue;
 
           const oldClusterId = previousClusterIds.get(occ.clusterId);
           const oldCitation = oldClusterId ? citationByClusterId.get(oldClusterId) : undefined;
           if (!oldCitation) continue;
+          captions.push({ from: occ.from, to: occ.to, citation: oldCitation });
+          if (!isVisible || selectionOverlaps(selection, occ.from, occ.to)) continue;
+          const line = this.view.state.doc.lineAt(occ.from);
+          if (selectionOverlaps(selection, line.from, line.to) && isCaptionedImageLine(line.text)) continue;
 
           const projectedCitation: RenderedCitation =
             oldCitation.clusterId === occ.clusterId
@@ -628,6 +643,7 @@ export function createScriveningsCitationExtension(
           );
         }
 
+        publishCaptionCitations(this.view, captions);
         return DecorationTyped.set(decos, true);
       }
 

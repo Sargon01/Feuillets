@@ -25,6 +25,7 @@ test("real Feuillets CSL: registration, resources and all rendering surfaces iso
       export { createPandocCitationLivePreviewExtension } from "./utils/cm-pandoc-citation-live-preview.ts";
       export { registerPandocCitationReadingMode } from "./services/pandoc-citation-reading-mode.ts";
       export { applyNativeCslToStaticRender } from "./services/pandoc-citation-static-csl.ts";
+      export { generateTableOfIllustrations } from "./services/tables-generator.ts";
       export { parsePandocCitationDocument } from "./services/pandoc-citation-parser.ts";
       export { PreviewView } from "./views/preview-view.ts";
       export { EditorState, StateField } from "@codemirror/state";
@@ -49,6 +50,7 @@ test("real Feuillets CSL: registration, resources and all rendering surfaces iso
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   const scenarios = [{ label: "synthetic", bib: `@book{known,title={Synthetic Study},author={Example, Alice},year={2020}}
     @misc{misc,title={Miscellaneous Work},author={Sample, Bob},publisher={Synthetic Press},year={2021}}
+    @book{sameYear,title={Another Synthetic Study},author={Example, Alice},year={2020}}
     @customtype{unsupported,title={Rejected}}
     @book{ambiguous,title={First},year={2020}}
     @book{ambiguous,title={Second},year={2021}}
@@ -57,6 +59,8 @@ test("real Feuillets CSL: registration, resources and all rendering surfaces iso
     @book{crossSourceDuplicate,title={First Source}}`,
     xml: readFileSync(resolve(companion, "test/fixtures/styles/chicago-notes-bibliography-public.csl"), "utf8"),
     keys: ["known", "misc"], failed: ["missing", "ambiguous", "unsupported", "cycle", "dependent"],
+    authorDateXml: readFileSync(resolve(companion, "test/fixtures/styles/author-date.csl"), "utf8"),
+    numericXml: readFileSync(resolve(companion, "test/fixtures/styles/numeric.csl"), "utf8"),
     expectedCodes: ["UNKNOWN_CITEKEY", "DUPLICATE_CITEKEY", "UNSUPPORTED_BIBTEX_TYPE", "CYCLIC_CROSSREF", "AMBIGUOUS_CROSSREF"] }];
   if (process.env.CSL_PRIVATE_BIB && process.env.CSL_PRIVATE_STYLE) {
     assert.ok(process.env.CSL_PRIVATE_KEYS, "CSL_PRIVATE_KEYS must supply a JSON array of valid keys for the private scenario");
@@ -250,7 +254,60 @@ test("real Feuillets CSL: registration, resources and all rendering surfaces iso
       let multipleSources = null;
       let resourceRepair = null;
       let fatalStyle = null;
+      let captionCsl = null;
       if (input.label === "synthetic") {
+        const captionRoot = make("div");
+        make("p", { text: "Narrative @known [p. 7]." }, captionRoot);
+        const figure = make("figure", {}, captionRoot);
+        make("img", { attr: { alt: "[@misc]", title: "[@misc]" } }, figure);
+        const caption = make("figcaption", {}, figure);
+        make("strong", { text: "Panel A" }, caption);
+        caption.append(" [@misc; @known, p. 12] [@missing]");
+        make("p", { text: "Repeat [@known]." }, captionRoot);
+        make("div", { attr: { [anchorAttribute]: "true" } }, captionRoot);
+        const beforeCaption = requests.length;
+        const captionSuccess = await api.applyNativeCslToStaticRender({ app, settings, host, projectRoot: root,
+          container: captionRoot, sources: [{ file, path: file.path, text: markdown }], documentId: "integration-caption" });
+        captionCsl = {
+          success: captionSuccess, requests: requests.length - beforeCaption,
+          keys: requests.at(-1).clusters.map((cluster) => cluster.items.map((item) => item.id)),
+          bibliography: captionRoot.querySelectorAll(".feuillets-csl-bibliography-entry").length,
+          rendered: caption.querySelectorAll(".feuillets-csl-citation").length,
+          strong: caption.querySelector("strong")?.textContent,
+          unknown: caption.textContent.includes("[@missing]"),
+        };
+        const originalStyle = alternateStyle.content;
+        alternateStyle.content = input.numericXml;
+        host.invalidateResource(alternateStyle.path);
+        const numeric = make("div");
+        const table = api.generateTableOfIllustrations([{ text: "![Next [@misc]](figure.png)" }]);
+        const duplicatedList = make("ul", { cls: "feuillets-illustration-table" }, numeric);
+        make("li", { text: table.split("\n").find((line) => line.startsWith("- ")) }, duplicatedList);
+        make("li", { text: "Literal copy [@misc]" }, duplicatedList);
+        make("p", { text: "First [@known]." }, numeric);
+        const numericFigure = make("figure", {}, numeric);
+        make("img", { attr: { alt: "[@misc]", title: "[@misc]" } }, numericFigure);
+        make("figcaption", { text: "Next [@misc]." }, numericFigure);
+        make("p", { text: "Again [@known]." }, numeric);
+        const beforeNumeric = requests.length;
+        captionCsl.numeric = {
+          success: await api.applyNativeCslToStaticRender({ app, settings, host, projectRoot: root, container: numeric,
+            sources: [{ file, path: file.path, text: markdown }], documentId: "integration-caption-numeric" }),
+          requests: requests.length - beforeNumeric,
+          numbers: Array.from(numeric.querySelectorAll(".feuillets-csl-citation"), (element) => element.textContent.replace(/\D/g, "")),
+        };
+        alternateStyle.content = input.authorDateXml;
+        host.invalidateResource(alternateStyle.path);
+        const authorDate = make("div");
+        make("p", { text: "Body [@known]." }, authorDate);
+        make("figcaption", { text: "Caption [@sameYear]." }, make("figure", {}, authorDate));
+        const authorDateSuccess = await api.applyNativeCslToStaticRender({ app, settings, host, projectRoot: root, container: authorDate,
+          sources: [{ file, path: file.path, text: markdown }], documentId: "integration-caption-author-date" });
+        captionCsl.disambiguation = authorDateSuccess && Array.from(authorDate.querySelectorAll(".feuillets-csl-citation"),
+          (element) => /2020[ab]/.exec(element.textContent)?.[0]).sort();
+        alternateStyle.content = originalStyle;
+        host.invalidateResource(alternateStyle.path);
+
         const secondFolder = new api.TFolder("Book/Second");
         const secondMarkdown = "[@second]\n\n[@crossSourceDuplicate]\n\n[@known; @crossSourceDuplicate]\n\nEnd.";
         const secondFile = new api.TFile("Book/Second/Chapter.md", secondMarkdown);
@@ -300,7 +357,7 @@ test("real Feuillets CSL: registration, resources and all rendering surfaces iso
       }
       host.dispose(); plugin.onunload(); timers.forEach(clearInterval);
       return { registered, cacheHit, overrideResolved, invalidationRendered, dataPassedIntact, statuses, contract, rejection,
-        errorCodes, continu, live, reading, staticRender, visible, bibliographyDiagnostics, multipleSources, resourceRepair, fatalStyle };
+        errorCodes, continu, live, reading, staticRender, visible, bibliographyDiagnostics, multipleSources, resourceRepair, fatalStyle, captionCsl };
     }, scenario);
     assert.equal(state.registered, true);
     assert.deepEqual(state.statuses, ["ready", "ready"]);
@@ -333,6 +390,10 @@ test("real Feuillets CSL: registration, resources and all rendering surfaces iso
     assert.equal(state.visible.paginated, true);
     assert.equal(state.visible.bibliographyCount, scenario.keys.length);
     if (scenario.label === "synthetic") {
+      assert.deepEqual(state.captionCsl, { success: true, requests: 1,
+        keys: [["known"], ["misc", "known"], ["missing"], ["known"]],
+        bibliography: 2, rendered: 1, strong: "Panel A", unknown: true,
+        numeric: { success: true, requests: 1, numbers: ["1", "2", "1"] }, disambiguation: ["2020a", "2020b"] });
       assert.deepEqual(state.multipleSources, { status: "ready", citations: 2, errors: ["DUPLICATE_CITEKEY", "DUPLICATE_CITEKEY"],
         bibliographyCount: 2, widgets: scenario.keys.length + 2, rawAmbiguous: true, sourceUnchanged: true, twoFilesPassed: true });
       assert.deepEqual(state.resourceRepair, { status: "ready", citations: scenario.keys.length + scenario.failed.length + 1,

@@ -12,6 +12,8 @@ import { flattenPandocCitationElementsForStaticRender } from "./pandoc-citation-
 import { STATIC_RENDER_ATTR, STATIC_RENDER_ATTR_VALUE } from "./pandoc-citation-static-csl.js";
 import { CSL_BIBLIOGRAPHY_ANCHOR_ATTR } from "./csl-bibliography-anchor.js";
 import { DROP_CAP_EXCLUDED_CLASS } from "./export-drop-caps.js";
+import { ILLUSTRATION_TABLE_CLASS, ILLUSTRATION_TABLE_MARKER } from "./tables-generator.js";
+import { renderImageCaptions } from "./image-caption-render.js";
 import type { GeneratedContentsKind } from "./generated-contents.js";
 
 export type RenderedFootnote = {
@@ -99,6 +101,7 @@ export async function renderManuscriptHtml(
   container.setAttribute(STATIC_RENDER_ATTR, STATIC_RENDER_ATTR_VALUE);
   const component = new Component();
   component.load();
+  let media: Awaited<ReturnType<typeof inlineImages>>;
   try {
     const renderMarkdown = overrides.length ? injectDocumentLayoutMarkers(markdown, overrides) : markdown;
     await MarkdownRenderer.render(app, renderMarkdown, container, sourcePath, component);
@@ -113,14 +116,29 @@ export async function renderManuscriptHtml(
     // over) so no interactive citation notice ever reaches pagination/export.
     flattenPandocCitationElementsForStaticRender(container);
     stripObsidianCruft(container);
+    if (renderMarkdown.includes(ILLUSTRATION_TABLE_MARKER)) {
+      const blocks = Array.from(container.children);
+      for (let i = 0; i < blocks.length; i++) {
+        const block = blocks[i];
+        if (block.tagName !== "P" || block.textContent?.trim() !== ILLUSTRATION_TABLE_MARKER) continue;
+        if (blocks[i + 1]?.tagName === "H1" && blocks[i + 2]?.tagName === "UL") {
+          blocks[i + 2].classList.add(ILLUSTRATION_TABLE_CLASS);
+        }
+        block.remove();
+      }
+    }
     await beforeVariant?.(container);
     applyContentVariant(container, variant);
+    media = await inlineImages(app, container, sourcePath);
+    const captions = media.captions.filter((el) => /[*_`$\\[<&]/.test(el.textContent ?? ""));
+    const renderedCaptions = await renderImageCaptions(app, captions.map((el) => el.textContent ?? ""), sourcePath, component, container.ownerDocument);
+    for (const [index, caption] of renderedCaptions) captions[index].replaceChildren(...Array.from(caption.childNodes));
     await afterVariant?.(container);
   } finally {
     component.unload();
   }
 
-  const { images, missingResources } = await inlineImages(app, container, sourcePath);
+  const { images, missingResources } = media;
   const footnotes = extractFootnotes(container);
 
   /* Signalé ici, au point unique partagé par les 4 exporteurs natifs
@@ -565,7 +583,8 @@ async function inlineImages(
   app: App,
   container: HTMLElement,
   sourcePath?: string
-): Promise<{ images: Map<HTMLImageElement, RenderedImage>; missingResources: string[] }> {
+): Promise<{ images: Map<HTMLImageElement, RenderedImage>; missingResources: string[]; captions: HTMLElement[] }> {
+  const captions: HTMLElement[] = [];
   const images = new Map<HTMLImageElement, RenderedImage>();
   // Set plutôt que tableau : la même image (locale manquante ou distante mal
   // formée) peut apparaître dans plusieurs scènes/segments du manuscrit —
@@ -611,7 +630,7 @@ async function inlineImages(
       const requested = requestedImageSize(img, natural);
       const { width, height } = requested;
       const caption = realCaption(img.getAttribute("alt"), file);
-      if (caption) {
+      if (caption && !img.closest("figure")?.querySelector("figcaption")) {
         // Créés via createEl() : img appartient à container (voir
         // renderManuscriptHtml ci-dessus), détaché du document Obsidian.
         const figure = createEl("figure");
@@ -620,6 +639,7 @@ async function inlineImages(
         const figcaption = createEl("figcaption");
         figcaption.textContent = caption;
         figure.appendChild(figcaption);
+        captions.push(figcaption);
       }
       images.set(img, { bytes: new Uint8Array(buf), ext, width, height, caption });
     } catch (e) {
@@ -627,7 +647,7 @@ async function inlineImages(
       missingResources.add(src);
     }
   }
-  return { images, missingResources: Array.from(missingResources) };
+  return { images, missingResources: Array.from(missingResources), captions };
 }
 
 function positiveNumber(value: string | null): number | null {

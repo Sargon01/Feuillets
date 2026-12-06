@@ -41,7 +41,7 @@ import { resolveDocumentCitationStyle } from "./document-citation-style.js";
 import type { ExportCitationSettings } from "./pandoc-citation-preview.js";
 import { generateSummary, generateTableOfContents } from "./contents-generator.js";
 import type { GeneratedContentsKind } from "./generated-contents.js";
-import { generateTableOfIllustrations } from "./tables-generator.js";
+import { generateTableOfIllustrations, ILLUSTRATION_TABLE_MARKER } from "./tables-generator.js";
 import { bibliographyEntriesForEditorialRoot, bibliographyEntriesForFiles, generateBibliography, type BibliographyEntry } from "./bibliography-generator.js";
 import { extractCitekeysCached, resolveBibliographicScope, bibtexEntryToBibliographyEntry } from "./citekey-bibliography.js";
 import { getCachedBibtexCatalog, type BibtexCatalogEntry } from "./bibtex-catalog.js";
@@ -948,7 +948,10 @@ export async function compile(
       const tablesText = generateTableOfIllustrations(tocSourceSegments, opLocale);
       if (tablesText) {
         parts.splice(insertIndex, 0, tablesText);
-        segments.splice(insertIndex, 0, { path: null, text: tablesText, frontType: null, dropCapExcluded: true });
+        segments.splice(insertIndex, 0, {
+          path: null, text: tablesText, frontType: null, dropCapExcluded: true,
+          ...(options?.bibliographyMode === "csl" ? { renderText: `${ILLUSTRATION_TABLE_MARKER}\n\n${tablesText}` } : {}),
+        });
         insertIndex++; // Décaler l'index
       }
     }
