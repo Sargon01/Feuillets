@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { parseImageMarkdown } from "../src/services/image-markdown.js";
 import { TFile, TFolder } from "obsidian";
 import {
   imageCaptionLineContext,
@@ -144,4 +145,19 @@ test("remove caption: produces a plain, valid image reference, image untouched",
 test("remove caption: a nested target is preserved exactly, never rewritten", () => {
   const parsed = { syntax: "markdown", target: "folder/sous-dossier/image.png", caption: "Legend" };
   assert.equal(removeImageCaption(parsed), "![[folder/sous-dossier/image.png]]");
+});
+
+test("editing and removing a caption retain the exact title, destination, and attribute suffix", () => {
+  const fx = fixture();
+  const context = imageCaptionLineContext(fx.app, fx.settings, fx.sheet, `![Ancienne](<image.png>  'Titre') {#fig:cycle}`);
+  assert.ok(context);
+  assert.equal(editImageCaption(context.parsed, "Autre"), `![Autre](<image.png>  'Titre') {#fig:cycle}`);
+  assert.equal(removeImageCaption(context.parsed), `![](<image.png>  'Titre') {#fig:cycle}`);
+});
+
+test("caption edits preserve angle brackets even when a short path contains an unmatched parenthesis", () => {
+  const parsed = parseImageMarkdown("![Vue](<figures/a(b.png>)");
+  assert.ok(parsed);
+  assert.equal(editImageCaption(parsed, "Nouvelle"), "![Nouvelle](<figures/a(b.png>)");
+  assert.equal(removeImageCaption(parsed), "![](<figures/a(b.png>)");
 });

@@ -4,6 +4,7 @@ import {
   footnotePrefixFor,
   stripWikilinks,
   applyCompileTransforms,
+  renumberCompiledFootnotes,
 } from "../src/utils/compile-text.js";
 
 test("stripWikilinks : garde la cible d'un lien simple", () => {
@@ -108,4 +109,72 @@ test("applyCompileTransforms : wikiliens retirés même avec la typographie acti
 test("applyCompileTransforms : un embed survit à la chaîne complète", () => {
   const out = applyCompileTransforms("![[carte.png]]", "p", true);
   assert.equal(out, "![[carte.png]]");
+});
+
+test("compile typography changes captions and prose while preserving image syntax and escaped characters", () => {
+  const cases = [
+    ["(figures/intro/cycle.png)", ""],
+    ['(figures/intro/cycle.png "Titre (court)")', ""],
+    ["(../../figures/intro/cycle.png)", "{#fig:cycle}"],
+    [String.raw`(<../../L'aube (nord)/cycle !.png> "Un \"titre\"")`, ' {#fig:cycle width="50%" data-note="a } b"}'],
+    [String.raw`(figures/cycle\(nord\).png 'Titre')`, ""],
+    ["(https://example.invalid/cycle.png?size=2)", ""],
+    ["(figures/absente.png)", ""],
+  ];
+  for (const [destination, suffix] of cases) {
+    const source = `L'aube !\n\n![L'aube "vue" \\! (nord)]${destination}${suffix}\n\nL'après-midi ?`;
+    assert.equal(applyCompileTransforms(source, "sheet", false), source);
+    assert.equal(
+      applyCompileTransforms(source, "sheet", true),
+      `L’aube\u202f!\n\n![L’aube «\u202fvue\u202f» \\! (nord)]${destination}${suffix}\n\nL’après-midi\u202f?`,
+    );
+  }
+});
+
+test("compile typography preserves link titles, autolinks, reference destinations and wikilink embeds", () => {
+  const markdown = [
+    `[L'aube !](https://example.invalid/a?x=1 "Une note") puis ![[L'aube !.png|200]]`,
+    '<https://example.invalid/a?x=1>',
+    '[source]: https://example.invalid/a?x=1 "Un titre"',
+    "~~~\n![L'aube](x.png \"Titre\")\n~~~",
+  ].join("\n\n");
+  assert.equal(applyCompileTransforms(markdown, "sheet", true), markdown.replace("[L'aube !]", "[L’aube\u202f!]"));
+});
+
+test("full, collapsed and shortcut references preserve keys with typography enabled", () => {
+  const source = [
+    `[L'aube !][A?] puis ![L'aube !][A?]`,
+    '[A?][] puis ![A?][]',
+    '[a?] puis ![A?]',
+    '[A?]: /url "Titre"',
+  ].join("\n\n");
+  assert.equal(applyCompileTransforms(source, "sheet", true), source.replaceAll("L'aube !", "L’aube\u202f!"));
+  assert.equal(applyCompileTransforms(source, "sheet", false), source);
+});
+
+test("technical image and link spans survive wikilink removal and both footnote passes", () => {
+  const tail = '(<figures/plan [[v2]] [^rep].png> "Titre [[v2]] [^rep]")';
+  const suffix = '{#fig:plan data-note="[[interne]] [^rep]"}';
+  const technical = `![Vue]${tail}${suffix}\n\n[Plan][A?]\n\n[A?]: <doc [[v2]] [^rep].md> "Titre [^rep]"`;
+  const source = technical + "\n\n[[lieu|L'aube]] ![^rep]\n\n[^rep]: La note.";
+  for (const enabled of [false, true]) {
+    const after = applyCompileTransforms(source, "sheet", enabled);
+    const prose = enabled ? "L’aube\u202f!" : "L'aube !";
+    assert.equal(after, technical + `\n\n${prose}[^sheet-rep]\n\n[^sheet-rep]: La note.`);
+    assert.deepEqual(renumberCompiledFootnotes([after]), [technical + `\n\n${prose}[^1]\n\n[^1]: La note.`]);
+  }
+});
+
+test("malformed repeated destinations remain editable while valid nested destinations still keep their syntax", () => {
+  const incomplete = '![a]('.repeat(16000) + 'x.png)';
+  const valid = `![L'aube !](figures/a(b(c)).png "Titre ?"){#fig:volet}`;
+  assert.equal(
+    applyCompileTransforms(incomplete + "\n\n" + valid, "sheet", true),
+    incomplete + "\n\n" + valid.replace("L'aube !", "L’aube\u202f!"),
+  );
+});
+
+test("wikilinks in a readable link label are removed while its destination and title remain protected", () => {
+  const source = `[L'aube ! [[lieu|ici]]](<guide [[édition]].md> "Titre [[note]]")`;
+  assert.equal(applyCompileTransforms(source, "sheet", true), `[L’aube\u202f! ici](<guide [[édition]].md> "Titre [[note]]")`);
 });

@@ -1,7 +1,8 @@
 import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import { StateField } from "@codemirror/state";
 import { parser, Table } from "@lezer/markdown";
-import { parseImageMarkdown } from "../services/image-markdown.js";
+import { parseMarkdownWithBoundedDestinations } from "./markdown-destination-parser.js";
+import { imageLinkpath, parseImageMarkdown } from "../services/image-markdown.js";
 import { buildImageEmbedDom } from "./cm-image-embed-dom.js";
 
 const scriveningsMarkdownParser = parser.configure([Table]);
@@ -374,7 +375,7 @@ function parseImageLine(line: string, lineStart: number, lineEnd: number): Scriv
     lineStart,
     lineEnd,
     kind: parsed.syntax,
-    target: parsed.target,
+    target: imageLinkpath(parsed),
     ...(parsed.caption ? { alt: parsed.caption } : {}),
     ...(parsed.width !== undefined ? { width: parsed.width } : {}),
     ...(parsed.height !== undefined ? { height: parsed.height } : {}),
@@ -451,7 +452,7 @@ function findEscapedSeparatorHiddenRanges(
  * un `Decoration.replace()`.
  */
 export function parseScriveningsSegmentFormatting(text: string): ScriveningsSegmentFormatting {
-  const tree = scriveningsMarkdownParser.parse(text);
+  const tree = parseMarkdownWithBoundedDestinations(text, scriveningsMarkdownParser);
   const paragraphEnds: number[] = [];
   const nodes: ScriveningsEmphasisNode[] = [];
   const groups: ScriveningsMarkGroup[] = [];

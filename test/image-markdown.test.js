@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   parseImageMarkdown,
+  imageLinkpath,
   stripAngleBrackets,
   imageTargetNeedsAngleBrackets,
   formatImageTarget,
@@ -249,4 +250,34 @@ test("image syntax inside inline code is ignored (the leading backtick already f
 
 test("no embeds at all: empty array", () => {
   assert.deepEqual(findImageEmbedsInMarkdown("Just plain prose, no images at all."), []);
+});
+
+test("standalone Markdown separates nested captions, paths, optional title and opaque Pandoc attributes", () => {
+  for (const [title, attributes] of [
+    ['', ''],
+    [' "Titre (court)"', ''],
+    ['', '{#fig:cycle}'],
+    [String.raw` "Un \"titre\" (court)"`, ' {#fig:cycle key="a } b"}'],
+    [" 'Titre'", "{#fig:cycle}"],
+    [" (Titre)", "{#fig:cycle}"],
+  ]) {
+    const destination = String.raw`(<../../figures/cycle \(nord\).png>${title})`;
+    const parsed = parseImageMarkdown(String.raw`![A [repère] et \]]${destination}${attributes}`);
+    assert.equal(parsed.caption, "A [repère] et ]");
+    assert.equal(parsed.target, String.raw`../../figures/cycle \(nord\).png`);
+    assert.equal(imageLinkpath(parsed), "../../figures/cycle (nord).png");
+    assert.equal(parsed.title, title.trim() || undefined);
+    assert.equal(parsed.attributes, attributes || undefined);
+    assert.equal(parsed.destinationAndTitle, title || attributes ? destination : undefined);
+  }
+  assert.equal(parseImageMarkdown('![a](x.png "t"){#fig:x} puis du texte'), null);
+});
+
+test("Pandoc attribute syntax accepts tokens and quoted values but rejects brace-delimited prose", () => {
+  const start = "![Vue](a.png)";
+  const suffix = ` {#fig:l'aube .portrait - width=50% data-note="une } accolade"}`;
+  assert.equal(parseImageMarkdown(start + suffix)?.attributes, suffix);
+  for (const extra of [" {voir le chapitre suivant}", " {#fig:x puis un commentaire}", " {width=}", " {title=\"inachevé}"]) {
+    assert.equal(parseImageMarkdown(start + extra), null);
+  }
 });

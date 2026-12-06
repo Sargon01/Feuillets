@@ -1175,3 +1175,41 @@ test("compositeScriveningsFormatting : traduit les offsets locaux du segment en 
   assert.deepEqual([nodes[0].contentFrom, nodes[0].contentTo], [104, 111]);
   assert.deepEqual([groups[0].from, groups[0].to], [103, 112]);
 });
+
+test("a titled Continu image retains full source coordinates and the resolver receives only its destination", () => {
+  const image = String.raw`![Vue](<../../figures/cycle \(nord\).png> "Titre"){#fig:cycle}`;
+  const text = `Intro\n\n  ${image}  \n\nAprès`;
+  const start = text.indexOf("![");
+  const end = start + image.length;
+  const calls = [];
+  const plan = (cursor, found) => buildScriveningsMarkdownPlan({
+    docLength: text.length,
+    sliceText: (from, to) => text.slice(from, to),
+    boundaries: [],
+    visibleRanges: [{ from: 0, to: text.length }],
+    selections: [{ from: cursor, to: cursor }],
+    resolveImage: (target, kind, offset) => {
+      calls.push({ target, kind, offset });
+      return found ? "app://vault/cycle" : null;
+    },
+  });
+  const inactive = plan(0, true);
+  assert.deepEqual(calls, [{ target: "../../figures/cycle (nord).png", kind: "markdown", offset: start }]);
+  assert.deepEqual(inactive.imageWidgets.map(({ from, to }) => [from, to]), [[start, end]]);
+  assert.equal(text.slice(start, end), image);
+  assert.equal(plan(text.indexOf("{#fig"), true).imageWidgets.length, 0);
+  assert.equal(plan(0, false).imageWidgets.length, 0);
+});
+
+test("brace-delimited prose after an image stays in the source line and is never replaced by a widget", () => {
+  const text = "![Vue](x.png) {voir le chapitre suivant}";
+  const plan = buildScriveningsMarkdownPlan({
+    docLength: text.length,
+    sliceText: (from, to) => text.slice(from, to),
+    boundaries: [],
+    visibleRanges: [{ from: 0, to: text.length }],
+    selections: [],
+    resolveImage: () => "app://vault/x.png",
+  });
+  assert.equal(plan.imageWidgets.length, 0);
+});

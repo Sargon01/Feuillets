@@ -101,3 +101,53 @@ test("compile sans extraction conserve le texte hors rôle", async () => {
   assert.ok(result);
   assert.equal(result.manuscript, "Avant.\n\n> [!questions]\n> Question.\n\nAprès.");
 });
+
+test("compile shares Markdown reference definitions only across the feuillets retained in the scope", async () => {
+  const calls = "[A?]\n\n![A?]\n\n[manuel][A?]\n\n[A?][]\n\n[a?]\n\n[Sans définition?]\n\n[Exclu?]\n\n[Code?]";
+  const caller = new TFile("Projet/Manuscrit/Appels.md", calls);
+  const primary = new TFile("Projet/Manuscrit/Définition principale.md", "[A?]: /url");
+  const duplicate = new TFile("Projet/Manuscrit/Définition concurrente.md", "[a?]: /autre");
+  const skipped = new TFile("Projet/Manuscrit/Exclu.md", "[Exclu?]: /exclu");
+  const literal = new TFile("Projet/Manuscrit/Exemple.md", "```md\n[Code?]: /code\n```");
+  const { app, settings, manuscript } = fixture([caller, primary, duplicate, skipped, literal]);
+  app.metadataCache.getFileCache = (file) => ({ frontmatter: file === skipped ? { compile: false } : {} });
+  const selected = { type: "selection", projectRoot: manuscript.path, paths: [duplicate.path, caller.path, primary.path, skipped.path, literal.path] };
+  const expectedCalls = (enabled) => enabled
+    ? calls.replace(/\[(Sans définition|Exclu|Code)\?\]/g, "[$1\u202f?]")
+    : calls;
+
+  for (const enabled of [false, true]) {
+    const options = { ...settings, exportFrenchTypography: enabled };
+    const compiled = await compile(app, options, null, selected, null, { writeOutput: false });
+    assert.ok(compiled);
+    assert.deepEqual(compiled.compiledFilePaths, [caller.path, primary.path, duplicate.path, literal.path]);
+    assert.equal(compiled.segments[0].text, expectedCalls(enabled));
+    assert.equal(compiled.segments[0].renderText, expectedCalls(enabled));
+    assert.equal(compiled.segments[0].sourceContent, calls);
+    assert.equal(await app.vault.read(caller), calls);
+    assert.ok(compiled.manuscript.indexOf("[A?]: /url") < compiled.manuscript.indexOf("[a?]: /autre"));
+
+    const single = await compile(app, options, null, { type: "file", projectRoot: manuscript.path, path: caller.path }, null, { writeOutput: false });
+    assert.ok(single);
+    const expectedSingle = enabled ? expectedCalls(true)
+      .replace(/^(!?)\[([Aa])\?\]$/gm, "$1[$2\u202f?]") : calls;
+    assert.equal(single.manuscript, expectedSingle);
+  }
+});
+
+test("compile with extraction ignores definitions cut from a retained source", async () => {
+  const caller = new TFile("Projet/Manuscrit/Appels.md", "### Appels\n\n> [!questions]\n> [Gardé?] et [Coupé?]");
+  const definitions = new TFile("Projet/Manuscrit/Définitions.md", [
+    "### Extrait", "", "> [!questions]", "> Question.", "", "[Gardé?]: /garde",
+    "", "### Hors extrait", "", "[Coupé?]: /coupe",
+  ].join("\n"));
+  const { app, settings } = fixture([caller, definitions]);
+  const result = await compile(app, { ...settings, exportFrenchTypography: true }, null, null, null, {
+    writeOutput: false,
+    contentExtraction: { id: "q", name: "Questions", triggerRoles: ["questions"] },
+  });
+  assert.ok(result);
+  assert.match(result.manuscript, /\[Gardé\?\] et \[Coupé\u202f\?\]/);
+  assert.match(result.manuscript, /\[Gardé\?\]: \/garde/);
+  assert.doesNotMatch(result.manuscript, /\/coupe/);
+});

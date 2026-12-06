@@ -2,7 +2,7 @@ import { TFile, TFolder, normalizePath, type App, type TAbstractFile } from "obs
 import { feuilletsAuxiliaryRootPath, getProjectFolder, imagesFolderPath } from "./folder-structure.js";
 import { ensureFolder } from "./project-files.js";
 import { safeFileName, uniqueFileName } from "./canvas-bridge.js";
-import { findImageEmbedsInMarkdown } from "./image-markdown.js";
+import { findImageEmbedsInMarkdown, imageLinkpath } from "./image-markdown.js";
 
 /**
  * Automatic storage for images pasted into a normal Markdown sheet of the
@@ -495,7 +495,7 @@ function eligibleImagesReferencedBy(
 ): TFile[] {
   const byPath = new Map<string, TFile>();
   for (const embed of findImageEmbedsInMarkdown(content)) {
-    const file = resolveEligibleMirroredImageFile(app, embed.target, newSourcePath, oldSourcePath, oldImageDirectory);
+    const file = resolveEligibleMirroredImageFile(app, imageLinkpath(embed), newSourcePath, oldSourcePath, oldImageDirectory);
     if (file) byPath.set(file.path, file);
   }
   return [...byPath.values()];

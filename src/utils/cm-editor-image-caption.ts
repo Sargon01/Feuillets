@@ -1,7 +1,7 @@
 import { Decoration, ViewPlugin, WidgetType } from "@codemirror/view";
 import { Prec } from "@codemirror/state";
 import { editorInfoField, editorLivePreviewField, type App, type TFile } from "obsidian";
-import { parseImageMarkdown, type ParsedImageMarkdown } from "../services/image-markdown.js";
+import { imageLinkpath, parseImageMarkdown, type ParsedImageMarkdown } from "../services/image-markdown.js";
 import { getProjectFolder, feuilletsAuxiliaryRootPath } from "../services/folder-structure.js";
 import { selectionOverlaps } from "./cm-pandoc-citation-live-preview.js";
 import { buildImageEmbedDom } from "./cm-image-embed-dom.js";
@@ -288,7 +288,7 @@ function buildDecorations(view: EditorViewInstance, getSettings: () => Feuillets
       if (parsed && parsed.syntax === "markdown" && parsed.caption && hasImageExtension(parsed.target)) {
         const span = trimmedLineSpan(line);
         if (!selectionOverlaps(view.state.selection, span.from, span.to)) {
-          const src = resolveEditorImageSource(info.app, parsed.target, file.path);
+          const src = resolveEditorImageSource(info.app, imageLinkpath(parsed), file.path);
           if (src) {
             decos.push(
               DecorationTyped.replace({

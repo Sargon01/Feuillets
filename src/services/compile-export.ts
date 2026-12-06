@@ -3,8 +3,7 @@ import { writeExportDestination, type ExportDestination } from "./export-destina
 import { Notice, TFolder, TFile, normalizePath, type App } from "obsidian";
 import { toValue } from "../utils/scene-fields.js";
 import { embedHardBreaks } from "../utils/core.js";
-import { footnotePrefixFor, applyCompileTransforms } from "../utils/compile-text.js";
-import { renumberFootnotesAcrossTexts } from "../utils/footnotes.js";
+import { footnotePrefixFor, applyCompileTransforms, collectMarkdownReferenceKeys, renumberCompiledFootnotes } from "../utils/compile-text.js";
 import { CompileError, toCompileError } from "./compile-errors.js";
 import { fmOf, compiledTitleFor, compiledSubtitleFor, stripFrontmatter } from "./frontmatter.js";
 import {
@@ -57,7 +56,8 @@ import { renderContentCollectionMarkdown } from "./content-collection-render.js"
 import { joinCompiledSegments } from "./compile-segments.js";
 import { compositionCrossReferenceReplacements, applySourceCrossReferenceReplacements, type CrossReferenceCompositionSource, type CompositionSourceRange } from "./cross-reference-composition.js";
 import type { CrossReferenceReplacement } from "./cross-reference-render.js";
-import { formatImageTarget } from "./image-markdown.js";
+import { parseMarkdownWithBoundedDestinations } from "../utils/markdown-destination-parser.js";
+import { formatImageTarget, markdownImageLinkpath, stripAngleBrackets } from "./image-markdown.js";
 export { joinCompiledSegments } from "./compile-segments.js";
 import { editorialComposition, editorialTemplate, resolveEditorialDocument } from "./editorial-document.js";
 import { effectiveComposition } from "./ouvrage-composition.js";
@@ -498,12 +498,17 @@ export async function compile(
 
   const sourceSnapshots = new Map<string, string>();
   const sourceRanges = new Map<string, CompositionSourceRange[]>();
-  const segmentBodies = new Map<CompileSegment, { file: TFile; frontType: string | null; title: string | null }>();
+  type PreparedBody = {
+    text: string;
+    renderText: string;
+    titleRoles?: ReturnType<typeof parseTitleRoles>;
+  };
+  const segmentBodies = new Map<CompileSegment, { file: TFile; body: PreparedBody; titleLevel?: number }>();
 
-  const transformBody = (
+  const prepareBody = (
     file: TFile, raw: string, frontType: string | null = null,
     includeRange?: (start: number, end: number) => void, replacements: readonly CrossReferenceReplacement[] = [],
-  ): { text: string; renderText: string } | null => {
+  ): PreparedBody | null => {
     const isFrontPage = !!frontType;
     let content = applySourceCrossReferenceReplacements(raw, file.path, replacements);
     /* Découpage du frontmatter : helper CENTRAL (services/frontmatter.ts),
@@ -537,60 +542,41 @@ export async function compile(
     content = isFrontPage ? content.replace(/\n$/, "") : content.trim();
     renderContent = isFrontPage ? renderContent.replace(/\n$/, "") : renderContent.trim();
 
-    /* Transformations communes à tout texte compilé, extraites pour pouvoir
-       s'appliquer aussi bloc par bloc sur une page de titre à rôles (voir
-       plus bas), pas seulement sur le corps entier d'un coup :
-       - renumérotation des notes de bas de page : chaque fichier numérote
-         ses notes à partir de 1 sans savoir que la compilation les
-         concatène ; sans ce préfixe, deux [^1] pointeraient sur la même note.
-       - retrait des wikiliens ([[…]]) : outil d'organisation du coffre, pas
-         du texte de roman ; l'alias ou la cible est conservé comme texte, et
-         un EMBED ![[image.png]] (?<!!) est laissé intact pour rester une image.
-       - typographie française : guillemets/apostrophe/points de suspension/
-         espaces insécables garantis même sans la frappe typographique
-         (texte collé d'un traitement externe…). Réglable (Réglages → Export). */
-    const footnotePrefix = footnotePrefixFor(file.path);
-    /** @param {string} str */
-    const applyTextTransforms = (str: string): string =>
-      applyCompileTransforms(str, footnotePrefix, documentComposition?.frenchTypography ?? !!settings.exportFrenchTypography);
-
-    /* Page de titre à rôles : chaque ligne `:::rôle: contenu` devient un
-       paragraphe-marqueur `FEUILLETS-FPROLE:rôle` suivi de son contenu, que
-       chaque export stylera d'après `titlePage.styles.<rôle>` du modèle. Ici
-       l'espacement vient des marges du modèle, donc pas de préservation de
-       lignes vides : elles sont simplement ignorées (voir parseTitleRoles).
-       Repli sur le chemin WYSIWYG plus bas si la page ne contient aucun rôle
-       (composition libre). */
     if (frontType === "titre" && hasTitleRoleLines(content)) {
-      const md = parseTitleRoles(content)
-        .map((b) => {
-          /* Dans un bloc de rôle, « / » (entouré ou non d'espaces) est un
-             saut de ligne À L'INTÉRIEUR du bloc (interligne simple), pas un
-             séparateur de paragraphe : `:::mots: 71 800 mots / 427 000 signes`
-             s'affiche sur deux lignes. Converti en saut de ligne simple ici ;
-             embedHardBreaks le transforme ensuite en saut forcé (<br>). */
-          const c = applyTextTransforms(b.content.split(/\s*\/\s*/).join("\n"));
-          return b.role ? `${TITLE_ROLE_MARKER}${b.role}\n\n${c}` : c;
-        })
-        .join("\n\n");
-      return { text: embedHardBreaks(md), renderText: embedHardBreaks(md) };
+      // A slash inside a title role denotes an ordinary hard line break.
+      const titleRoles = parseTitleRoles(content).map((block) => ({
+        ...block, content: block.content.split(/\s*\/\s*/).join("\n"),
+      }));
+      return { text: content, renderText: content, titleRoles };
     }
-
-    content = applyTextTransforms(content);
-    renderContent = applyTextTransforms(renderContent);
-
-    /* On ne SUPPRIME jamais les lignes vides : en Markdown, la ligne vide
-       SÉPARE deux paragraphes. Sur une page Front en composition libre
-       (dédicace/épigraphe, ou page de titre sans rôles), chaque ligne vide
-       tapée doit rester une ligne blanche réelle à l'export — voir
-       preserveBlankLinesForFrontPage. Le corps de roman normal, lui, garde
-       ses paragraphes séparés, leur apparence étant décidée par le style
-       (interligne, alinéa) et non par des lignes vides. */
-    if (isFrontPage) { content = preserveBlankLinesForFrontPage(content); renderContent = preserveBlankLinesForFrontPage(renderContent); }
-    return { text: embedHardBreaks(content), renderText: embedHardBreaks(renderContent) };
+    return { text: content, renderText: renderContent };
   };
 
-  const readBody = async (file: TFile, frontType: string | null = null): Promise<{ text: string; renderText: string } | null> => {
+  const transformBody = (
+    file: TFile, body: PreparedBody, frontType: string | null,
+    references: ReadonlySet<string>, renderReferences: ReadonlySet<string>,
+  ): { text: string; renderText: string } => {
+    const prefix = footnotePrefixFor(file.path);
+    const typography = documentComposition?.frenchTypography ?? !!settings.exportFrenchTypography;
+    if (body.titleRoles) {
+      const markdown = body.titleRoles.map(({ role, content }) => {
+        const text = applyCompileTransforms(content, prefix, typography, references);
+        return role ? `${TITLE_ROLE_MARKER}${role}\n\n${text}` : text;
+      }).join("\n\n");
+      const text = embedHardBreaks(markdown);
+      return { text, renderText: text };
+    }
+    let text = applyCompileTransforms(body.text, prefix, typography, references);
+    let renderText = body.renderText === body.text && renderReferences === references
+      ? text : applyCompileTransforms(body.renderText, prefix, typography, renderReferences);
+    if (frontType) {
+      text = preserveBlankLinesForFrontPage(text);
+      renderText = preserveBlankLinesForFrontPage(renderText);
+    }
+    return { text: embedHardBreaks(text), renderText: embedHardBreaks(renderText) };
+  };
+
+  const readBody = async (file: TFile, frontType: string | null = null): Promise<PreparedBody | null> => {
     let content: string;
     try {
       content = await app.vault.cachedRead(file);
@@ -599,7 +585,7 @@ export async function compile(
     }
     sourceSnapshots.set(file.path, content);
     const ranges: CompositionSourceRange[] = [];
-    const body = transformBody(file, content, frontType, (start, end) => ranges.push({ start, end }));
+    const body = prepareBody(file, content, frontType, (start, end) => ranges.push({ start, end }));
     if (options?.contentExtraction || options?.contentCollection) sourceRanges.set(file.path, ranges);
     return body;
   };
@@ -677,43 +663,13 @@ export async function compile(
     const sourceTitle = compiledTitleFor(app, file) || null;
     const sourceSubtitle = compiledSubtitleFor(app, file) || null;
 
-    if (isFront) {
-      push(body.text, file.path, normalizedFrontType, targetParts, targetSegments);
-      targetSegments[targetSegments.length - 1].renderText = body.renderText;
-      Object.assign(targetSegments[targetSegments.length - 1], { sourceTitle, sourceSubtitle });
-      segmentBodies.set(targetSegments[targetSegments.length - 1], { file, frontType: normalizedFrontType, title: null });
-      targetSegments[targetSegments.length - 1].sourceContent = sourceSnapshots.get(file.path);
-      count++;
-      compiledFilePaths.push(file.path);
-      return true;
-    }
-
     const wantTitle = documentComposition?.automaticTitle ?? (role === "scene" ? composition.sceneTitles : composition.chapterTitles);
-    /* RECTIFICATION LOT 4 — le titre automatique d'une SCÈNE est TOUJOURS
-       généré en H4, niveau ABSOLU (jamais depth + 1, jamais dépendant d'un
-       ouvrage) : projet global ou ouvrage, portée project/folder/file,
-       scène peu ou très profondément nichée — toujours H4. Un rôle
-       "chapitre" (roleOfFile() peut aussi le renvoyer ici, pour un feuillet
-       posé directement sous une partie) garde le calcul historique
-       `depth + 1`, comme les titres de dossier (parties/chapitres,
-       inchangés ailleurs dans ce fichier). Ni sceneTitles/chapterTitles
-       (réglage d'affichage, seul maître de wantTitle) ni un titre déjà
-       écrit à la main dans le contenu (resolvedFileTitleMarkdown lui donne
-       toujours la priorité par rapport à `level`) ne sont affectés. */
+    // Keep scene titles at H4 regardless of the manuscript's depth.
     const titleLevel = editorialDocument ? 1 : role === "scene" ? 4 : depth + 1;
-    const title = resolvedFileTitleMarkdown(app, file, body.text, wantTitle, titleLevel, editorialDocument?.basename);
-    if (title) {
-      push(`${title}\n\n${body.text}`, file.path, null, targetParts, targetSegments);
-      targetSegments[targetSegments.length - 1].renderText = `${title}\n\n${body.renderText}`;
-    } else {
-      push(body.text, file.path, null, targetParts, targetSegments);
-      targetSegments[targetSegments.length - 1].renderText = body.renderText;
-    }
-    Object.assign(targetSegments[targetSegments.length - 1], { sourceTitle, sourceSubtitle });
-    segmentBodies.set(targetSegments[targetSegments.length - 1], { file, frontType: null, title });
-    targetSegments[targetSegments.length - 1].sourceContent = sourceSnapshots.get(file.path);
-    if (title) targetSegments[targetSegments.length - 1].startsWithGeneratedTitle = true;
-    targetSegments[targetSegments.length - 1].titleBlockCount = title ? title.split("\n\n").length : 0;
+    push(body.text, file.path, isFront ? normalizedFrontType : null, targetParts, targetSegments);
+    const segment = targetSegments[targetSegments.length - 1];
+    Object.assign(segment, { sourceTitle, sourceSubtitle, sourceContent: sourceSnapshots.get(file.path) });
+    segmentBodies.set(segment, { file, body, titleLevel: !isFront && wantTitle ? titleLevel : undefined });
     count++;
     compiledFilePaths.push(file.path);
     return true;
@@ -889,16 +845,35 @@ export async function compile(
       return content === undefined ? [] : [{ path: segment.path, content, includedRanges: sourceRanges.get(segment.path) }];
     });
     const replacements = await compositionCrossReferenceReplacements(app, settings, compilationScope, compositionSources, opLocale);
-    for (const [segment, { file, frontType, title }] of segmentBodies) {
+    const preparedSegments = [...segmentBodies].map(([segment, { file, body, titleLevel }]) => {
       const fileReplacements = replacements.filter((replacement) => replacement.sourceFile === file.path);
-      if (!fileReplacements.length) continue;
       const raw = sourceSnapshots.get(file.path);
-      if (raw === undefined) continue;
-      const body = transformBody(file, raw, frontType, undefined, fileReplacements);
-      if (!body) continue;
-      segment.text = title ? `${title}\n\n${body.text}` : body.text;
-      segment.renderText = title ? `${title}\n\n${body.renderText}` : body.renderText;
-      segment.crossReferenceReplacements = fileReplacements;
+      const prepared = fileReplacements.length && raw !== undefined
+        ? prepareBody(file, raw, segment.frontType, undefined, fileReplacements)
+        : null;
+      return { segment, file, body: prepared ?? body, original: body, titleLevel, fileReplacements: prepared ? fileReplacements : [] };
+    });
+
+    // Read definitions only from content actually retained, after extraction
+    // and replacements. Membership protects labels; Markdown still chooses
+    // the first definition in the emitted Binder order.
+    const referenceTexts = (render: boolean) => preparedSegments.flatMap(({ body }) =>
+      body.titleRoles ? body.titleRoles.map(({ content }) => content) : [render ? body.renderText : body.text]);
+    const references = collectMarkdownReferenceKeys(referenceTexts(false));
+    const renderReferences = preparedSegments.every(({ body }) => body.text === body.renderText)
+      ? references : collectMarkdownReferenceKeys(referenceTexts(true));
+    for (const { segment, file, body, original, titleLevel, fileReplacements } of preparedSegments) {
+      const rendered = transformBody(file, body, segment.frontType, references, renderReferences);
+      const titleBody = titleLevel !== undefined && original !== body
+        ? transformBody(file, original, segment.frontType, references, renderReferences).text
+        : rendered.text;
+      const title = titleLevel === undefined ? null
+        : resolvedFileTitleMarkdown(app, file, titleBody, true, titleLevel, editorialDocument?.basename);
+      segment.text = title ? `${title}\n\n${rendered.text}` : rendered.text;
+      segment.renderText = title ? `${title}\n\n${rendered.renderText}` : rendered.renderText;
+      if (title) segment.startsWithGeneratedTitle = true;
+      if (!segment.frontType) segment.titleBlockCount = title ? title.split("\n\n").length : 0;
+      if (fileReplacements.length) segment.crossReferenceReplacements = fileReplacements;
     }
     parts.splice(0, parts.length, ...segments.map((segment) => segment.text));
     annexParts.splice(0, annexParts.length, ...annexSegments.map((segment) => segment.text));
@@ -1071,9 +1046,9 @@ export async function compile(
      renuméroter l'un sans l'autre romprait la numérotation vue par
      l'utilisatrice selon le format exporté. */
   if (composition.footnoteRenumberOnCompile) {
-    const renumberedParts = renumberFootnotesAcrossTexts(parts);
+    const renumberedParts = renumberCompiledFootnotes(parts);
     const renderTexts = segments.map((segment) => segment.renderText ?? segment.text);
-    const renumberedRenderTexts = renumberFootnotesAcrossTexts(renderTexts);
+    const renumberedRenderTexts = renumberCompiledFootnotes(renderTexts);
     for (let idx = 0; idx < segments.length; idx++) {
       segments[idx] = { ...segments[idx], text: renumberedParts[idx], renderText: segments[idx].renderText === undefined ? undefined : renumberedRenderTexts[idx] };
     }
@@ -1310,26 +1285,39 @@ async function transformSegmentMedia(
     return fullMatch;
   });
 
-  // The destination group accepts either the CommonMark angle-bracket form
-  // (`<target with spaces>`, required whenever the target contains
-  // whitespace — see image-markdown.ts) or the plain no-whitespace form.
-  const MD_IMAGE_RE = /!\[([^\]]*)\]\((?:<([^<>\n]*)>|([^)\s]+))(?:\s+["']([^"']*)["'])?\)/g;
-  protectedText = await replaceAsync(protectedText, MD_IMAGE_RE, async (match) => {
-    const fullMatch = match[0];
-    const alt = match[1] ?? "";
-    const rawTarget = match[2] ?? match[3] ?? "";
-    const title = match[4];
-    const target = rawTarget.trim();
+  // Splice only Obsidian/CommonMark's URL span. The caption, title
+  // delimiters, and any trailing Pandoc attributes keep their spelling.
+  const destinations: { from: number; to: number }[] = [];
+  parseMarkdownWithBoundedDestinations(protectedText).iterate({
+    enter(node) {
+      if (node.name !== "Image") return;
+      const url = node.node.getChild("URL");
+      if (url) destinations.push({ from: url.from, to: url.to });
+      return false;
+    },
+  });
+  const imageChunks: string[] = [];
+  let imageEnd = 0;
+  for (const { from, to } of destinations) {
+    imageChunks.push(protectedText.slice(imageEnd, from));
+    imageEnd = to;
+    const original = protectedText.slice(from, to);
+    imageChunks.push(await resolveDestination(original));
+  }
+  imageChunks.push(protectedText.slice(imageEnd));
+  protectedText = imageChunks.join("");
 
+  async function resolveDestination(original: string): Promise<string> {
+    const target = markdownImageLinkpath(stripAngleBrackets(original));
     if (isRemoteUrl(target) || target.startsWith("data:") || (mediaState && isRegisteredPackageMedia(target, mediaState.mediaFiles))) {
-      return fullMatch;
+      return original;
     }
 
     let decoded: string;
     try { decoded = decodeURIComponent(target); }
     catch (error: unknown) {
       if (mediaState) throw error;
-      return fullMatch;
+      return original;
     }
     const candidateFile = app.metadataCache?.getFirstLinkpathDest
       ? app.metadataCache.getFirstLinkpathDest(decoded, sourceFilePath)
@@ -1338,7 +1326,9 @@ async function transformSegmentMedia(
     const directFile = candidateFile ?? (directPathFile instanceof TFile ? directPathFile : null);
 
     if (directFile instanceof TFile) {
-      if (!mediaState) return `![${alt}](${formatImageTarget(directFile.path)}${title ? ` "${title}"` : ""})`;
+      if (!mediaState) return target === directFile.path || decoded === directFile.path
+        ? original
+        : formatImageTarget(directFile.path.replace(/[\\<>()]/g, "\\$&"));
       let finalName = mediaState.mediaVaultMap.get(directFile.path);
       if (!finalName) {
         const safeBase = sanitizeArchiveSegment(directFile.name);
@@ -1358,14 +1348,12 @@ async function transformSegmentMedia(
         mediaState.mediaFiles.set(finalName, { relativePath: finalName, data });
       }
 
-      return title
-        ? `![${alt}](${formatImageTarget(`media/${finalName}`)} "${title}")`
-        : `![${alt}](${formatImageTarget(`media/${finalName}`)})`;
+      return formatImageTarget(`media/${finalName}`.replace(/[\\<>()]/g, "\\$&"));
     }
 
     mediaState?.warnings.push(`Missing media asset: ${target}`);
-    return fullMatch;
-  });
+    return original;
+  }
 
   const placeholderRe = new RegExp(`${placeholderPrefix}(\\d+)\x00`, "g");
   let restored = "";

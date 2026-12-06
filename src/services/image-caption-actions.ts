@@ -1,6 +1,6 @@
 import type { App, TFile } from "obsidian";
 import { toManuscriptRelativePath } from "./annotations.js";
-import { formatCaptionedImageMarkdown, formatPlainImageMarkdown, parseImageMarkdown, type ParsedImageMarkdown } from "./image-markdown.js";
+import { formatImageWithCaption, formatPlainImageMarkdown, imageLinkpath, parseImageMarkdown, type ParsedImageMarkdown } from "./image-markdown.js";
 
 /**
  * Add/edit/remove-caption editor actions on a standalone local image embed
@@ -59,7 +59,7 @@ export function imageCaptionLineContext(
   const parsed = parseImageMarkdown(lineText);
   if (!parsed) return null;
   if (isRemoteTarget(parsed.target) || !hasImageExtension(parsed.target)) return null;
-  if (!resolveLocalImageFile(app, parsed.target, file.path)) return null;
+  if (!resolveLocalImageFile(app, imageLinkpath(parsed), file.path)) return null;
   return { parsed, hasCaption: !!parsed.caption };
 }
 
@@ -78,17 +78,20 @@ export function addImageCaption(parsed: ParsedImageMarkdown, caption: string): A
   if (parsed.width !== undefined || parsed.height !== undefined) {
     return { ok: false, reason: "would-lose-dimensions" };
   }
-  return { ok: true, markdown: formatCaptionedImageMarkdown(parsed.target, caption) };
+  return { ok: true, markdown: formatImageWithCaption(parsed, caption) };
 }
 
 /** New line text once an existing caption is changed to `caption` — the
  * target (image location/filename) is never touched. */
 export function editImageCaption(parsed: ParsedImageMarkdown, caption: string): string {
-  return formatCaptionedImageMarkdown(parsed.target, caption);
+  return formatImageWithCaption(parsed, caption);
 }
 
 /** New line text once a caption is removed — a plain, Obsidian-native
  * embed; the image itself is never moved, renamed, or deleted. */
 export function removeImageCaption(parsed: ParsedImageMarkdown): string {
+  if (parsed.destinationAndTitle !== undefined || imageLinkpath(parsed) !== parsed.target) {
+    return formatImageWithCaption(parsed, "");
+  }
   return formatPlainImageMarkdown(parsed.target);
 }

@@ -33,8 +33,7 @@ import { resolveWorkspaceCitationResources } from "../services/workspace-citatio
 import { resolveDocumentCitationStyle } from "../services/document-citation-style.js";
 import { templateToCss, titleRoleCss } from "../utils/export-templates.js";
 import { activePresetConfig, compile, effectiveComposition, joinCompiledSegments, resolvedFileTitleMarkdown } from "../services/compile-export.js";
-import { footnotePrefixFor } from "../utils/compile-text.js";
-import { renamespaceFootnotes, renumberFootnotesAcrossTexts } from "../utils/footnotes.js";
+import { footnotePrefixFor, renamespaceCompiledFootnotes, renumberCompiledFootnotes } from "../utils/compile-text.js";
 import { selectedContentVariant } from "../services/content-variants.js";
 import { runExportWorkflow } from "../services/export-workflow.js";
 import { depthOf, flattenFiles, getOrderedChildren, isFrontMatter, roleOfFile, roleOfFolder } from "../services/folder-structure.js";
@@ -1387,12 +1386,12 @@ export class PreviewView extends ItemView {
     if (source.segments) {
       if (sources.length > 1) {
         for (const segment of source.segments) {
-          if (segment.path) segment.text = renamespaceFootnotes(segment.text, footnotePrefixFor(segment.path));
+          if (segment.path) segment.text = renamespaceCompiledFootnotes(segment.text, footnotePrefixFor(segment.path));
         }
         const root = this.plugin.getProjectFolder();
         const editorial = this.app.vault.getAbstractFileByPath(source.projectRootPath);
         if (root && editorial instanceof TFolder && effectiveComposition(this.plugin.settings, root, editorial).footnoteRenumberOnCompile) {
-          const texts = renumberFootnotesAcrossTexts(source.segments.map((segment) => segment.text));
+          const texts = renumberCompiledFootnotes(source.segments.map((segment) => segment.text));
           source.segments.forEach((segment, index) => { segment.text = texts[index]; });
         }
       }

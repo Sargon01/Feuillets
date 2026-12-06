@@ -1,3 +1,6 @@
+import { parseMarkdownWithBoundedDestinations } from "../utils/markdown-destination-parser.js";
+import type { SyntaxNode } from "@lezer/common";
+
 /**
  * Shared image-Markdown semantics: one parser, one formatter, reused by
  * Continu's inline renderer (utils/cm-scrivenings-markdown.ts), the Pandoc
@@ -32,6 +35,12 @@ export interface ParsedImageMarkdown {
   /** Real caption text, present only for the standard Markdown syntax with
    * non-empty alt text — never a numeric wikilink alias. */
   caption?: string;
+  /** Raw optional title, including its original Markdown delimiters. */
+  title?: string;
+  /** Raw Pandoc attribute suffix, including any separating whitespace. */
+  attributes?: string;
+  /** Original text from `(` through the closing `)` when spelling differs from the canonical form. */
+  destinationAndTitle?: string;
   width?: number;
   height?: number;
 }
@@ -79,14 +88,79 @@ export function parseImageMarkdown(embed: string): ParsedImageMarkdown | null {
     const size = pipe < 0 ? {} : parseWikilinkAlias(inner.slice(pipe + 1).trim());
     return { syntax: "wikilink", target, ...size };
   }
-  if (!trimmed.startsWith("![") || !trimmed.endsWith(")")) return null;
+  if (!trimmed.startsWith("![") || !trimmed.includes("](")) return null;
+
+  const image = parseMarkdownWithBoundedDestinations(trimmed).topNode.firstChild?.firstChild;
+  if (image?.name === "Image" && image.from === 0 && image.getChild("URL")) {
+    return parseMarkdownImageNode(trimmed, image, trimmed.length);
+  }
+
+  // Feuillets already accepts bare paths containing spaces in standalone
+  // images. Keep that fallback for paths that CommonMark does not parse.
+  if (!trimmed.endsWith(")")) return null;
   const closeAlt = findUnescapedCaptionEnd(trimmed, 2);
   if (closeAlt < 0) return null;
   const target = stripAngleBrackets(trimmed.slice(closeAlt + 2, -1));
   if (!target) return null;
-  const altText = trimmed.slice(2, closeAlt);
-  const caption = unescapeImageCaption(altText);
+  const caption = unescapeImageCaption(trimmed.slice(2, closeAlt));
   return { syntax: "markdown", target, ...(caption ? { caption } : {}) };
+}
+
+/** Reads an inline image already located by the shared Markdown grammar. */
+export function parseMarkdownImageNode(text: string, image: SyntaxNode, end: number): ParsedImageMarkdown | null {
+  const url = image.getChild("URL");
+  if (!url) return null;
+  const suffixEnd = pandocImageAttributeEnd(text, image.to);
+  if (suffixEnd !== end) return null;
+  const target = stripAngleBrackets(text.slice(url.from, url.to));
+  if (!target) return null;
+  const open = image.getChildren("LinkMark").find((mark) => text[mark.from] === "(");
+  if (!open) return null;
+  const caption = unescapeImageCaption(text.slice(image.from + 2, open.from - 1));
+  const title = image.getChild("LinkTitle");
+  const attributes = text.slice(image.to, suffixEnd);
+  const originalTail = text.slice(open.from, image.to);
+  return {
+    syntax: "markdown",
+    target,
+    ...(caption ? { caption } : {}),
+    ...(title ? { title: text.slice(title.from, title.to) } : {}),
+    ...(attributes ? { attributes } : {}),
+    ...(originalTail !== `(${formatImageTarget(target)})` || attributes ? { destinationAndTitle: originalTail } : {}),
+  };
+}
+
+/** End of one optional Pandoc attribute block after an image. Treat the
+ * entire suffix as syntax, including opaque IDs and quoted values. */
+export function pandocImageAttributeEnd(text: string, from: number): number {
+  const opening = /[ \t]*\{/y;
+  opening.lastIndex = from;
+  if (!opening.exec(text)) return from;
+
+  // Pandoc attributes are identifiers, classes, key/value pairs, or "-".
+  // A brace-delimited remark on the same line remains ordinary prose.
+  const attribute = /(?:[#.][^{}\s"]+|[\p{L}\p{N}_:.-]+=(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|'(?:[^'\\\r\n]|\\[^\r\n])*'|(?:[^{}"'\\\s]|\\[^\r\n])+)|-)(?=[ \t}])/uy;
+  const separator = /[ \t]*(\})?/y;
+  separator.lastIndex = opening.lastIndex;
+  separator.exec(text);
+  let position = separator.lastIndex;
+  while (true) {
+    attribute.lastIndex = position;
+    if (!attribute.exec(text)) return from;
+    separator.lastIndex = attribute.lastIndex;
+    const end = separator.exec(text);
+    if (end?.[1]) return separator.lastIndex;
+    position = separator.lastIndex;
+  }
+}
+
+/** CommonMark punctuation escapes are decoded for lookup only. */
+export function markdownImageLinkpath(target: string): string {
+  return target.replace(/\\([!-/:-@[-`{-~])/g, "$1");
+}
+
+export function imageLinkpath(image: ParsedImageMarkdown): string {
+  return image.syntax === "markdown" ? markdownImageLinkpath(image.target) : image.target;
 }
 
 /**
@@ -159,6 +233,14 @@ export function formatPlainImageMarkdown(target: string): string {
  * which Obsidian would misparse. */
 export function formatCaptionedImageMarkdown(target: string, caption: string): string {
   return `![${escapeImageCaption(caption)}](${formatImageTarget(target)})`;
+}
+
+/** Caption edits splice around the original destination, title and suffix. */
+export function formatImageWithCaption(image: ParsedImageMarkdown, caption: string): string {
+  if (image.destinationAndTitle !== undefined) {
+    return `![${escapeImageCaption(caption)}]${image.destinationAndTitle}${image.attributes ?? ""}`;
+  }
+  return formatCaptionedImageMarkdown(image.target, caption);
 }
 
 const FENCE_LINE_RE = /^(```|~~~)/;

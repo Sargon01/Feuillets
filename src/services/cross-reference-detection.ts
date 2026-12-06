@@ -1,5 +1,6 @@
 import { parser, Table } from "@lezer/markdown";
-import { parseImageMarkdown } from "./image-markdown.js";
+import type { SyntaxNode } from "@lezer/common";
+import { parseMarkdownImageNode } from "./image-markdown.js";
 import { splitFrontmatter } from "./frontmatter.js";
 import type { HeadingOutlineInput } from "./heading-outline.js";
 import { createSourceAnchor } from "./source-anchor.js";
@@ -48,7 +49,7 @@ export function detectCrossReferenceTargets(
   }
   const targets: DetectedCrossReferenceTarget[] = [];
   const excluded: { start: number; end: number }[] = [];
-  const images: { start: number; end: number }[] = [];
+  const images = new Map<number, SyntaxNode>();
   const headings: HeadingOutlineInput[] = [];
   const add = (type: CrossReferenceTargetType, start: number, end: number, titleOrCaption: string): void => {
     const anchor = createSourceAnchor(content, start, end);
@@ -72,7 +73,7 @@ export function detectCrossReferenceTargets(
         const end = heading[1] === "ATX" ? marks[1]?.from ?? node.to : marks[0]?.from ?? node.to;
         headings.push({ text: parsedBody.slice(start, end).trim(), level: Number(heading[2]), startOffset: base + node.from, endOffset: base + node.to });
       }
-      if (node.name === "Image") images.push({ start: node.from, end: node.to });
+      if (node.name === "Image") images.set(node.from, node.node);
       if (node.name === "Table") {
         const header = node.node.getChild("TableHeader");
         add("table", base + node.from, base + node.to, header ? body.slice(header.from, header.to).trim() : "");
@@ -88,8 +89,9 @@ export function detectCrossReferenceTargets(
     const start = lineStart + line.indexOf(trimmed);
     const end = start + trimmed.length;
     if (!excluded.some((range) => start < range.end && end > range.start)) {
-      const image = parseImageMarkdown(trimmed);
-      if (image?.caption?.trim() && images.some((range) => range.start === start && range.end === end)) add("figure", base + start, base + end,
+      const node = images.get(start);
+      const image = node?.to === end ? parseMarkdownImageNode(parsedBody, node, end) : null;
+      if (image?.caption?.trim()) add("figure", base + start, base + end,
         image.caption.replace(/^\[(?:Image|Figure) [0-9]+\]\s*/, ""));
     }
     lineStart += line.length + 1;
