@@ -1851,3 +1851,36 @@ test("Static notes: a multiline citation keeps its note index and backreference"
   assert.equal(notes.querySelector("a"), backref);
   assert.equal(f.p.querySelector("sup"), call);
 });
+
+test("Static CSL preserves bracketed mode, locators and literal code affixes", async (t) => {
+  const source = "[@doe2023] (note explicative). [@smith2024, p. 12 \\& 14]. [@doe2023, voir `code; [@hidden]`].";
+  const f = bibliographyFixture(t, { source });
+  f.p.textContent = "[@doe2023] (note explicative). [@smith2024, p. 12 & 14]. [@doe2023, voir ";
+  const code = f.doc.createElement("code");
+  code.textContent = "code; [@hidden]";
+  f.p.appendChild(code);
+  f.p.appendChild(f.doc.createTextNode("]."));
+  assert.equal(await f.run(), true);
+  assert.equal(f.requests.length, 1);
+  assert.deepEqual(f.requests[0].clusters.map(({ items }) => items), [
+    [{ id: "doe2023" }],
+    [{ id: "smith2024", locator: "12", label: "page", suffix: " & 14" }],
+    [{ id: "doe2023", suffix: ", voir code; [@hidden]" }],
+  ]);
+  assert.ok(f.p.textContent.includes("(note explicative)"));
+  assert.ok(f.container.querySelector(".feuillets-csl-bibliography"));
+});
+
+test("Static CSL detects a citing source between code spans spelling HTML tags", async (t) => {
+  const f = bibliographyFixture(t, { source: "Le tag `<code>` puis @doe2023 puis `</code>`." });
+  f.p.textContent = "Le tag ";
+  for (const [literal, tail] of [["<code>", " puis @doe2023 puis "], ["</code>", "."]]) {
+    const code = f.doc.createElement("code");
+    code.textContent = literal;
+    f.p.appendChild(code);
+    f.p.appendChild(f.doc.createTextNode(tail));
+  }
+  assert.equal(await f.run(), true);
+  assert.deepEqual(f.requests[0].clusters[0].items, [{ id: "doe2023", mode: "composite" }]);
+  assert.deepEqual(f.p.querySelectorAll("code").map((node) => node.textContent), ["<code>", "</code>"]);
+});

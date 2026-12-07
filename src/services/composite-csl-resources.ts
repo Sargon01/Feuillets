@@ -68,7 +68,8 @@ export function resolveCompositeCslResources(
   app: App,
   settings: FeuilletsSettings,
   projectRoot: TFolder,
-  sources: readonly CompositeCslSource[]
+  sources: readonly CompositeCslSource[],
+  resolvedSources?: ReadonlyMap<string, WorkspaceCitationResourcesResolution>,
 ): CompositeCslResourceResolution {
   const sourceResources = new Map<string, WorkspaceCitationResourcesResolution>();
 
@@ -101,7 +102,7 @@ export function resolveCompositeCslResources(
     }
 
     if (!sourceResources.has(source.path)) {
-      const res = resolveWorkspaceCitationResources(
+      const res = resolvedSources?.get(source.path) ?? resolveWorkspaceCitationResources(
         app,
         settings,
         projectRoot,

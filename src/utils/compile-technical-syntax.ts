@@ -8,6 +8,7 @@ const TIME = /\d{1,2}:\d{2}(?::\d{2})?(?!\w)/y;
 // Same unbraced word/internal-punctuation rules as the Pandoc citation parser.
 // The braced alternative stops at the first brace or whitespace on failed input.
 const CITEKEY = /@(?:\{[^{}\s[\]@,;]+\}|\w+(?:[:.#$%&+?<>/~-]\w+)*)/y;
+const ESCAPED_BRACKETS = /\\\[[^[\]\r\n]*\]/y;
 const FOOTNOTE_MARKER = /\[\^[^[\]\r\n]+\]/y;
 const ATTRIBUTE_ID = /\{#[\p{L}\p{N}_][\p{L}\p{N}_.:/-]*(?=[ \t}]|$)/uy;
 const ARGUMENT_SPACE = /[ \t\r\n]*/y;
@@ -115,7 +116,8 @@ function scanParagraph(
   text: string,
   offset: number,
   inline: ReadonlyMap<number, InlineMarkdownSpan>,
-  protect: (from: number, to: number) => void
+  protect: (from: number, to: number) => void,
+  protectCitekeys: boolean,
 ): void {
   // A failed search rules out another attempt with the same delimiter
   // before the boundary it reached. Successful spans are consumed outright.
@@ -137,6 +139,7 @@ function scanParagraph(
     if (ch === "[" && next === "^") {
       const noteEnd = endOfMatch(FOOTNOTE_MARKER, text, i);
       if (noteEnd > i) {
+        if (!protectCitekeys) protect(offset + i, offset + noteEnd);
         i = noteEnd;
         continue;
       }
@@ -149,7 +152,7 @@ function scanParagraph(
       if (end === i && previous !== "/") end = endOfMatch(PATH, text, i);
       if (end === i && /\d/.test(ch)) end = endOfMatch(TIME, text, i);
     }
-    if (end === i && ch === "@" && boundary) end = endOfMatch(CITEKEY, text, i);
+    if (protectCitekeys && end === i && ch === "@" && boundary) end = endOfMatch(CITEKEY, text, i);
     if (end === i && ch === "{" && next === "#") end = endOfMatch(ATTRIBUTE_ID, text, i);
     if (end === i && ch === "\\" && boundary) end = latexCommandEnd(text, i);
 
@@ -168,7 +171,10 @@ function scanParagraph(
       if (close > 0) end = close;
       else retryFrom.set(delimiter, close === 0 ? text.length : -close);
     }
-    if (end === i && span?.kind === "escape") end = span.to - offset;
+    if (end === i && span?.kind === "escape") {
+      if (!protectCitekeys && delimiter === "\\[") end = endOfMatch(ESCAPED_BRACKETS, text, i);
+      if (end === i) end = span.to - offset;
+    }
 
     if (end > i) {
       protect(offset + i, offset + end);
@@ -186,7 +192,8 @@ export function scanTechnicalSyntax(
   from: number,
   to: number,
   inline: ReadonlyMap<number, InlineMarkdownSpan>,
-  emit: (from: number, to: number, technical: boolean) => void
+  emit: (from: number, to: number, technical: boolean) => void,
+  protectCitekeys = true,
 ): void {
   const text = source.slice(from, to);
   if (!inline.size && !/[:/@$\\{.]/.test(text)) {
@@ -207,12 +214,12 @@ export function scanTechnicalSyntax(
     const blank = /^\s*$/.test(line[0].slice(prefix.length));
     if (blank || (line.index > 0 && quote !== previousQuote)) {
       const scanFrom = Math.max(paragraph, start - from);
-      if (scanFrom < line.index) scanParagraph(text.slice(scanFrom, line.index), from + scanFrom, inline, protect);
+      if (scanFrom < line.index) scanParagraph(text.slice(scanFrom, line.index), from + scanFrom, inline, protect, protectCitekeys);
       paragraph = blank ? line.index + line[0].length : line.index;
     }
     previousQuote = quote;
   }
   const scanFrom = Math.max(paragraph, start - from);
-  scanParagraph(text.slice(scanFrom), from + scanFrom, inline, protect);
+  scanParagraph(text.slice(scanFrom), from + scanFrom, inline, protect, protectCitekeys);
   if (start < to) emit(start, to, false);
 }

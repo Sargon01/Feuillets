@@ -1,3 +1,5 @@
+import { normalizePandocNonBreakingSpaces } from "../utils/compile-text.js";
+
 export type GeneratedContentsKind = "summary" | "toc";
 
 export type GeneratedContentsDescriptor = {
@@ -15,7 +17,8 @@ export type GeneratedContentsEntry = {
 
 type SourceSegment = { text: string; path: string | null; frontType?: string | null; sourceTitle?: string | null; sourceSubtitle?: string | null };
 const headingLine = /^(#{1,6})[ \t]+(.+)$/gm;
-const normalize = (value: string) => value.replace(/[*_`]/g, "").trim().replace(/\s+/g, " ");
+const normalize = (value: string) =>
+  normalizePandocNonBreakingSpaces(value).replace(/[*_`]/g, "").trim().replace(/[ \t\r\n]+/g, " ");
 
 /** Titre structurel éditorial : seules les métadonnées YAML title/subtitle
  * participent ; short_title est volontairement absent de ce contrat. */

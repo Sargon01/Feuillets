@@ -21,6 +21,7 @@ import { isUsableCslSnapshot, type CslCitationHost } from "./csl-citation-host.j
 import type { CitationClusterInput } from "../api/citation-contract.js";
 import {
   parsePandocCitationDocument,
+  maskProtectedContexts,
   type ParsedPandocCitationDocument,
   type ParsedPandocCitationOccurrence,
 } from "./pandoc-citation-parser.js";
@@ -34,6 +35,7 @@ import { CSL_BIBLIOGRAPHY_ANCHOR_ATTR } from "./csl-bibliography-anchor.js";
 import { applyCslBibliographyLayout, createCslBibliographyElement } from "./csl-bibliography-layout.js";
 import { isFootnoteCall, isFootnoteSection, pairDomFootnotes } from "./footnote-dom.js";
 import { ILLUSTRATION_TABLE_CLASS } from "./tables-generator.js";
+import { maskPandocCrossReferenceContexts, PANDOC_XREF_RAW_CLASS } from "./cross-reference-pandoc.js";
 import { t } from "../i18n/index.js";
 
 export const STATIC_RENDER_ATTR = "data-feuillets-static-render";
@@ -164,19 +166,21 @@ export type StaticCslRenderOptions = {
   readonly documentId: string;
 };
 
-const PROTECTED_TAGS = new Set(["CODE", "PRE", "SCRIPT", "STYLE", "A"]);
+const PROTECTED_TAGS = new Set(["CODE", "PRE", "SCRIPT", "STYLE", "A", "MJX-CONTAINER"]);
 
 function isProtectedElement(element: Element): boolean {
   if (PROTECTED_TAGS.has(element.tagName) || element.classList?.contains(ILLUSTRATION_TABLE_CLASS)) return true;
   if (element.classList && element.classList.contains("feuillets-csl-citation")) return true;
   if (element.classList && element.classList.contains("feuillets-csl-bibliography")) return true;
+  if (element.classList && element.classList.contains(PANDOC_XREF_RAW_CLASS)) return true;
+  if (element.classList?.contains("math")) return true;
   return false;
 }
 
 const DOM_TEXT_NODE = 3;
 const DOM_ELEMENT_NODE = 1;
 
-type DomTextPart = { node: Node; text: string };
+type DomTextPart = { node: Node; text: string; code?: boolean };
 type DomTextRun = {
   parent: Node;
   parts: DomTextPart[];
@@ -184,7 +188,7 @@ type DomTextRun = {
   noteIndex: number | undefined;
   occurrences: readonly ParsedPandocCitationOccurrence[];
 };
-type CitationRegion = { text: string; occurrences: { from: number; to: number; raw: string }[] };
+type CitationRegion = { text: string; syntax: string; occurrences: { from: number; to: number; raw: string }[] };
 
 function isPlainBreak(node: Node | undefined): boolean {
   return node?.nodeType === DOM_ELEMENT_NODE
@@ -200,17 +204,23 @@ function collectNoteAwareTextNodes(container: HTMLElement): DomTextRun[] | null 
   const runs: DomTextRun[] = [];
   const regions: CitationRegion[] = [];
   const createRegion = () => {
-    const region: CitationRegion = { text: "", occurrences: [] };
+    const region: CitationRegion = { text: "", syntax: "", occurrences: [] };
     regions.push(region);
     return region;
   };
   const blockTags = new Set(["P", "DIV", "LI", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE", "TD", "TH", "FIGCAPTION"]);
+  const inlineCode = (candidate: Node | undefined) => candidate?.nodeType === DOM_ELEMENT_NODE &&
+    (candidate as Element).tagName === "CODE" && Boolean(candidate.textContent);
+  const textPart = (candidate: Node): DomTextPart => candidate.nodeType === DOM_TEXT_NODE
+    ? { node: candidate, text: candidate.nodeValue ?? "" }
+    : { node: candidate, text: candidate.textContent ?? "", code: true };
   const visit = (node: Node, noteIndex: number | undefined, region: CitationRegion): void => {
     if (node.nodeType !== DOM_ELEMENT_NODE) return;
     const element = node as Element;
-    if (isFootnoteSection(element) || isProtectedElement(element)) { region.text += " "; return; }
+    if (isFootnoteSection(element) || isProtectedElement(element)) { region.text += " "; region.syntax += " "; return; }
     if (isFootnoteCall(element)) {
       region.text += " ";
+      region.syntax += " ";
       const note = firstCalls.get(element);
       if (note) visit(note.definition, note.noteIndex, createRegion());
       return;
@@ -219,25 +229,32 @@ function collectNoteAwareTextNodes(container: HTMLElement): DomTextRun[] | null 
     const children = Array.from(node.childNodes);
     for (let index = 0; index < children.length; index++) {
       const child = children[index];
-      if (child.nodeType !== DOM_TEXT_NODE) {
+      if (child.nodeType !== DOM_TEXT_NODE && !inlineCode(child)) {
         visit(child, noteIndex, currentRegion);
         continue;
       }
 
-      const parts: DomTextPart[] = [{ node: child, text: child.nodeValue ?? "" }];
-      // Obsidian emits a BR followed by a text node that still starts with
-      // the original newline. The BR adds no character to parser input.
-      while (isPlainBreak(children[index + 1])
-        && children[index + 2]?.nodeType === DOM_TEXT_NODE
-        && children[index + 2].nodeValue?.startsWith("\n")) {
-        parts.push({ node: children[index + 1], text: "" },
-          { node: children[index + 2], text: children[index + 2].nodeValue ?? "" });
-        index += 2;
+      const parts: DomTextPart[] = [textPart(child)];
+      // A protected inline code span may be literal citation affix text.
+      // Keep structural parsing on a parallel mask so its keys and brackets
+      // cannot participate. The edit still uses verified sibling boundaries.
+      while (index + 1 < children.length) {
+        const next = children[index + 1];
+        if (next.nodeType === DOM_TEXT_NODE || inlineCode(next)) {
+          parts.push(textPart(next));
+          index++;
+        } else if (isPlainBreak(next) && children[index + 2]?.nodeType === DOM_TEXT_NODE
+          && children[index + 2].nodeValue?.startsWith("\n")) {
+          parts.push({ node: next, text: "" }, textPart(children[index + 2]));
+          index += 2;
+        } else break;
       }
       const text = parts.map((part) => part.text).join("");
-      const occurrences = parsePandocCitationDocument(text).occurrences;
+      const syntax = parts.map((part) => part.code ? "\u0000".repeat(part.text.length) : part.text).join("");
+      const occurrences = parsePandocCitationDocument(text, maskProtectedContexts(syntax, true)).occurrences;
       const offset = currentRegion.text.length;
       currentRegion.text += text;
+      currentRegion.syntax += syntax;
       for (const { from, to, raw } of occurrences) {
         currentRegion.occurrences.push({ from: offset + from, to: offset + to, raw });
       }
@@ -246,8 +263,8 @@ function collectNoteAwareTextNodes(container: HTMLElement): DomTextRun[] | null 
   };
   visit(container, undefined, createRegion());
   // Reject groups that would need a replacement outside a verified sibling run.
-  if (regions.some(({ text, occurrences }) => {
-    const combined = parsePandocCitationDocument(text).occurrences;
+  if (regions.some(({ text, syntax, occurrences }) => {
+    const combined = parsePandocCitationDocument(text, maskProtectedContexts(syntax, true)).occurrences;
     return combined.length !== occurrences.length || combined.some(({ from, to, raw }, index) => {
       const local = occurrences[index];
       return from !== local.from || to !== local.to || raw !== local.raw;
@@ -421,7 +438,7 @@ export async function applyNativeCslToStaticRender(
     }
 
     const isCiting = sourceContent.length > 0
-      ? parsePandocCitationDocument(sourceContent).occurrences.length > 0
+      ? sourceContent.includes("@") && parsePandocCitationDocument(sourceContent, maskPandocCrossReferenceContexts(sourceContent)).occurrences.length > 0
       : (sources.length === 1 && globalOccurrences.length > 0);
 
     if (isCiting && !resolvedFile) {

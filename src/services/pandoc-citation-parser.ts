@@ -41,14 +41,14 @@ export interface ParsedPandocCitationDocument {
  * (e.g. `[see @doe99](https://example.com)`) remain fully discoverable.
  * Strictly preserves string length and character offsets.
  */
-function maskMarkdownLinkDestinations(text: string): string {
+function maskMarkdownLinkDestinations(text: string, adjacentLinksOnly: boolean): string {
   let result = "";
   let i = 0;
   while (i < text.length) {
     if (text[i] === "]" && i + 1 < text.length) {
       let openParenIdx = i + 1;
       while (
-        openParenIdx < text.length &&
+        !adjacentLinksOnly && openParenIdx < text.length &&
         (text[openParenIdx] === " " || text[openParenIdx] === "\t")
       ) {
         openParenIdx++;
@@ -96,7 +96,7 @@ function maskMarkdownLinkDestinations(text: string): string {
  * Masks protected Markdown contexts by replacing them with space characters
  * of identical length, strictly preserving character offsets.
  */
-export function maskProtectedContexts(markdown: string): string {
+export function maskProtectedContexts(markdown: string, adjacentLinksOnly = false): string {
   if (!markdown) return "";
 
   // 1. YAML frontmatter at the beginning of the text
@@ -129,7 +129,7 @@ export function maskProtectedContexts(markdown: string): string {
 
   // 7. Inline markdown link destinations: [text](destination)
   // Mask only the destination and optional title between ( and ); do NOT mask text.
-  masked = maskMarkdownLinkDestinations(masked);
+  masked = maskMarkdownLinkDestinations(masked, adjacentLinksOnly);
 
   // 8. Escaped brackets: \[ ... \] and escaped narrative citations: \@key
   masked = masked.replace(/\\\[[\s\S]*?\]/g, (m) => " ".repeat(m.length));
@@ -271,15 +271,15 @@ export function extractPandocCitekey(
  * - `also @doe2023, ch. 3` (prefix + locator chapter)
  * - `@smith2024, some notes` (suffix)
  */
-export function parseCitationItem(chunk: string): CitationItemInput | null {
-  if (/(?<!\\)[\][]/.test(chunk)) {
+export function parseCitationItem(chunk: string, syntax = chunk): CitationItemInput | null {
+  if (/(?<!\\)[\][]/.test(syntax)) {
     return null;
   }
-  const atIdx = chunk.indexOf("@");
+  const atIdx = syntax.indexOf("@");
   if (atIdx === -1) return null;
 
   // Check suppress author: -@
-  const hasHyphen = atIdx > 0 && chunk[atIdx - 1] === "-";
+  const hasHyphen = atIdx > 0 && syntax[atIdx - 1] === "-";
   const prefixEnd = hasHyphen ? atIdx - 1 : atIdx;
 
   const rawPrefix = chunk.slice(0, prefixEnd);
@@ -290,7 +290,7 @@ export function parseCitationItem(chunk: string): CitationItemInput | null {
     prefix = rawPrefix.replace(/^\s+/, "");
   }
 
-  const parsedKey = extractPandocCitekey(chunk, atIdx);
+  const parsedKey = extractPandocCitekey(syntax, atIdx);
   if (!parsedKey) {
     return null;
   }
@@ -360,14 +360,15 @@ export function parseCitationItem(chunk: string): CitationItemInput | null {
  * and CSL CitationClusterInput items in exact document order.
  */
 export function parsePandocCitationDocument(
-  markdown: string
+  markdown: string,
+  protectedSyntax?: string,
 ): ParsedPandocCitationDocument {
   const occurrences: ParsedPandocCitationOccurrence[] = [];
   if (!markdown) {
     return { occurrences, clusters: [] };
   }
 
-  const masked = maskProtectedContexts(markdown);
+  const masked = protectedSyntax ?? maskProtectedContexts(markdown);
   let pos = 0;
 
   while (pos < masked.length) {
@@ -406,20 +407,13 @@ export function parsePandocCitationDocument(
       // The outer brackets belong to the markdown link, not to a citation cluster.
       // Do not treat [text] as a citation cluster; advance pos into the link text
       // so citations located in the link text (e.g. [see @doe99](url)) are parsed normally.
-      const immediateNext = closeIdx + 1;
-      // Preserve whitespace-tolerant inline links, but require adjacent reference brackets.
-      let afterClose = immediateNext;
-      while (
-        afterClose < masked.length &&
-        (masked[afterClose] === " " || masked[afterClose] === "\t")
-      ) {
-        afterClose++;
+      const next = closeIdx + 1;
+      let destination = next;
+      // Preserve the legacy parser contract when no verified syntax is supplied.
+      while (protectedSyntax === undefined && (masked[destination] === " " || masked[destination] === "\t")) {
+        destination++;
       }
-
-      if (
-        afterClose < masked.length &&
-        (masked[afterClose] === "(" || masked[immediateNext] === "[")
-      ) {
+      if (masked[destination] === "(" || masked[next] === "[") {
         pos++;
         continue;
       }
@@ -441,15 +435,17 @@ export function parsePandocCitationDocument(
       }
 
       // Split into semicolon-separated citation chunks
-      const chunks = groupContent.split(";");
-      const nonBlankChunks = chunks.filter((c) => c.trim().length > 0);
-
-      if (nonBlankChunks.length > 0) {
+      const syntax = protectedSyntax === undefined ? groupContent : maskedGroupContent;
+      const chunks = syntax.split(";");
+      if (chunks.some((chunk) => chunk.trim())) {
         const items: CitationItemInput[] = [];
         let allValid = true;
-
-        for (const chunk of nonBlankChunks) {
-          const item = parseCitationItem(chunk);
+        let offset = 0;
+        for (const chunk of chunks) {
+          const raw = groupContent.slice(offset, offset + chunk.length);
+          offset += chunk.length + 1;
+          if (!chunk.trim()) continue;
+          const item = parseCitationItem(raw, chunk);
           if (!item) {
             allValid = false;
             break;
@@ -488,7 +484,7 @@ export function parsePandocCitationDocument(
       const isWord = prevChar !== undefined && /[\w]/u.test(prevChar);
 
       if (!isWord) {
-        const parsedKey = extractPandocCitekey(markdown, pos);
+        const parsedKey = extractPandocCitekey(protectedSyntax ?? markdown, pos);
         if (parsedKey) {
           const from = pos;
           const to = parsedKey.keyEnd;

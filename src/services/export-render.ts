@@ -14,6 +14,7 @@ import { CSL_BIBLIOGRAPHY_ANCHOR_ATTR } from "./csl-bibliography-anchor.js";
 import { DROP_CAP_EXCLUDED_CLASS } from "./export-drop-caps.js";
 import { ILLUSTRATION_TABLE_CLASS, ILLUSTRATION_TABLE_MARKER } from "./tables-generator.js";
 import { renderImageCaptions } from "./image-caption-render.js";
+import { stripPandocXrefRawMarkup } from "./cross-reference-pandoc.js";
 import type { GeneratedContentsKind } from "./generated-contents.js";
 
 export type RenderedFootnote = {
@@ -592,6 +593,9 @@ async function inlineImages(
   const missingResources = new Set<string>();
   const imgs = Array.from(container.querySelectorAll("img"));
   for (const img of imgs) {
+    const alt = img.getAttribute("alt");
+    const plainAlt = stripPandocXrefRawMarkup(alt ?? "");
+    if (alt !== null && alt !== plainAlt) img.setAttribute("alt", plainAlt);
     const src = img.getAttribute("src") || "";
     if (!src || src.startsWith("data:")) continue;
     // Une image distante (http/https) n'est JAMAIS résolue via les chemins
@@ -629,7 +633,7 @@ async function inlineImages(
       const natural = await naturalSizeOf(dataUri);
       const requested = requestedImageSize(img, natural);
       const { width, height } = requested;
-      const caption = realCaption(img.getAttribute("alt"), file);
+      const caption = realCaption(alt, file);
       if (caption && !img.closest("figure")?.querySelector("figcaption")) {
         // Créés via createEl() : img appartient à container (voir
         // renderManuscriptHtml ci-dessus), détaché du document Obsidian.
@@ -641,7 +645,7 @@ async function inlineImages(
         figure.appendChild(figcaption);
         captions.push(figcaption);
       }
-      images.set(img, { bytes: new Uint8Array(buf), ext, width, height, caption });
+      images.set(img, { bytes: new Uint8Array(buf), ext, width, height, caption: stripPandocXrefRawMarkup(caption) });
     } catch (e) {
       console.error("Feuillets export: image non inlinée", src, e);
       missingResources.add(src);

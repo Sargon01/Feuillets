@@ -973,7 +973,13 @@ class FeuilletsPlugin extends Plugin {
       this.notifyEditorCursorChanged(change);
     }));
     registerPandocCitationReadingMode(this);
+    const notifyPreviewCrossReferenceChange = (file: TFile | TFolder, oldPath?: string) => {
+      for (const leaf of this.app.workspace.getLeavesOfType(VIEW_PREVIEW)) {
+        if (!leaf.isDeferred && leaf.view instanceof PreviewView) leaf.view.onCrossReferenceFileChanged(file, oldPath);
+      }
+    };
     this.registerEvent(this.app.vault.on("modify", (file) => {
+      if (file instanceof TFile && file.extension === "md") notifyPreviewCrossReferenceChange(file);
       if (!(file instanceof TFile)) return;
       const ext = file.extension.toLowerCase();
       if (ext === "bib") {
@@ -986,6 +992,7 @@ class FeuilletsPlugin extends Plugin {
       }
     }));
     this.registerEvent(this.app.vault.on("create", (file) => {
+      if (file instanceof TFile && file.extension === "md") notifyPreviewCrossReferenceChange(file);
       if (!(file instanceof TFile)) return;
       const ext = file.extension.toLowerCase();
       if (ext === "bib" || ext === "csl") {
@@ -993,6 +1000,9 @@ class FeuilletsPlugin extends Plugin {
       }
     }));
     this.registerEvent(this.app.vault.on("delete", (file) => {
+      if (file instanceof TFolder || (file instanceof TFile && file.extension === "md")) {
+        notifyPreviewCrossReferenceChange(file, file.path);
+      }
       if (!(file instanceof TFile)) return;
       const ext = file.extension.toLowerCase();
       if (ext === "bib" || ext === "csl") {
@@ -1000,6 +1010,9 @@ class FeuilletsPlugin extends Plugin {
       }
     }));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+      if (file instanceof TFolder || (file instanceof TFile && (file.extension === "md" || oldPath.endsWith(".md")))) {
+        notifyPreviewCrossReferenceChange(file, oldPath);
+      }
       if (!(file instanceof TFile)) return;
       const ext = file.extension.toLowerCase();
       const oldExt = oldPath.split(".").pop()?.toLowerCase();

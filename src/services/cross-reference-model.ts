@@ -3,12 +3,24 @@ import type { SourceAnchor } from "./source-anchor.js";
 export type CrossReferenceTargetType = "section" | "figure" | "table" | "appendix";
 export type CrossReferenceDisplayMode = "number" | "title" | "type-number";
 
+export interface CrossReferenceCleanupEdit {
+  start: number;
+  end: number;
+  replacement: string;
+}
+
 export interface DetectedCrossReferenceTarget {
   type: CrossReferenceTargetType;
   sourceFile: string;
   anchor: SourceAnchor;
   titleOrCaption: string;
   sourceOrder: { fileOrder: number; offset: number };
+  /** Optional Pandoc-crossref identifier declared on this target (e.g. "fig:virchow", "sec:sac"). */
+  externalId?: string;
+  /** Non-persisted cleanup edit removing the technical anchor syntax in composed copies. */
+  externalIdCleanup?: CrossReferenceCleanupEdit;
+  /** Exact source range of the alt/caption text inside `![caption](target)` for Markdown figures. */
+  captionRange?: { start: number; end: number };
 }
 
 export interface CrossReferenceTarget {

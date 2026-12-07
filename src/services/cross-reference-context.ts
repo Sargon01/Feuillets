@@ -19,9 +19,9 @@ export interface CrossReferenceContext {
 }
 
 /** Reuses unchanged Markdown parses within one editor; editorial order stays contextual. */
-export function createCrossReferenceDetectionSession(detect: CrossReferenceTargetDetector = detectCrossReferenceTargets): CrossReferenceTargetDetector {
+export function createCrossReferenceDetectionSession(detect: CrossReferenceTargetDetector = detectCrossReferenceTargets) {
   const snapshots = new Map<string, { content: string; appendixTitle?: string; targets: DetectedCrossReferenceTarget[] }>();
-  return (path, content, options = {}) => {
+  const detectSnapshot: CrossReferenceTargetDetector = (path, content, options = {}) => {
     let snapshot = snapshots.get(path);
     if (!snapshot || snapshot.content !== content || snapshot.appendixTitle !== options.appendixTitle) {
       snapshot = { content, appendixTitle: options.appendixTitle, targets: detect(path, content, options) };
@@ -29,6 +29,15 @@ export function createCrossReferenceDetectionSession(detect: CrossReferenceTarge
     }
     return snapshot.targets.map((target) => ({ ...target, sourceOrder: { ...target.sourceOrder, fileOrder: options.fileOrder ?? 0 } }));
   };
+  return Object.assign(detectSnapshot, {
+    forget(path: string, folder: boolean) {
+      if (!folder) snapshots.delete(path);
+      else for (const candidate of snapshots.keys()) {
+        if (candidate.startsWith(`${path}/`)) snapshots.delete(candidate);
+      }
+    },
+    clear() { snapshots.clear(); },
+  });
 }
 
 export type ContextualCrossReferenceTargetResolution =

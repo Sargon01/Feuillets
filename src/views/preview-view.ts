@@ -42,7 +42,9 @@ import { readTitleRoleValue, setTitleRoleValue } from "../utils/title-roles.js";
 import { countWords } from "../utils/core.js";
 import { promptText } from "../ui/basic-modals.js";
 import { getLocale, t } from "../i18n/index.js";
-import { compositionCrossReferenceReplacements, applySourceCrossReferenceReplacements, type CrossReferenceCompositionSource } from "../services/cross-reference-composition.js";
+import { compositionCrossReferencePlan, applySourceCrossReferenceReplacements, type CrossReferenceCompositionSource } from "../services/cross-reference-composition.js";
+import { createCrossReferenceDetectionSession, crossReferenceBoundaryScope } from "../services/cross-reference-context.js";
+import { hasPandocCrossReferenceSyntax } from "../services/cross-reference-pandoc.js";
 import type { CrossReferenceReplacement } from "../services/cross-reference-render.js";
 import { mountTemplatePreview } from "../ui/template-preview.js";
 import { frontTitleCandidates } from "../ui/first-page-panel.js";
@@ -136,6 +138,7 @@ export type ContinuSourceView = {
 export type PreviewViewPlugin = {
   settings: PreviewViewSettings;
   getProjectFolder(): TFolder | null;
+  getWorkspaceFolder?(): TFolder | null;
   refreshEditionContext?(): Promise<void>;
   updatePreviewStatusBar?(): void;
   cslCitationHost?: CslCitationHost | null;
@@ -215,6 +218,7 @@ type PreviewSource = {
   subtitle: string;
   citationScopeFolderPath: string | null;
   projectRootPath: string;
+  crossReferenceTargetScope?: CompileScope;
 };
 
 /** Actualisation automatique du mode Scène : assez long pour ne pas rendre
@@ -419,6 +423,8 @@ export class PreviewView extends ItemView {
   naturalPagesHeight: number | null = null;
 
   previewFrame: HTMLIFrameElement | null = null;
+  private readonly crossReferenceDetect = createCrossReferenceDetectionSession();
+  private watchedCrossReferenceScope?: CompileScope;
   previewViewport: HTMLElement | null = null;
   scaledContainer: HTMLElement | null = null;
   viewEl: HTMLElement | null = null;
@@ -913,6 +919,27 @@ export class PreviewView extends ItemView {
     this.schedulePreviewRefresh();
   }
 
+  private inWatchedCrossReferenceScope(path: string, folder = false): boolean {
+    const scope = this.watchedCrossReferenceScope;
+    if (!scope) return false;
+    const root = this.app.vault.getAbstractFileByPath(scope.projectRoot);
+    if (!(root instanceof TFolder) || manuscriptPathIsProtected(root, path)) return false;
+    const boundary = scope.type === "folder" ? scope.path : scope.projectRoot;
+    return path.startsWith(`${boundary}/`) ||
+      (folder && (boundary === path || boundary.startsWith(`${path}/`)));
+  }
+
+  onCrossReferenceFileChanged(file: TFile | TFolder, oldPath?: string): void {
+    if (this.closed) return;
+    const folder = file instanceof TFolder;
+    if (!folder && file.extension !== "md" && !oldPath?.endsWith(".md")) return;
+    if (oldPath) this.crossReferenceDetect.forget(oldPath, folder);
+    if (!this.inWatchedCrossReferenceScope(file.path, folder) &&
+        !(oldPath && this.inWatchedCrossReferenceScope(oldPath, folder))) return;
+    this.setStatus("stale");
+    this.schedulePreviewRefresh();
+  }
+
   /** En Feuillet, l'éditeur pilote l'aperçu. En Chapitre/Partie, l'aperçu
    * reste la référence : seul un changement de portée déclenche un rendu. */
   private async onActiveFileChanged(): Promise<void> {
@@ -1202,10 +1229,14 @@ export class PreviewView extends ItemView {
       } else {
         citationScopeFolderPath = null;
       }
+      const targetScope = activeScope.type !== "project" && !editorialDocument
+        ? this.crossReferenceTargetScopeFor(files[0]?.path ?? null, activeScope.projectRoot) : undefined;
       let result: PreviewCompileResult | null = null;
       result = await this.compileForPreview(() =>
         compile(this.app, settings, null, activeScope, undefined, {
           writeOutput: false,
+          crossReferenceDetect: this.crossReferenceDetect,
+          crossReferenceTargetScope: targetScope,
           ...(!editorialDocument && resolveDocumentCitationStyle(settings, activeScope.projectRoot, citationScopeFolderPath ?? activeScope.projectRoot) === "csl" ? { bibliographyMode: "csl" } : {}),
         })
       );
@@ -1224,6 +1255,8 @@ export class PreviewView extends ItemView {
         subtitle: editorialDocument?.path ?? t("preview.subtitle.scope", { scope: activeScope.type }),
         citationScopeFolderPath,
         projectRootPath: activeScope.projectRoot,
+        crossReferenceTargetScope: targetScope && result.segments.some((segment) =>
+          this.usesCrossReferenceContext(segment.sourceContent ?? segment.text)) ? targetScope : undefined,
       };
       return source;
     }
@@ -1360,14 +1393,41 @@ export class PreviewView extends ItemView {
     return this.resolveLocalCrossReferences(source);
   }
 
-  /** Local preview modes share compilation resolution while retaining their presentation. */
+  private crossReferenceTargetScopeFor(anchorFilePath: string | null, projectRootPath: string): CompileScope {
+    const anchorFile = anchorFilePath ? this.app.vault.getAbstractFileByPath(anchorFilePath) : null;
+    const isolation = typeof this.plugin.getWorkspaceFolder === "function" ? this.plugin.getWorkspaceFolder() : null;
+    const boundaryScope = anchorFile instanceof TFile
+      ? crossReferenceBoundaryScope(this.app, this.plugin.settings, anchorFile, isolation)
+      : null;
+    return boundaryScope ?? createProjectScope(projectRootPath);
+  }
+
+  private usesCrossReferenceContext(markdown: string): boolean {
+    return markdown.includes("![") || hasPandocCrossReferenceSyntax(markdown);
+  }
+
+  /** Local preview modes share compilation resolution while resolving targets
+   * in the project/ouvrage boundary context (distinct from partial exports). */
   private async resolveLocalCrossReferences(source: PreviewSource, singleContent?: string): Promise<PreviewSource> {
     const paths = source.segments ? source.segments.flatMap((segment) => segment.path ? [segment.path] : []) : [source.sourcePath];
     const sources: CrossReferenceCompositionSource[] = source.segments
       ? source.segments.flatMap((segment) => segment.path && segment.sourceContent !== undefined ? [{ path: segment.path, content: segment.sourceContent }] : [])
       : singleContent !== undefined ? [{ path: source.sourcePath, content: singleContent }] : [];
-    const replacements = await compositionCrossReferenceReplacements(this.app, this.plugin.settings,
-      { type: "selection", projectRoot: source.projectRootPath, paths }, sources, getLocale(), (file) => this.readFileForPreview(file));
+    const targetScope = this.crossReferenceTargetScopeFor(paths[0] ?? source.sourcePath, source.projectRootPath);
+    if (sources.some(({ content }) => this.usesCrossReferenceContext(content))) source.crossReferenceTargetScope = targetScope;
+    const plan = await compositionCrossReferencePlan(
+      this.app,
+      this.plugin.settings,
+      { type: "selection", projectRoot: source.projectRootPath, paths },
+      sources,
+      getLocale(),
+      (file) => this.readFileForPreview(file),
+      { targetScope, detect: this.crossReferenceDetect },
+    );
+    const replacements = plan.replacements;
+    if (plan.diagnostics.length) {
+      console.warn("Feuillets local preview cross-reference diagnostics", plan.diagnostics);
+    }
     for (const snapshot of sources) {
       const fileReplacements = replacements.filter((entry) => entry.sourceFile === snapshot.path);
       if (!fileReplacements.length) continue;
@@ -1738,6 +1798,7 @@ export class PreviewView extends ItemView {
       }
 
       if (generation !== this.refreshGeneration) return;
+      this.watchedCrossReferenceScope = source?.crossReferenceTargetScope;
       if (!source) {
         finish("error");
         return;
@@ -1792,6 +1853,7 @@ export class PreviewView extends ItemView {
     try {
       const source = await this.collectSource(generation, originalScope, true);
       if (generation !== this.refreshGeneration) return;
+      this.watchedCrossReferenceScope = source?.crossReferenceTargetScope;
       if (!source) {
         finish("error");
         return;
@@ -4067,6 +4129,8 @@ export class PreviewView extends ItemView {
 
   async onClose(): Promise<void> {
     this.closed = true;
+    this.watchedCrossReferenceScope = undefined;
+    this.crossReferenceDetect.clear();
     this.cancelProgressivePreview();
     this.openVisibleRequestId++;
     this.rerunRequested = false;

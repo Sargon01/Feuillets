@@ -7,7 +7,7 @@
 
 import { parser } from "@lezer/markdown";
 import { parseMarkdownWithBoundedDestinations } from "./markdown-destination-parser.js";
-import { pandocImageAttributeEnd } from "../services/image-markdown.js";
+import { pandocImageAttributeEnd, trailingHeadingAttributeStart } from "../services/image-markdown.js";
 import { scanTechnicalSyntax, type InlineMarkdownSpan } from "./compile-technical-syntax.js";
 import { frenchTypography } from "./core.js";
 import { renamespaceFootnotes, renumberFootnotesAcrossTexts } from "./footnotes.js";
@@ -101,17 +101,17 @@ interface MarkdownPiece {
 /** Separate readable text from syntax before any of the compilation passes.
  * Full references have a separate key. In shortcut and collapsed references
  * the first bracketed span is itself the key, even though it also displays. */
-function splitTechnicalMarkdown(text: string, sharedReferences?: ReadonlySet<string>): MarkdownPiece[] {
+function splitTechnicalMarkdown(text: string, sharedReferences?: ReadonlySet<string>, scanCitekeys = false): MarkdownPiece[] {
   const pieces: MarkdownPiece[] = [];
   let position = 0;
   let inline = new Map<number, InlineMarkdownSpan>();
   const appendReadable = (to: number) => {
     scanTechnicalSyntax(text, position, to, inline, (from, end, technical) => {
       pieces.push({ text: text.slice(from, end), technical });
-    });
+    }, !scanCitekeys);
     inline = new Map();
   };
-  if (!/[[<`~\\]/.test(text)) {
+  if (!/[[<&`~\\]/.test(text) && !(scanCitekeys && text.includes("{"))) {
     appendReadable(text.length);
     return pieces;
   }
@@ -127,16 +127,46 @@ function splitTechnicalMarkdown(text: string, sharedReferences?: ReadonlySet<str
     pieces.push({ text: text.slice(Math.max(from, position), to), technical: true });
     position = to;
   };
+  const htmlCodeEnds = new Map<number, number>();
+  if (scanCitekeys && /<code\b/i.test(text)) {
+    let opening: number | undefined;
+    tree.iterate({ enter(node) {
+      if (node.name !== "HTMLTag") return;
+      const tag = text.slice(node.from, node.to);
+      if (/^<code(?:\s|>)/i.test(tag) && !tag.endsWith("/>")) opening ??= node.from;
+      if (opening !== undefined && /^<\/code\s*>$/i.test(tag)) {
+        htmlCodeEnds.set(opening, node.to);
+        opening = undefined;
+      }
+    } });
+  }
+  let headingAttribute: { from: number; to: number } | undefined;
   tree.iterate({
     enter(node) {
+      if (headingAttribute && node.to > headingAttribute.from) {
+        protect(headingAttribute.from, headingAttribute.to);
+        headingAttribute = undefined;
+      }
       if (node.to <= position) return false;
+      if (scanCitekeys && /^(?:ATX|Setext)Heading[1-6]$/.test(node.name)) {
+        const marks = node.node.getChildren("HeaderMark");
+        const end = (node.name.startsWith("ATX") ? marks[1]?.from : marks[0]?.from) ?? node.to;
+        const heading = text.slice(node.from, end).trimEnd();
+        const attrStart = trailingHeadingAttributeStart(heading);
+        if (attrStart >= 0) headingAttribute = { from: node.from + attrStart, to: node.from + heading.length };
+      }
+      if (scanCitekeys && (node.name === "ObsidianWikilink" || node.name === "HTMLBlock" ||
+          node.name === "CommentBlock" || node.name === "Comment" || node.name === "HTMLTag")) {
+        protect(node.from, htmlCodeEnds.get(node.from) ?? node.to);
+        return false;
+      }
       if (node.name === "Escape" || node.name === "ObsidianWikilink") {
         // Inline math can contain Markdown escapes. Keep them available as
         // source text, while retaining their protection in the prose pass.
         inline.set(node.from, { to: node.to, kind: node.name === "Escape" ? "escape" : "wikilink" });
         return false;
       }
-      if (node.name === "InlineCode" || node.name === "FencedCode" || node.name === "CodeBlock" ||
+      if (node.name === "InlineCode" || node.name === "FencedCode" || node.name === "CodeBlock" || node.name === "Entity" ||
           node.name === "Autolink" ||
           (node.name === "LinkReference" && !text.startsWith("[^", node.from))) {
         protect(node.from, node.to);
@@ -153,7 +183,8 @@ function splitTechnicalMarkdown(text: string, sharedReferences?: ReadonlySet<str
           protect(node.from, image ? pandocImageAttributeEnd(text, node.to) : node.to);
           return false;
         }
-        const explicit = label || node.node.getChild("URL") || node.node.getChild("LinkTitle");
+        const explicit = label || node.node.getChild("URL") || node.node.getChild("LinkTitle") ||
+          (scanCitekeys && node.node.getChildren("LinkMark").some((mark) => text[mark.from] === "("));
         if (label && !image && !references.has(referenceKey(text.slice(label.from, label.to)))) {
           // Unresolved [a][b] can also be consecutive LaTeX options. The
           // syntax scanner keeps both Markdown marks opaque to math.
@@ -180,9 +211,22 @@ function splitTechnicalMarkdown(text: string, sharedReferences?: ReadonlySet<str
       const end = owner.name === "Image" ? pandocImageAttributeEnd(text, owner.to) : owner.to;
       protect(node.from - 1, end);
     },
+    leave(node) {
+      if (headingAttribute && /^(?:ATX|Setext)Heading[1-6]$/.test(node.name)) {
+        protect(headingAttribute.from, headingAttribute.to);
+        headingAttribute = undefined;
+      }
+    },
   });
   appendReadable(text.length);
   return pieces;
+}
+
+/** Leave citation keys readable while retaining the compilation syntax boundaries. */
+export function maskTechnicalMarkdownForCitations(text: string, references?: ReadonlySet<string>): string {
+  return splitTechnicalMarkdown(text, references, true)
+    .map((piece) => piece.technical ? piece.text.replace(/[^\r\n]/g, "\u0000") : piece.text)
+    .join("");
 }
 
 /** The same protection is needed when manuscript-wide numbering runs
@@ -203,6 +247,22 @@ export function renamespaceCompiledFootnotes(text: string, prefix: string): stri
   return splitTechnicalMarkdown(text).map((piece) => piece.technical ? piece.text : renamespaceFootnotes(piece.text, prefix)).join("");
 }
 
+const PANDOC_NBSP_RE = /(\\\\)|\\[ \u00a0]/g;
+
+function replacePandocNonBreakingSpaces(readable: string): string {
+  return readable.replace(PANDOC_NBSP_RE, (_match, escapedBackslash: string | undefined) => escapedBackslash ?? "\u00a0");
+}
+
+/** Converts Pandoc non-breaking spaces (`\ `) outside protected technical
+ * Markdown spans (code, math, paths, LaTeX commands, escapes, links/URLs)
+ * into U+00A0 using the shared Chantier B splitter. */
+export function normalizePandocNonBreakingSpaces(text: string, references?: ReadonlySet<string>): string {
+  if (!text.includes("\\")) return text;
+  return splitTechnicalMarkdown(text, references)
+    .map((piece) => (piece.technical ? piece.text : replacePandocNonBreakingSpaces(piece.text)))
+    .join("");
+}
+
 export function applyCompileTransforms(
   str: string,
   footnotePrefix: string,
@@ -211,8 +271,7 @@ export function applyCompileTransforms(
 ): string {
   return splitTechnicalMarkdown(str, references).map((piece, index, pieces) => {
     if (piece.technical) return piece.text;
-    const readable = stripWikilinks(renamespaceFootnotes(piece.text, footnotePrefix))
-      .replace(/(\\\\)|\\[ \u00a0]/g, (_match, escapedBackslash: string | undefined) => escapedBackslash ?? "\u00a0");
+    const readable = replacePandocNonBreakingSpaces(stripWikilinks(renamespaceFootnotes(piece.text, footnotePrefix)));
     if (!applyFrenchTypography) return readable;
     const previous = pieces[index - 1];
     // The historical rule also inserts a space after the last character of

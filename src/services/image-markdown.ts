@@ -156,6 +156,19 @@ export function pandocImageAttributeEnd(text: string, from: number): number {
   }
 }
 
+/** Locates a trailing Pandoc attribute block `{...}` at the end of a heading text slice. */
+export function trailingHeadingAttributeStart(text: string): number {
+  const trimmedEnd = text.replace(/[ \t]+$/u, "");
+  if (!trimmedEnd.endsWith("}")) return -1;
+  const openBrace = trimmedEnd.lastIndexOf("{");
+  if (openBrace < 0) return -1;
+  let attrStart = openBrace;
+  while (attrStart > 0 && (trimmedEnd[attrStart - 1] === " " || trimmedEnd[attrStart - 1] === "\t")) {
+    attrStart--;
+  }
+  return pandocImageAttributeEnd(trimmedEnd, attrStart) === trimmedEnd.length ? attrStart : -1;
+}
+
 /** CommonMark punctuation escapes are decoded for lookup only. */
 export function markdownImageLinkpath(target: string): string {
   return target.replace(/\\([!-/:-@[-`{-~])/g, "$1");
@@ -221,7 +234,7 @@ export function escapeImageCaption(caption: string): string {
 /** Inverse of `escapeImageCaption`: `\[` -> `[`, `\]` -> `]`, `\\` -> `\`,
  * scanned left to right so a doubled backslash is never mistaken for two
  * separate escapes. */
-function unescapeImageCaption(caption: string): string {
+export function unescapeImageCaption(caption: string): string {
   return caption.replace(/\\([\\[\]])/g, "$1");
 }
 

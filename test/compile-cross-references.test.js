@@ -73,16 +73,21 @@ test("Composition cross-references retain human text for omitted, missing and am
   assert.match((await f.run()).manuscript, /old section, old figure, old table/);
 });
 
-test("Preview local and compiled modes resolve the actual scope and refresh after source and Binder edits", async () => {
+test("Preview local resolves project context while partial exports keep strict scope, and both refresh after source and Binder edits", async () => {
   const f = fixture();
   f.app.workspace = { getActiveFile: () => f.reference, getLeavesOfType: () => [], getActiveViewOfType: () => null };
   const view = new PreviewView({ app: f.app }, { settings: f.settings, getProjectFolder: () => f.root });
   view.readFileForPreview = (file) => f.app.vault.read(file);
+  // Local Preview (scene / chapter / single file) resolves inter-sheet targets in the project boundary context.
   for (const mode of ["scene", "chapter"]) {
     f.settings.previewMode = mode;
     const source = await view.collectSource(0);
-    assert.match(source.markdown, /old section, old figure, old table, old appendix/);
+    assert.match(source.markdown, /Destination, image 2, 2, annexe 1/);
   }
+  // Partial export of a single folder keeps external targets out-of-scope.
+  const partialExport = await f.run({ type: "folder", projectRoot: f.root.path, path: f.first.path });
+  assert.match(partialExport.manuscript, /old section, old figure, old table, old appendix/);
+
   f.settings.previewMode = "manuscript";
   assert.match((await view.collectSource(0)).markdown, /Destination, image 2, 2, old appendix/);
   f.settings.orders[f.root.path] = [f.second.name, f.first.name, "Appendices"];
@@ -92,8 +97,8 @@ test("Preview local and compiled modes resolve the actual scope and refresh afte
   const compiled = await f.run();
   assert.equal(source.markdown, compiled.manuscript);
   const fileSource = await view.collectSource(0, { type: "file", projectRoot: f.root.path, path: f.reference.path });
-  assert.match(fileSource.markdown, /old section, old figure, old table/);
-  // A local chapter containing the target also resolves without compile().
+  assert.match(fileSource.markdown, /Updated destination, image 1, 1, annexe 1/);
+  // A local chapter containing the target also resolves without rereading the local snapshot.
   f.second.children = []; f.first.children.push(f.b); f.b.parent = f.first;
   f.settings.previewMode = "chapter";
   let targetReads = 0;
@@ -178,11 +183,12 @@ test("Local chapter preview keeps references in distinct notes when several sour
   const view = new PreviewView({ app: f.app }, { settings: f.settings, getProjectFolder: () => f.root });
   view.readFileForPreview = (file) => f.app.vault.read(file);
   const preview = await view.collectSource(0);
-  assert.match(preview.markdown, /\[\^1\]: Note old caption with @known and \[@missing\]/);
+  assert.match(preview.markdown, /\[\^1\]: Note Second image with @known and \[@missing\]/);
   assert.match(preview.markdown, /Another note\.\[\^2\]/);
   assert.match(preview.markdown, /\[\^2\]: Independent note \[@other\]/);
   const compiled = await f.run({ type: "folder", projectRoot: f.root.path, path: f.first.path });
-  assert.equal(preview.markdown.match(/\[\^\d+\]:[^\n]+/g).join("\n"), compiled.manuscript.match(/\[\^\d+\]:[^\n]+/g).join("\n"));
+  assert.match(compiled.manuscript, /\[\^1\]: Note old caption with @known and \[@missing\]/);
+  assert.match(compiled.manuscript, /\[\^2\]: Independent note \[@other\]/);
 });
 
 test("Preview source blocks retain the following paragraph and merged text offsets when a reference spans two paragraphs", async () => {

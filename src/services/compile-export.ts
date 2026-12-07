@@ -54,7 +54,13 @@ import { extractSectionsByRoles } from "./content-section-extraction.js";
 import type { ContentCollection } from "./content-collections.js";
 import { renderContentCollectionMarkdown } from "./content-collection-render.js";
 import { joinCompiledSegments } from "./compile-segments.js";
-import { compositionCrossReferenceReplacements, applySourceCrossReferenceReplacements, type CrossReferenceCompositionSource, type CompositionSourceRange } from "./cross-reference-composition.js";
+import {
+  compositionCrossReferencePlan,
+  applySourceCrossReferenceReplacements,
+  type CrossReferenceCompositionSource,
+  type CompositionSourceRange,
+} from "./cross-reference-composition.js";
+import type { CrossReferenceTargetDetector } from "./cross-reference-store.js";
 import type { CrossReferenceReplacement } from "./cross-reference-render.js";
 import { parseMarkdownWithBoundedDestinations } from "../utils/markdown-destination-parser.js";
 import { formatImageTarget, markdownImageLinkpath, stripAngleBrackets } from "./image-markdown.js";
@@ -404,6 +410,12 @@ export type CompileOptions = {
   contentExtraction?: ContentExtraction | null;
   contentCollection?: ContentCollection | null;
   bibliographyMode?: "default" | "pandoc" | "csl";
+  /** Optional target scope for cross-reference resolution (supplied only by
+   * local Preview so inter-sheet references resolve in project context;
+   * omitted for all exports so partial exports stay self-contained). */
+  crossReferenceTargetScope?: CompileScope;
+  /** Optional persistent detection session reused by PreviewView across refreshes. */
+  crossReferenceDetect?: CrossReferenceTargetDetector;
 };
 
 /**
@@ -504,6 +516,7 @@ export async function compile(
     titleRoles?: ReturnType<typeof parseTitleRoles>;
   };
   const segmentBodies = new Map<CompileSegment, { file: TFile; body: PreparedBody; titleLevel?: number }>();
+  let hasNumberedFigures = false;
 
   const prepareBody = (
     file: TFile, raw: string, frontType: string | null = null,
@@ -844,7 +857,22 @@ export async function compile(
       const content = sourceSnapshots.get(segment.path);
       return content === undefined ? [] : [{ path: segment.path, content, includedRanges: sourceRanges.get(segment.path) }];
     });
-    const replacements = await compositionCrossReferenceReplacements(app, settings, compilationScope, compositionSources, opLocale);
+    const xrefPlan = await compositionCrossReferencePlan(
+      app,
+      settings,
+      compilationScope,
+      compositionSources,
+      opLocale,
+      undefined,
+      options?.crossReferenceTargetScope || options?.crossReferenceDetect
+        ? { targetScope: options.crossReferenceTargetScope, detect: options.crossReferenceDetect }
+        : {},
+    );
+    hasNumberedFigures = xrefPlan.hasNumberedFigures;
+    const replacements = xrefPlan.replacements;
+    if (xrefPlan.diagnostics.length) {
+      console.warn("Feuillets Pandoc cross-reference diagnostics", xrefPlan.diagnostics);
+    }
     const preparedSegments = [...segmentBodies].map(([segment, { file, body, titleLevel }]) => {
       const fileReplacements = replacements.filter((replacement) => replacement.sourceFile === file.path);
       const raw = sourceSnapshots.get(file.path);
@@ -945,7 +973,9 @@ export async function compile(
     }
 
     if (wantTables) {
-      const tablesText = generateTableOfIllustrations(tocSourceSegments, opLocale);
+      const tablesText = generateTableOfIllustrations(tocSourceSegments, opLocale, {
+        preserveDuplicates: hasNumberedFigures,
+      });
       if (tablesText) {
         parts.splice(insertIndex, 0, tablesText);
         segments.splice(insertIndex, 0, {

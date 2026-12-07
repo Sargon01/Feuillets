@@ -1,9 +1,23 @@
-import type { App, TFile } from "obsidian";
+import { TFile, TFolder, type App } from "obsidian";
 import type { Locale } from "../i18n/index.js";
 import type { CompileScope } from "./compile-scope.js";
-import { createCrossReferenceContext, contextualizeCrossReferenceTarget, crossReferenceProjectSettings, createCrossReferenceDetectionSession } from "./cross-reference-context.js";
-import { detectCrossReferenceTargetsForScope, loadCrossReferenceStore, resolveCrossReferenceStore } from "./cross-reference-store.js";
+import { createCrossReferenceContext, contextualizeCrossReferenceTarget, crossReferenceProjectSettings, createCrossReferenceDetectionSession, type CrossReferenceContext } from "./cross-reference-context.js";
+import { detectCrossReferenceTargetsForScope, loadCrossReferenceStore, resolveCrossReferenceStore, type CrossReferenceTargetDetector } from "./cross-reference-store.js";
 import { crossReferenceReplacements, type CrossReferenceReplacement } from "./cross-reference-render.js";
+import type { DetectedCrossReferenceTarget } from "./cross-reference-model.js";
+import {
+  hasPandocCrossReferenceSyntax,
+  maskPandocCrossReferenceContexts,
+  type PandocCrossReferenceOccurrence,
+  resolvePandocCrossReferences,
+  scanPandocCrossReferenceOccurrences,
+  type PandocBibliographyState,
+  type PandocCrossReferenceDiagnostic,
+} from "./cross-reference-pandoc.js";
+import { resolveCompositeCslResources } from "./composite-csl-resources.js";
+import { collectMarkdownReferenceKeys } from "../utils/compile-text.js";
+import { parsePandocCitationDocument } from "./pandoc-citation-parser.js";
+import { getCachedBibtexCatalog } from "./bibtex-catalog.js";
 
 export interface CompositionSourceRange { start: number; end: number }
 
@@ -14,15 +28,136 @@ export interface CrossReferenceCompositionSource {
   includedRanges?: readonly CompositionSourceRange[];
 }
 
-/** Resolves once against the snapshots and order actually retained by the composer. */
-export async function compositionCrossReferenceReplacements(
+export interface CompositionCrossReferencePlan {
+  replacements: CrossReferenceReplacement[];
+  diagnostics: PandocCrossReferenceDiagnostic[];
+  hasNumberedFigures: boolean;
+}
+
+export interface CompositionCrossReferenceOptions {
+  /**
+   * Optional scope used to detect and number cross-reference targets.
+   * When omitted (exports, partial exports, extractions, collections), only
+   * targets contained in the retained `sources` are numbered and external
+   * targets remain explicitly `out-of-scope`.
+   * Local Preview supplies the project/ouvrage boundary scope so inter-sheet
+   * references and numbering stay consistent with the full project while
+   * rendering only the requested local `sources`.
+   */
+  targetScope?: CompileScope;
+  /** Optional persistent detection session reused across refreshes to avoid
+   * re-parsing unchanged sibling files on every keystroke. */
+  detect?: CrossReferenceTargetDetector;
+}
+
+interface ScannedCompositionSource extends CrossReferenceCompositionSource {
+  masked: string;
+  occurrences: PandocCrossReferenceOccurrence[];
+}
+
+async function loadBibliographyStatesForSources(
+  app: App,
+  settings: FeuilletsSettings,
+  rootPath: string,
+  sources: readonly ScannedCompositionSource[],
+  targetIds: ReadonlySet<string>,
+): Promise<Map<string, PandocBibliographyState>> {
+  const states = new Map<string, PandocBibliographyState>();
+  const root = app.vault.getAbstractFileByPath(rootPath);
+  if (!(root instanceof TFolder) || !sources.some((source) => source.occurrences.length)) return states;
+
+  const candidates = sources.map((source) => {
+    const file = app.vault.getAbstractFileByPath(source.path);
+    const definite = parsePandocCitationDocument(source.content, source.masked).occurrences.some((occ) =>
+      (!source.includedRanges || source.includedRanges.some((range) => range.start <= occ.from && range.end >= occ.to))
+      && occ.cluster.items.some(({ id }) => !targetIds.has(id.replace(/^(fig|sec):/i, (prefix) => prefix.toLowerCase()))),
+    );
+    return {
+      path: source.path, file: file instanceof TFile ? file : null,
+      citing: definite || source.occurrences.length > 0, definite,
+    };
+  });
+
+  // Ask the CSL resolver about potential citing sources, then about the
+  // sources whose citations actually survive crossref processing.
+  const probed = resolveCompositeCslResources(app, settings, root, candidates);
+  const effective = resolveCompositeCslResources(
+    app, settings, root, candidates.map((source) => ({ ...source, citing: source.definite })), probed.sourceResources,
+  );
+  const catalogs = new Map<string, Promise<ReadonlySet<string>>>();
+  const readKeys = (file: TFile): Promise<ReadonlySet<string>> => {
+    let keys = catalogs.get(file.path);
+    if (!keys) {
+      keys = getCachedBibtexCatalog(app, file).then((entries) => new Set(entries.map(({ key }) => key)));
+      catalogs.set(file.path, keys);
+    }
+    return keys;
+  };
+  const sharedKeys = new Set<string>();
+  let failure: string | undefined;
+  try {
+    if (effective.status === "ready") {
+      for (const keys of await Promise.all(effective.bibliographyFiles.map(readKeys))) {
+        for (const key of keys) sharedKeys.add(key);
+      }
+    } else if (effective.status === "incompatible-style" || (
+      effective.status === "unavailable" && effective.resourceStatus !== "not_configured" && effective.resourceStatus !== "disabled"
+    )) {
+      failure = effective.reason;
+    }
+  } catch (error) {
+    failure = error instanceof Error ? error.message : "bibliography_read_failed";
+  }
+
+  await Promise.all(sources.map(async (source) => {
+    if (!source.occurrences.length) return;
+    const bib = probed.sourceResources.get(source.path)?.bibliography;
+    if (failure) {
+      states.set(source.path, { status: "unavailable", reason: failure });
+    } else if (bib?.status === "valid" && bib.file) {
+      try {
+        // Keep local collision detection even when all of the source's
+        // candidates would otherwise be consumed as cross-references.
+        const local = await readKeys(bib.file);
+        const keys = new Set<string>();
+        for (const occurrence of source.occurrences) {
+          for (const { rawKey, id } of occurrence.items) {
+            for (const key of [rawKey, id]) {
+              if (sharedKeys.has(key) || local.has(key)) keys.add(key);
+            }
+          }
+        }
+        states.set(source.path, { status: "available", keys });
+      } catch (error) {
+        states.set(source.path, { status: "unavailable", reason: error instanceof Error ? error.message : "bibliography_read_failed" });
+      }
+    } else if (bib && bib.status !== "not_configured" && bib.status !== "disabled") {
+      states.set(source.path, { status: "unavailable", reason: bib.status });
+    } else if (sharedKeys.size) {
+      states.set(source.path, { status: "available", keys: sharedKeys });
+    }
+  }));
+  return states;
+}
+
+/** Resolves native and Pandoc cross-references once against the snapshots and
+ * order actually retained by the composer (or against `options.targetScope`
+ * when Local Preview resolves inter-sheet references in project context). */
+export async function compositionCrossReferencePlan(
   app: App, settings: FeuilletsSettings, scope: CompileScope,
   sources: readonly CrossReferenceCompositionSource[], locale: Locale,
-  readContent: (file: TFile) => Promise<string> = (file) => app.vault.cachedRead(file),
-): Promise<CrossReferenceReplacement[]> {
+  readContent: (file: TFile) => Promise<string> = (file) =>
+    typeof app.vault.cachedRead === "function" ? app.vault.cachedRead(file) : app.vault.read(file),
+  options: CompositionCrossReferenceOptions = {},
+): Promise<CompositionCrossReferencePlan> {
+  if (!sources.length) return { replacements: [], diagnostics: [], hasNumberedFigures: false };
   const projectSettings = crossReferenceProjectSettings(app, settings, scope.projectRoot);
   const store = await loadCrossReferenceStore(app, projectSettings);
-  if (!store.occurrences.length || !sources.length) return [];
+  const hasPandoc = sources.some((source) => hasPandocCrossReferenceSyntax(source.content));
+  const hasLocalImages = options.targetScope && sources.some((source) => source.content.includes("!["));
+  if (!store.occurrences.length && !hasPandoc && !hasLocalImages) {
+    return { replacements: [], diagnostics: [], hasNumberedFigures: false };
+  }
   const snapshots = new Map(sources.map((source, index) => [source.path, { ...source, index }]));
   const contents = new Map<string, Promise<string>>();
   const read = (file: TFile): Promise<string> => {
@@ -36,27 +171,133 @@ export async function compositionCrossReferenceReplacements(
     const source = snapshots.get(path);
     return !!source && (!source.includedRanges || source.includedRanges.some((range) => range.start <= start && range.end >= end));
   };
-  const detect = createCrossReferenceDetectionSession();
-  const detected = await detectCrossReferenceTargetsForScope(app, projectSettings,
-    { type: "selection", projectRoot: scope.projectRoot, paths: sources.map((source) => source.path) }, read, detect);
-  const context = createCrossReferenceContext(scope, detected
-    .filter((target) => included(target.sourceFile, target.anchor.start, target.anchor.end))
-    .map((target) => ({ ...target, sourceOrder: { ...target.sourceOrder, fileOrder: snapshots.get(target.sourceFile)?.index ?? 0 } })));
-  const global = await resolveCrossReferenceStore(app, store, read, detect);
-  return crossReferenceReplacements(store, {
+  const detect = options.detect ?? createCrossReferenceDetectionSession();
+  const targetScope = options.targetScope;
+  let context: CrossReferenceContext;
+  if (targetScope) {
+    const targetSettings = crossReferenceProjectSettings(app, settings, targetScope.projectRoot);
+    const detected = await detectCrossReferenceTargetsForScope(app, targetSettings, targetScope, read, detect);
+    context = createCrossReferenceContext(
+      targetScope,
+      detected.filter((target) => !snapshots.has(target.sourceFile) || included(target.sourceFile, target.anchor.start, target.anchor.end)),
+    );
+  } else {
+    const detected = await detectCrossReferenceTargetsForScope(app, projectSettings,
+      { type: "selection", projectRoot: scope.projectRoot, paths: sources.map((source) => source.path) }, read, detect);
+    context = createCrossReferenceContext(scope, detected
+      .filter((target) => included(target.sourceFile, target.anchor.start, target.anchor.end))
+      .map((target) => ({ ...target, sourceOrder: { ...target.sourceOrder, fileOrder: snapshots.get(target.sourceFile)?.index ?? 0 } })));
+  }
+
+  let nativeReplacements: CrossReferenceReplacement[] = [];
+  if (store.occurrences.length) {
+    const global = await resolveCrossReferenceStore(app, store, read, detect);
+    nativeReplacements = crossReferenceReplacements(store, {
+      context,
+      targets: new Map([...global.targets].map(([id, target]) => [id, contextualizeCrossReferenceTarget(target, context)])),
+      occurrences: global.occurrences,
+    }, locale).filter((replacement) => included(replacement.sourceFile, replacement.from, replacement.to));
+  }
+
+  if (!hasPandoc && !context.targets.some(({ detectedTarget }) => detectedTarget.externalId)) {
+    return { replacements: nativeReplacements, diagnostics: [], hasNumberedFigures: false };
+  }
+
+  // Only scan the wider project scope when an occurrence cannot be matched in-scope
+  // so partial compositions or isolated boundaries distinguish `out-of-scope` from truly missing IDs.
+  const effectiveScope = targetScope ?? scope;
+  const inScopeIds = new Set(context.targets.flatMap((entry) => entry.detectedTarget.externalId ? [entry.detectedTarget.externalId] : []));
+  const checkReferences = sources.some(({ content }) => /@(?:fig|sec):/i.test(content));
+  const references = checkReferences ? collectMarkdownReferenceKeys(sources.map(({ content }) => content)) : undefined;
+  const scans: ScannedCompositionSource[] = sources.map((source) => {
+    const masked = checkReferences ? maskPandocCrossReferenceContexts(source.content, references) : "";
+    const occurrences = scanPandocCrossReferenceOccurrences(source.content, masked)
+      .filter((occ) => included(source.path, occ.from, occ.to));
+    return { ...source, masked, occurrences };
+  });
+  const needsProjectOutOfScopeCheck = scans.some((source) =>
+    source.occurrences.some((occ) => occ.items.some((item) => !inScopeIds.has(item.id))),
+  );
+  let projectTargets: DetectedCrossReferenceTarget[] = [];
+  if (needsProjectOutOfScopeCheck && effectiveScope.type !== "project") {
+    projectTargets = await detectCrossReferenceTargetsForScope(
+      app, projectSettings, { type: "project", projectRoot: scope.projectRoot }, read, detect,
+    );
+  }
+
+  for (const target of projectTargets) {
+    if (target.externalId) inScopeIds.add(target.externalId);
+  }
+  const bibStates = await loadBibliographyStatesForSources(app, projectSettings, scope.projectRoot, scans, inScopeIds);
+  const pandoc = resolvePandocCrossReferences(
     context,
-    targets: new Map([...global.targets].map(([id, target]) => [id, contextualizeCrossReferenceTarget(target, context)])),
-    occurrences: global.occurrences,
-  }, locale).filter((replacement) => included(replacement.sourceFile, replacement.from, replacement.to));
+    scans.map((source) => ({
+      ...source,
+      bibliography: bibStates.get(source.path) ?? { status: "none" },
+    })),
+    locale,
+    projectTargets,
+    nativeReplacements,
+  );
+
+  const byFile = new Map<string, CrossReferenceReplacement[]>();
+  for (const edit of [...nativeReplacements, ...pandoc.replacements]) {
+    const list = byFile.get(edit.sourceFile);
+    if (list) list.push(edit);
+    else byFile.set(edit.sourceFile, [edit]);
+  }
+  return {
+    replacements: sources.flatMap(({ path, content }) => validateSourceEdits(content, byFile.get(path) ?? []) ?? []),
+    diagnostics: pandoc.diagnostics,
+    hasNumberedFigures: pandoc.hasNumberedFigures,
+  };
+}
+
+/** Resolves once against the snapshots and order actually retained by the composer. */
+export async function compositionCrossReferenceReplacements(
+  app: App, settings: FeuilletsSettings, scope: CompileScope,
+  sources: readonly CrossReferenceCompositionSource[], locale: Locale,
+  readContent: (file: TFile) => Promise<string> = (file) =>
+    typeof app.vault.cachedRead === "function" ? app.vault.cachedRead(file) : app.vault.read(file),
+  options: CompositionCrossReferenceOptions = {},
+): Promise<CrossReferenceReplacement[]> {
+  return (await compositionCrossReferencePlan(app, settings, scope, sources, locale, readContent, options)).replacements;
+}
+
+/** Sort once by source coordinates, merging a caption insertion with an edit
+ * at the same offset. A malformed plan is never partially written. */
+function validateSourceEdits(
+  content: string, edits: CrossReferenceReplacement[],
+): CrossReferenceReplacement[] | null {
+  edits.sort((a, b) => a.from - b.from || a.to - b.to);
+  const verified: CrossReferenceReplacement[] = [];
+  let cursor = 0;
+  for (const edit of edits) {
+    if (!Number.isInteger(edit.from) || !Number.isInteger(edit.to) ||
+        edit.from < cursor || edit.to < edit.from || edit.to > content.length) return null;
+    const previous = verified[verified.length - 1];
+    if (previous?.from === edit.from && previous.to === edit.from) {
+      verified[verified.length - 1] = { ...edit, text: previous.text + edit.text };
+    } else {
+      verified.push(edit);
+    }
+    cursor = edit.to;
+  }
+  return verified;
 }
 
 /** Applies verified source offsets before layout, typography or footnote transforms. */
 export function applySourceCrossReferenceReplacements(
   content: string, path: string, replacements: readonly CrossReferenceReplacement[],
 ): string {
-  let result = content;
-  for (const replacement of replacements.filter((entry) => entry.sourceFile === path).sort((a, b) => b.from - a.from)) {
-    result = result.slice(0, replacement.from) + replacement.text + result.slice(replacement.to);
+  const edits = validateSourceEdits(content, replacements.filter((entry) => entry.sourceFile === path));
+  if (!edits?.length) return content;
+  const parts: string[] = [];
+  let from = 0;
+  for (const edit of edits) {
+    parts.push(content.slice(from, edit.from), edit.text);
+    from = edit.to;
   }
-  return result;
+  parts.push(content.slice(from));
+  return parts.join("");
 }
