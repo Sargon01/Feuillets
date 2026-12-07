@@ -1,10 +1,11 @@
+import { crossReferenceProjectSettings } from "../services/cross-reference-context.js";
 import { Decoration, ViewPlugin, WidgetType } from "@codemirror/view";
 import { Prec } from "@codemirror/state";
 import { editorInfoField, editorLivePreviewField, type App, type TFile } from "obsidian";
 import { imageLinkpath, parseImageMarkdown, type ParsedImageMarkdown } from "../services/image-markdown.js";
 import { getProjectFolder, feuilletsAuxiliaryRootPath } from "../services/folder-structure.js";
 import { selectionOverlaps } from "./cm-pandoc-citation-live-preview.js";
-import { buildImageEmbedDom, captionCitations, disposeImageEmbedDom, isCaptionedImageLine, sameCaptionCitations, syncCaptionCitations, type RichImageCaption } from "./cm-image-embed-dom.js";
+import { buildImageEmbedDom, captionCitations, captionCrossReferences, disposeImageEmbedDom, isCaptionedImageLine, sameCaptionCitations, sameCaptionCrossReferences, syncCaptionCitations, type RichImageCaption } from "./cm-image-embed-dom.js";
 
 /**
  * Normal-editor rendering of a CAPTIONED standalone local image — one whose
@@ -160,7 +161,7 @@ function hasImageExtension(target: string): boolean {
  * plain boolean gate, not their destination-path/caption-line concerns). */
 function isEligibleProjectMarkdownFile(app: App, settings: FeuilletsSettings | null | undefined, file: TFile | null): file is TFile {
   if (!file || file.extension !== "md") return false;
-  const root = getProjectFolder(app, settings);
+  const root = getProjectFolder(app, settings && crossReferenceProjectSettings(app, settings, file.path));
   if (!root) return false;
   if (file.path !== root.path && !file.path.startsWith(`${root.path}/`)) return false;
   const auxRoot = feuilletsAuxiliaryRootPath(root);
@@ -224,6 +225,7 @@ class EditorImageCaptionWidget extends WidgetTypeTyped {
       other.richCaption.source === this.richCaption.source &&
       other.richCaption.sourcePath === this.richCaption.sourcePath &&
       sameCaptionCitations(other.richCaption.citations, this.richCaption.citations) &&
+      sameCaptionCrossReferences(other.richCaption.crossReferences, this.richCaption.crossReferences) &&
       other.parsed.width === this.parsed.width &&
       other.parsed.height === this.parsed.height
     );
@@ -294,20 +296,21 @@ function buildDecorations(view: EditorViewInstance, getSettings: () => Feuillets
     while (pos <= to) {
       const line = view.state.doc.lineAt(pos);
       const parsed = parseImageMarkdown(line.text.trim());
-      if (parsed && parsed.syntax === "markdown" && parsed.caption && hasImageExtension(parsed.target)) {
+      if (parsed && parsed.syntax === "markdown" && (parsed.caption || parsed.attributes && isCaptionedImageLine(line.text)) && hasImageExtension(parsed.target)) {
         const span = trimmedLineSpan(line);
         if (!selectionOverlaps(view.state.selection, span.from, span.to)) {
           const src = resolveEditorImageSource(info.app, imageLinkpath(parsed), file.path);
           if (src) {
-            const source = line.text.includes("\\") ? parseImageMarkdown(line.text, true)?.caption ?? parsed.caption : parsed.caption;
+            const source = line.text.includes("\\") ? parseImageMarkdown(line.text, true)?.caption ?? parsed.caption ?? "" : parsed.caption ?? "";
             const captionFrom = span.from + 2;
             decos.push(
               DecorationTyped.replace({
                 widget: new EditorImageCaptionWidget(parsed, src, span.from, span.to, {
                   app: info.app, sourcePath: file.path, source, from: captionFrom,
                   citations: captionCitations(view, captionFrom, captionFrom + source.length),
+                  crossReferences: captionCrossReferences(view, captionFrom, captionFrom + source.length),
                 }),
-              }).range(span.from, span.to)
+              }).range(span.from, span.to - (parsed.attributes?.length ?? 0))
             );
           }
           // Unresolved: fail closed, no decoration — the raw Markdown line stays visible.

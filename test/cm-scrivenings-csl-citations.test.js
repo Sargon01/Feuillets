@@ -3,6 +3,7 @@ import { partialCslResult, partialCslSource } from "./helpers/csl-partial-result
 import assert from "node:assert/strict";
 import { TFile, TFolder } from "obsidian";
 import { Decoration } from "@codemirror/view";
+import { registerEditorCrossReferenceClaims } from "../src/utils/cm-cross-reference-plan.js";
 import { createFakeVault } from "./helpers/fake-vault.js";
 import {
   createScriveningsCitationExtension,
@@ -1682,4 +1683,24 @@ test("Continu reference context reads the real cursor segment and signals only s
   files.forEach((file, index) => assert.deepEqual(Buffer.from(file.content), original[index]));
   view.destroyEditor();
   f.host.dispose();
+});
+
+test("Continu starts CSL after Crossref settles even if the remaining citation projection is identical", async (t) => {
+  const f = createCslContinuFixture({ docAContent: "@sec:target et [@smith2024]." });
+  const doc = buildScriveningsDocument([{ file: f.docA, content: f.docA.content }]);
+  const view = makeFakeView({ text: doc.text, boundaries: [] });
+  const claims = [{ from: 0, to: "@sec:target".length, citations: [] }];
+  let pending = true;
+  const unregister = registerEditorCrossReferenceClaims(view, () => claims, () => pending);
+  const Plugin = createScriveningsCitationExtension(FAKE_BOUNDARIES_FIELD, f.app, () => f.settings, [f.docA],
+    { document: doc, projectRoot: f.project, getHost: () => f.host });
+  const renderer = new Plugin(view);
+  t.after(() => { renderer.destroy(); unregister(); f.host.dispose(); });
+  await flush(20);
+  assert.equal(renderer.decorations, Decoration.none);
+  pending = false;
+  renderer.update({ view });
+  await flush(200);
+  assert.equal(renderer.decorations.length, 1);
+  assert.equal(renderer.decorations[0].widget.citation.plainText, "(smith2024, 2024)");
 });

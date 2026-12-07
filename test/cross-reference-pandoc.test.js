@@ -23,6 +23,7 @@ import { formatCrossReference } from "../src/services/cross-reference-format.js"
 import { extractIllustrationCaptions, generateTableOfIllustrations } from "../src/services/tables-generator.js";
 import { extractManuscriptHeadings, generateSummary, generateTableOfContents } from "../src/services/contents-generator.js";
 import { applyNativeCslToStaticRender } from "../src/services/pandoc-citation-static-csl.js";
+import { buildNoteAwarePandocCitationDocument } from "../src/services/pandoc-citation-notes.js";
 import { parsePandocCitationDocument } from "../src/services/pandoc-citation-parser.js";
 import { applyCompileTransforms, normalizePandocNonBreakingSpaces } from "../src/utils/compile-text.js";
 import { createFakeVault } from "./helpers/fake-vault.js";
@@ -776,4 +777,55 @@ test("Les balises citées dans du code ne masquent ni la prose ni les sources CS
     .clusters.flatMap(({ items }) => items.map(({ id }) => id)), ["Smith2020"]);
   assert.deepEqual(scanPandocCrossReferenceOccurrences("<code>@fig:hidden</code> puis @fig:x.").map(({ raw }) => raw), ["@fig:x"]);
   assert.deepEqual(scanPandocCrossReferenceOccurrences('# Vue {data-note="@fig:x"}\n\n@fig:y').map(({ raw }) => raw), ["@fig:y"]);
+});
+
+test("C2 shares C1 classification and projects mixed citations onto original note and caption offsets", () => {
+  const path = "P/ch.md";
+  const content = [
+    "# Modèle",
+    String.raw`\label{sec:model}`,
+    "",
+    "Voir [@fig:one; @sec:model] et @fig:collision. Source [@fig:book].",
+    "",
+    "![*Analyse* (@sec:model), [@fig:one; voir -@Smith, p. 31; @fig:collision]](img.png){#fig:one .wide}",
+    "",
+    "![](img2.png){#fig:collision}",
+    "",
+    "![Figure 8 — comparaison](img3.png)",
+    "",
+    "Le texte renvoie à la note[^a].",
+    "",
+    "[^a]: [@sec:model; @Smith, p. 9]",
+  ].join("\n");
+  const scope = { type: "project", projectRoot: "P" };
+  const context = createCrossReferenceContext(scope, detectCrossReferenceTargets(path, content));
+  const sources = [{ path, content, bibliography: { status: "available", keys: new Set(["fig:book", "fig:collision", "Smith"]) } }];
+  const composition = resolvePandocCrossReferences(context, sources, "fr");
+  const interactive = resolvePandocCrossReferences(context, sources, "fr", [], [], "interactive");
+  assert.deepEqual(interactive.replacements, []);
+  assert.deepEqual(interactive.diagnostics, composition.diagnostics);
+  const { edits, claims } = interactive.interactive;
+  const text = ({ from, to }) => content.slice(from, to);
+  const label = edits.find((edit) => edit.kind === "anchor" && text(edit).includes("label"));
+  assert.equal(text(label), String.raw`\label{sec:model}`);
+  const figure = edits.find((edit) => edit.kind === "anchor" && text(edit).includes(".wide"));
+  assert.equal(figure.text, "{.wide}");
+  assert.deepEqual(edits.filter((e) => e.kind === "caption-prefix").map((e) => [text(e), e.text]),
+    [["", "Figure 1 — "], ["", "Figure 2"], ["8", "3"]]);
+  assert.deepEqual(edits.filter((e) => e.kind === "reference").map((e) => e.targets.map((t) => t.number)), [[1, 1], [1]]);
+  assert.ok(edits.every((e) => !e.text.includes(PANDOC_XREF_RAW_CLASS)));
+
+  const { document } = buildNoteAwarePandocCitationDocument(content, claims);
+  assert.deepEqual(document.clusters.map((c) => c.items.map((i) => i.id)),
+    [["fig:book"], ["Smith", "fig:collision"], ["Smith"]]);
+  assert.equal(document.clusters[1].items[0].mode, "suppress-author");
+  assert.equal(document.clusters[1].items[0].locator, "31");
+  assert.equal(document.clusters[2].items[0].locator, "9");
+  assert.equal(document.clusters[2].noteIndex, 1);
+  assert.equal(text(document.occurrences[1]), "voir -@Smith, p. 31; @fig:collision");
+  const unavailable = resolvePandocCrossReferences(context, [{ path, content, bibliography: { status: "unavailable" } }],
+    "fr", [], [], "interactive");
+  assert.ok(unavailable.diagnostics.every((entry) => entry.status === "bibliography-unavailable"));
+  assert.deepEqual(buildNoteAwarePandocCitationDocument(content, unavailable.interactive.claims).document.clusters
+    .map((c) => c.items.map((i) => i.id)), [["fig:book"], ["Smith"], ["Smith"]]);
 });

@@ -15,6 +15,7 @@
  *   without ever modifying Markdown files on disk.
  */
 
+import type { CitationItemInput } from "../api/citation-contract.js";
 import type { Locale } from "../i18n/index.js";
 import type { CrossReferenceContext, NumberedCrossReferenceTarget } from "./cross-reference-context.js";
 import type { DetectedCrossReferenceTarget } from "./cross-reference-model.js";
@@ -48,7 +49,7 @@ export interface PandocCrossReferenceOccurrence {
   to: number;
   raw: string;
   items: PandocCrossReferenceItem[];
-  chunks?: { raw: string; masked: string }[];
+  chunks?: { raw: string; masked: string; from: number }[];
 }
 
 export type PandocBibliographyState =
@@ -81,10 +82,34 @@ export interface PandocCrossReferenceSourceInput {
   occurrences?: readonly PandocCrossReferenceOccurrence[];
 }
 
+export interface PandocCitationProjection {
+  from: number;
+  to: number;
+  items: CitationItemInput[];
+}
+
+export interface PandocCitationClaim {
+  from: number;
+  to: number;
+  citations: readonly PandocCitationProjection[];
+}
+
+export type PandocCrossReferenceEdit = CrossReferenceReplacement & (
+  | { kind: "reference"; targets: readonly NumberedCrossReferenceTarget[] }
+  | { kind: "anchor" }
+  | { kind: "caption-prefix" }
+);
+
+export interface PandocInteractivePlan {
+  edits: PandocCrossReferenceEdit[];
+  claims: (PandocCitationClaim & { sourceFile: string })[];
+}
+
 export interface PandocCrossReferenceResolutionResult {
   replacements: CrossReferenceReplacement[];
   diagnostics: PandocCrossReferenceDiagnostic[];
   hasNumberedFigures: boolean;
+  interactive?: PandocInteractivePlan;
 }
 
 const PANDOC_XREF_FAST_RE = /(?:\{#(?:fig|sec):|\\label\{sec:|@(?:fig|sec):)/i;
@@ -164,9 +189,10 @@ export function scanPandocCrossReferenceOccurrences(
         if (!inner.startsWith("^") && /@(?:fig|sec):/i.test(inner)) {
           let offset = pos + 1;
           const chunks = inner.split(";").flatMap((chunk) => {
-            const raw = markdown.slice(offset, offset + chunk.length);
+            const from = offset;
+            const raw = markdown.slice(from, from + chunk.length);
             offset += chunk.length + 1;
-            return chunk.trim() ? [{ raw, masked: chunk }] : [];
+            return chunk.trim() ? [{ raw, masked: chunk, from }] : [];
           });
           const xrefItems: PandocCrossReferenceItem[] = [];
           let allBareXref = chunks.length > 0;
@@ -374,35 +400,42 @@ function rangeIndex(ranges: SourceRange[]) {
   };
 }
 
-/** Keep genuine citations in order while marking the crossref part visibly unresolved. */
-function unresolvedCluster(
+interface UnresolvedPart {
+  from: number;
+  to: number;
+  text: string;
+  items: CitationItemInput[];
+}
+
+/** One partition for both composition and the offset-preserving editor projection. */
+function unresolvedParts(
   occ: PandocCrossReferenceOccurrence, bibliography: PandocBibliographyState,
-  status: PandocUnresolvedStatus, inCaption: boolean, knownCrossrefs: ReadonlySet<string>,
-): string {
-  if (!occ.chunks || occ.chunks.length < 2) return wrapUnresolvedOccurrence(occ.raw, status, inCaption);
-  const parts: string[] = [];
-  let citations: string[] = [];
-  let hasCitation = false;
-  const flush = () => {
-    if (!citations.length) return;
-    parts.push(`[${citations.join("; ")}]`);
-    citations = [];
-  };
+  knownCrossrefs: ReadonlySet<string>,
+): UnresolvedPart[] {
+  const parts: UnresolvedPart[] = [];
+  if (!occ.chunks || occ.chunks.length < 2) return parts;
+  let run: UnresolvedPart | undefined;
   for (const chunk of occ.chunks) {
     const citation = parseCitationItem(chunk.raw, chunk.masked);
     const xref = citation && parseXrefKey(citation.id);
-    // A known bibliographic item must stay available inside a mixed cluster,
-    // even when its spelling also matches a cross-reference.
+    const from = chunk.from + chunk.raw.length - chunk.raw.trimStart().length;
+    const to = chunk.from + chunk.raw.trimEnd().length;
+    const text = chunk.raw.trim();
     if (citation && (!xref || !knownCrossrefs.has(xref.id) || isInBib(bibliography, xref))) {
-      citations.push(chunk.raw.trim());
-      hasCitation = true;
+      if (run) {
+        run.to = to;
+        run.text += `; ${text}`;
+        run.items.push(citation);
+      } else {
+        run = { from, to, text, items: [citation] };
+        parts.push(run);
+      }
     } else {
-      flush();
-      parts.push(wrapUnresolvedOccurrence(`[${chunk.raw.trim()}]`, status, inCaption));
+      run = undefined;
+      parts.push({ from, to, text, items: [] });
     }
   }
-  flush();
-  return hasCitation ? parts.join("; ") : wrapUnresolvedOccurrence(occ.raw, status, inCaption);
+  return parts.some((part) => part.items.length) ? parts : [];
 }
 
 export function resolvePandocCrossReferences(
@@ -411,6 +444,7 @@ export function resolvePandocCrossReferences(
   locale: Locale,
   projectTargets: readonly DetectedCrossReferenceTarget[] = [],
   existingNativeReplacements: readonly CrossReferenceReplacement[] = [],
+  presentation: "composition" | "interactive" = "composition",
 ): PandocCrossReferenceResolutionResult {
   const inScopeById = new Map<string, NumberedCrossReferenceTarget[]>();
   const captionRanges = new Map<string, SourceRange[]>();
@@ -434,6 +468,7 @@ export function resolvePandocCrossReferences(
   }
 
   const replacements: CrossReferenceReplacement[] = [];
+  const interactive: PandocInteractivePlan | undefined = presentation === "interactive" ? { edits: [], claims: [] } : undefined;
   const diagnostics: PandocCrossReferenceDiagnostic[] = [];
   for (const source of sources) {
     const nativeOverlap = rangeIndex(nativeRanges.get(source.path) ?? []);
@@ -441,8 +476,15 @@ export function resolvePandocCrossReferences(
     const retained = source.includedRanges && rangeIndex([...source.includedRanges]);
     const isIncluded = (from: number, to: number) => !retained || retained(from, to, true);
     const occupied: SourceRange[] = [...(nativeRanges.get(source.path) ?? [])];
-    const add = (from: number, to: number, text: string) => {
-      replacements.push({ sourceFile: source.path, from, to, text });
+    const add = (edit: Omit<CrossReferenceReplacement, "sourceFile"> & (
+      { kind: "anchor" | "caption-prefix" } | { kind: "reference"; targets: readonly NumberedCrossReferenceTarget[] }
+    )) => {
+      const { from, to, text } = edit;
+      if (interactive) {
+        interactive.edits.push({ ...edit, sourceFile: source.path });
+      } else {
+        replacements.push({ sourceFile: source.path, from, to, text });
+      }
     };
     const diagnose = (from: number, to: number, status: PandocUnresolvedStatus, keys: string[]) => {
       diagnostics.push({ sourceFile: source.path, from, to, status, keys, raw: source.content.slice(from, to) });
@@ -452,7 +494,17 @@ export function resolvePandocCrossReferences(
       const cleanup = target.externalIdCleanup;
       if (cleanup && isIncluded(cleanup.start, cleanup.end)) {
         occupied.push(cleanup);
-        if (!nativeOverlap(cleanup.start, cleanup.end)) add(cleanup.start, cleanup.end, cleanup.replacement);
+        if (!nativeOverlap(cleanup.start, cleanup.end)) {
+          let from = cleanup.start;
+          // The static cleanup can remove a line break before a LaTeX label.
+          // Keep the editor's visual line and its vertical cursor stop.
+          if (interactive) {
+            const leadingLineBreak = /^(?:[ \t]*\r?\n)+/.exec(source.content.slice(from, cleanup.end));
+            from += leadingLineBreak?.[0].length ?? 0;
+          }
+          add({ from, to: cleanup.end, text: cleanup.replacement, kind: "anchor" });
+          interactive?.claims.push({ sourceFile: source.path, from, to: cleanup.end, citations: [] });
+        }
       }
 
       if (!hasNumberedFigures || target.type !== "figure" || !target.captionRange) continue;
@@ -469,10 +521,10 @@ export function resolvePandocCrossReferences(
           diagnose(start, end, "figure-number-conflict", target.externalId ? [target.externalId] : []);
         } else {
           occupied.push({ start: from, end: to });
-          add(from, to, String(number));
+          add({ from, to, text: String(number), kind: "caption-prefix" });
         }
       } else if (!nativeOverlap(start, start)) {
-        add(start, start, trimmed.trimEnd() ? `Figure ${number} — ` : `Figure ${number}`);
+        add({ from: start, to: start, text: trimmed.trimEnd() ? `Figure ${number} — ` : `Figure ${number}`, kind: "caption-prefix" });
       }
     }
 
@@ -500,9 +552,21 @@ export function resolvePandocCrossReferences(
       if (status) {
         diagnose(occ.from, occ.to, status, occ.items.map((item) => item.id));
         const knownCrossrefs = new Set(classified.filter((c) => c.matches.length || c.knownOut).map((c) => c.item.id));
-        add(occ.from, occ.to, unresolvedCluster(
-          occ, source.bibliography, status, inCaption(occ.from, occ.to, true), knownCrossrefs,
-        ));
+        const parts = unresolvedParts(occ, source.bibliography, knownCrossrefs);
+        if (interactive) {
+          const citations = parts.filter((part) => part.items.length).map(({ from, to, items }) => ({
+            from: parts.length === 1 ? occ.from : from,
+            to: parts.length === 1 ? occ.to : to,
+            items,
+          }));
+          interactive.claims.push({ sourceFile: source.path, from: occ.from, to: occ.to, citations });
+        } else {
+          const inside = inCaption(occ.from, occ.to, true);
+          const wrap = (text: string) => wrapUnresolvedOccurrence(text, status, inside);
+          const text = parts.length ? parts.map((part) =>
+            part.items.length ? `[${part.text}]` : wrap(`[${part.text}]`)).join("; ") : wrap(occ.raw);
+          replacements.push({ sourceFile: source.path, from: occ.from, to: occ.to, text });
+        }
         continue;
       }
 
@@ -511,8 +575,10 @@ export function resolvePandocCrossReferences(
       const text = classified.map((c, index) => formatPandocCrossReferenceTarget(
         c.matches[0], c.item.kind, index === 0 && !inParens ? preceding : "", inParens, locale,
       )).join(", ");
-      add(occ.from, occ.to, inParens ? `(${text})` : text);
+      add({ from: occ.from, to: occ.to, text: inParens ? `(${text})` : text,
+        kind: "reference", targets: classified.map((c) => c.matches[0]) });
+      interactive?.claims.push({ sourceFile: source.path, from: occ.from, to: occ.to, citations: [] });
     }
   }
-  return { replacements, diagnostics, hasNumberedFigures };
+  return { replacements, diagnostics, hasNumberedFigures, ...(interactive ? { interactive } : {}) };
 }

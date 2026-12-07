@@ -123,6 +123,8 @@ export type CslHostInvalidationListener = (event: CslHostInvalidation) => void;
 export interface RenderDocumentOptions {
   includeBibliography?: boolean;
   locale?: string;
+  /** Editor projection derived from this exact Markdown snapshot. */
+  parsedDocument?: ParsedPandocCitationDocument;
 }
 
 interface HostDocumentSession {
@@ -493,9 +495,9 @@ export class CslCitationHost {
 
     const effectiveLocale = resolveCslLocale(options.locale ?? getLocale());
     const includeBibliography = options.includeBibliography ?? false;
-    const cacheSignature = `${bibPath}@${bibVersion}|${cslPath}@${cslVersion}|${effectiveLocale ?? ""}|${includeBibliography ? "1" : "0"}|${markdown}`;
-
-    const parsedDocument = buildNoteAwarePandocCitationDocument(markdown).document;
+    const parsedDocument = options.parsedDocument ?? buildNoteAwarePandocCitationDocument(markdown).document;
+    const projection = options.parsedDocument ? JSON.stringify(parsedDocument.clusters) : "";
+    const cacheSignature = `${bibPath}@${bibVersion}|${cslPath}@${cslVersion}|${effectiveLocale ?? ""}|${includeBibliography ? "1" : "0"}|${projection}|${markdown}`;
 
     return this.executeRenderPipeline(
       documentId,

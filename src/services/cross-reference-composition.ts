@@ -1,13 +1,14 @@
 import { TFile, TFolder, type App } from "obsidian";
 import type { Locale } from "../i18n/index.js";
 import type { CompileScope } from "./compile-scope.js";
-import { createCrossReferenceContext, contextualizeCrossReferenceTarget, crossReferenceProjectSettings, createCrossReferenceDetectionSession, type CrossReferenceContext } from "./cross-reference-context.js";
+import { createCrossReferenceContext, contextualizeCrossReferenceTarget, crossReferenceProjectSettings, createCrossReferenceDetectionSession, type CrossReferenceContext, type NumberedCrossReferenceTarget } from "./cross-reference-context.js";
 import { detectCrossReferenceTargetsForScope, loadCrossReferenceStore, resolveCrossReferenceStore, type CrossReferenceTargetDetector } from "./cross-reference-store.js";
 import { crossReferenceReplacements, type CrossReferenceReplacement } from "./cross-reference-render.js";
 import type { DetectedCrossReferenceTarget } from "./cross-reference-model.js";
 import {
   hasPandocCrossReferenceSyntax,
   maskPandocCrossReferenceContexts,
+  type PandocInteractivePlan,
   type PandocCrossReferenceOccurrence,
   resolvePandocCrossReferences,
   scanPandocCrossReferenceOccurrences,
@@ -32,6 +33,8 @@ export interface CompositionCrossReferencePlan {
   replacements: CrossReferenceReplacement[];
   diagnostics: PandocCrossReferenceDiagnostic[];
   hasNumberedFigures: boolean;
+  interactive?: PandocInteractivePlan;
+  nativeTargets?: Map<CrossReferenceReplacement, NumberedCrossReferenceTarget>;
 }
 
 export interface CompositionCrossReferenceOptions {
@@ -48,11 +51,55 @@ export interface CompositionCrossReferenceOptions {
   /** Optional persistent detection session reused across refreshes to avoid
    * re-parsing unchanged sibling files on every keystroke. */
   detect?: CrossReferenceTargetDetector;
+  interactive?: boolean;
+  scan?: ReturnType<typeof createCrossReferenceScanSession>;
+  /** A mounted, clean Continu segment can lag a remote editor or the vault. */
+  readLatestTarget?: (path: string) => boolean;
+  nativeTargetScope?: CompileScope;
 }
 
 interface ScannedCompositionSource extends CrossReferenceCompositionSource {
-  masked: string;
+  parsed: ReturnType<typeof parsePandocCitationDocument>;
   occurrences: PandocCrossReferenceOccurrence[];
+}
+
+export function createCrossReferenceScanSession() {
+  const cache = new Map<string, { content: string; referenceKeys: string; scan: Omit<ScannedCompositionSource, keyof CrossReferenceCompositionSource> }>();
+  const keys = new Map<string, { content: string; references: ReadonlySet<string> }>();
+  return {
+    referenceKeys(sources: readonly CrossReferenceCompositionSource[]): ReadonlySet<string> {
+      const shared = new Set<string>();
+      for (const { path, content } of sources) {
+        let cached = keys.get(path);
+        if (cached?.content !== content) {
+          cached = { content, references: collectMarkdownReferenceKeys([content]) };
+          keys.set(path, cached);
+        }
+        for (const key of cached.references) shared.add(key);
+      }
+      return shared;
+    },
+    scan(source: CrossReferenceCompositionSource, references: ReadonlySet<string> | undefined, referenceKeys: string) {
+      const current = cache.get(source.path);
+      if (current?.content === source.content && current.referenceKeys === referenceKeys) return current.scan;
+      const masked = references ? maskPandocCrossReferenceContexts(source.content, references) : "";
+      const scan = {
+        occurrences: scanPandocCrossReferenceOccurrences(source.content, masked),
+        parsed: references ? parsePandocCitationDocument(source.content, masked) : { occurrences: [], clusters: [] },
+      };
+      cache.set(source.path, { content: source.content, referenceKeys, scan });
+      return scan;
+    },
+    forget(path: string) {
+      for (const candidate of cache.keys()) {
+        if (candidate === path || candidate.startsWith(`${path}/`)) cache.delete(candidate);
+      }
+      for (const candidate of keys.keys()) {
+        if (candidate === path || candidate.startsWith(`${path}/`)) keys.delete(candidate);
+      }
+    },
+    clear() { cache.clear(); keys.clear(); },
+  };
 }
 
 async function loadBibliographyStatesForSources(
@@ -68,7 +115,7 @@ async function loadBibliographyStatesForSources(
 
   const candidates = sources.map((source) => {
     const file = app.vault.getAbstractFileByPath(source.path);
-    const definite = parsePandocCitationDocument(source.content, source.masked).occurrences.some((occ) =>
+    const definite = source.parsed.occurrences.some((occ) =>
       (!source.includedRanges || source.includedRanges.some((range) => range.start <= occ.from && range.end >= occ.to))
       && occ.cluster.items.some(({ id }) => !targetIds.has(id.replace(/^(fig|sec):/i, (prefix) => prefix.toLowerCase()))),
     );
@@ -153,16 +200,17 @@ export async function compositionCrossReferencePlan(
   if (!sources.length) return { replacements: [], diagnostics: [], hasNumberedFigures: false };
   const projectSettings = crossReferenceProjectSettings(app, settings, scope.projectRoot);
   const store = await loadCrossReferenceStore(app, projectSettings);
+  const hasNative = store.occurrences.length > 0;
   const hasPandoc = sources.some((source) => hasPandocCrossReferenceSyntax(source.content));
   const hasLocalImages = options.targetScope && sources.some((source) => source.content.includes("!["));
-  if (!store.occurrences.length && !hasPandoc && !hasLocalImages) {
+  if (!hasNative && !hasPandoc && !hasLocalImages) {
     return { replacements: [], diagnostics: [], hasNumberedFigures: false };
   }
   const snapshots = new Map(sources.map((source, index) => [source.path, { ...source, index }]));
   const contents = new Map<string, Promise<string>>();
   const read = (file: TFile): Promise<string> => {
     const source = snapshots.get(file.path);
-    if (source) return Promise.resolve(source.content);
+    if (source && !options.readLatestTarget?.(file.path)) return Promise.resolve(source.content);
     let content = contents.get(file.path);
     if (!content) { content = readContent(file); contents.set(file.path, content); }
     return content;
@@ -190,17 +238,36 @@ export async function compositionCrossReferencePlan(
   }
 
   let nativeReplacements: CrossReferenceReplacement[] = [];
-  if (store.occurrences.length) {
+  const nativeTargets = new Map<CrossReferenceReplacement, NumberedCrossReferenceTarget>();
+  if (hasNative) {
+    const nativeContext = options.nativeTargetScope
+      ? createCrossReferenceContext(options.nativeTargetScope, await detectCrossReferenceTargetsForScope(
+        app, projectSettings, options.nativeTargetScope, read, detect,
+      ))
+      : context;
     const global = await resolveCrossReferenceStore(app, store, read, detect);
+    const targets = new Map([...global.targets].map(([id, target]) => [id, contextualizeCrossReferenceTarget(target, nativeContext)]));
     nativeReplacements = crossReferenceReplacements(store, {
-      context,
-      targets: new Map([...global.targets].map(([id, target]) => [id, contextualizeCrossReferenceTarget(target, context)])),
+      context: nativeContext,
+      targets,
       occurrences: global.occurrences,
     }, locale).filter((replacement) => included(replacement.sourceFile, replacement.from, replacement.to));
+    if (options.interactive) {
+      const entries = new Map(nativeReplacements.map((replacement) => [
+        JSON.stringify([replacement.sourceFile, replacement.from, replacement.to]), replacement,
+      ]));
+      for (const occurrence of store.occurrences) {
+        const attached = global.occurrences.get(occurrence.id);
+        const target = targets.get(occurrence.targetId);
+        if (attached?.status !== "attached" || target?.status !== "resolved") continue;
+        const replacement = entries.get(JSON.stringify([occurrence.sourceFile, attached.range.start, attached.range.end]));
+        if (replacement) nativeTargets.set(replacement, target);
+      }
+    }
   }
 
   if (!hasPandoc && !context.targets.some(({ detectedTarget }) => detectedTarget.externalId)) {
-    return { replacements: nativeReplacements, diagnostics: [], hasNumberedFigures: false };
+    return { replacements: nativeReplacements, diagnostics: [], hasNumberedFigures: false, ...(options.interactive ? { nativeTargets } : {}) };
   }
 
   // Only scan the wider project scope when an occurrence cannot be matched in-scope
@@ -208,12 +275,12 @@ export async function compositionCrossReferencePlan(
   const effectiveScope = targetScope ?? scope;
   const inScopeIds = new Set(context.targets.flatMap((entry) => entry.detectedTarget.externalId ? [entry.detectedTarget.externalId] : []));
   const checkReferences = sources.some(({ content }) => /@(?:fig|sec):/i.test(content));
-  const references = checkReferences ? collectMarkdownReferenceKeys(sources.map(({ content }) => content)) : undefined;
+  const scanner = options.scan ?? createCrossReferenceScanSession();
+  const references = checkReferences ? scanner.referenceKeys(sources) : undefined;
+  const referenceKeys = JSON.stringify([...(references ?? [])].sort());
   const scans: ScannedCompositionSource[] = sources.map((source) => {
-    const masked = checkReferences ? maskPandocCrossReferenceContexts(source.content, references) : "";
-    const occurrences = scanPandocCrossReferenceOccurrences(source.content, masked)
-      .filter((occ) => included(source.path, occ.from, occ.to));
-    return { ...source, masked, occurrences };
+    const scan = scanner.scan(source, references, referenceKeys);
+    return { ...source, ...scan, occurrences: scan.occurrences.filter((occ) => included(source.path, occ.from, occ.to)) };
   });
   const needsProjectOutOfScopeCheck = scans.some((source) =>
     source.occurrences.some((occ) => occ.items.some((item) => !inScopeIds.has(item.id))),
@@ -238,7 +305,12 @@ export async function compositionCrossReferencePlan(
     locale,
     projectTargets,
     nativeReplacements,
+    options.interactive ? "interactive" : "composition",
   );
+  if (options.interactive) {
+    return { replacements: nativeReplacements, nativeTargets, diagnostics: pandoc.diagnostics,
+      interactive: pandoc.interactive, hasNumberedFigures: pandoc.hasNumberedFigures };
+  }
 
   const byFile = new Map<string, CrossReferenceReplacement[]>();
   for (const edit of [...nativeReplacements, ...pandoc.replacements]) {

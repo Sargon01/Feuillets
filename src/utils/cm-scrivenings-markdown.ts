@@ -3,7 +3,7 @@ import { StateField } from "@codemirror/state";
 import { parser, Table } from "@lezer/markdown";
 import { parseMarkdownWithBoundedDestinations } from "./markdown-destination-parser.js";
 import { imageLinkpath, parseImageMarkdown } from "../services/image-markdown.js";
-import { buildImageEmbedDom, captionCitations, captionCitationSnapshot, disposeImageEmbedDom, sameCaptionCitations, type RichImageCaption } from "./cm-image-embed-dom.js";
+import { buildImageEmbedDom, captionCitations, captionCitationSnapshot, captionCrossReferences, captionCrossReferenceSnapshot, disposeImageEmbedDom, sameCaptionCitations, sameCaptionCrossReferences, type RichImageCaption } from "./cm-image-embed-dom.js";
 
 const scriveningsMarkdownParser = parser.configure([Table]);
 
@@ -1027,7 +1027,8 @@ class ScriveningsImageWidget extends (ImageWidgetType as { new (): ImageWidgetIn
     return other instanceof ScriveningsImageWidget && other.source === this.source && other.image.from === this.image.from
       && other.image.alt === this.image.alt && other.image.width === this.image.width && other.image.height === this.image.height
       && other.richCaption?.source === this.richCaption?.source && other.richCaption?.sourcePath === this.richCaption?.sourcePath
-      && sameCaptionCitations(other.richCaption?.citations ?? [], this.richCaption?.citations ?? []);
+      && sameCaptionCitations(other.richCaption?.citations ?? [], this.richCaption?.citations ?? [])
+      && sameCaptionCrossReferences(other.richCaption?.crossReferences, this.richCaption?.crossReferences);
   }
 
   destroy(dom: HTMLElement): void { disposeImageEmbedDom(dom); }
@@ -1110,15 +1111,19 @@ function buildDecorationSet(plan: ScriveningsMarkdownDecorationPlan, view: Edito
   }
   for (const image of plan.imageWidgets) {
     if (typeof DecorationTyped.replace !== "function") continue;
-    const context = image.image.alt && captionContext?.(image.from);
+    const context = image.image.kind === "markdown" ? captionContext?.(image.from) : null;
     let richCaption: RichImageCaption | undefined;
-    if (context && image.image.alt) {
+    let to = image.to;
+    if (context) {
       const markdown = view.state.doc.sliceString(image.from, image.to);
-      const source = markdown.includes("\\") ? parseImageMarkdown(markdown, true)?.caption ?? image.image.alt : image.image.alt;
+      const parsed = parseImageMarkdown(markdown, true);
+      const source = parsed?.caption ?? image.image.alt ?? "";
+      to -= parsed?.attributes?.length ?? 0;
       const from = image.from + 2;
-      richCaption = { ...context, source, from, citations: captionCitations(view, from, from + source.length) };
+      richCaption = { ...context, source, from, citations: captionCitations(view, from, from + source.length),
+        crossReferences: captionCrossReferences(view, from, from + source.length) };
     }
-    ranges.push(DecorationTyped.replace({ widget: new ScriveningsImageWidget(image.image, image.source, richCaption) }).range(image.from, image.to));
+    ranges.push(DecorationTyped.replace({ widget: new ScriveningsImageWidget(image.image, image.source, richCaption) }).range(image.from, to));
   }
   return DecorationTyped.set(ranges, true);
 }
@@ -1177,15 +1182,19 @@ export function createScriveningsMarkdownPlugin(boundariesField: unknown, resolv
       decorations: DecorationSet;
 
       private citations: ReturnType<typeof captionCitationSnapshot>;
+      private crossReferences: ReturnType<typeof captionCrossReferenceSnapshot>;
 
       constructor(view: EditorViewInstance) {
         this.citations = captionCitationSnapshot(view);
+        this.crossReferences = captionCrossReferenceSnapshot(view);
         this.decorations = buildDecorationSet(buildPlanFromView(view, boundariesField, resolveImage), view, captionContext);
       }
 
       update(update: ViewUpdateLike) {
         const citations = captionCitationSnapshot(update.view);
-        if (update.docChanged || update.viewportChanged || update.selectionSet || citations !== this.citations) {
+        const crossReferences = captionCrossReferenceSnapshot(update.view);
+        if (update.docChanged || update.viewportChanged || update.selectionSet || citations !== this.citations || crossReferences !== this.crossReferences) {
+          this.crossReferences = crossReferences;
           this.citations = citations;
           this.decorations = buildDecorationSet(buildPlanFromView(update.view, boundariesField, resolveImage), update.view, captionContext);
         }

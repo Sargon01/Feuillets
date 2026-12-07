@@ -1,3 +1,5 @@
+import type { CitationItemInput } from "../api/citation-contract.js";
+import { extractPandocCitekey } from "./pandoc-citation-parser.js";
 /**
  * Pandoc/Zotero citation preview — shared core.
  *
@@ -139,10 +141,10 @@ function formatAuthors(authors: string[]): string {
  * Suffix can include leading comma/space (e.g. ", p. 42") or not (e.g. "p. 42").
  * Pure function: no side effects.
  */
-function formatCitation(entry: PandocCitationEntry, suffix: string = ""): string {
+function formatCitation(entry: PandocCitationEntry, suffix: string = "", suppressAuthor = false): string {
   const authors = formatAuthors(entry.authors);
   const year = entry.year;
-  const text = `${authors}, ${year}`;
+  const text = suppressAuthor ? year : `${authors}, ${year}`;
 
   if (!suffix.trim()) {
     return text;
@@ -154,6 +156,25 @@ function formatCitation(entry: PandocCitationEntry, suffix: string = ""): string
   }
 
   return `${text}${suffix}`;
+}
+
+/** Formats a run already classified by the Crossref planner, preserving source-affix spelling. */
+export function formatLegacyCitationProjection(
+  items: readonly CitationItemInput[], raw: string, entries: ReadonlyMap<string, PandocCitationEntry>,
+): string | null {
+  const group = raw.startsWith("[") && raw.endsWith("]") ? raw.slice(1, -1) : raw;
+  const chunks = group.split(";").map((chunk) => chunk.trim()).filter(Boolean);
+  const formatted: string[] = [];
+  for (const [index, item] of items.entries()) {
+    const entry = entries.get(item.id);
+    const chunk = chunks[index];
+    if (!entry || !chunk) return null;
+    const extracted = extractPandocCitekey(chunk, chunk.indexOf("@"));
+    const suffix = extracted ? chunk.slice(extracted.keyEnd).trim() : item.suffix;
+    const citation = formatCitation(entry, suffix, item.mode === "suppress-author");
+    formatted.push(item.prefix ? `${item.prefix} ${citation}` : citation);
+  }
+  return formatted.length ? `(${formatted.join("; ")})` : null;
 }
 
 /**
@@ -204,6 +225,7 @@ export function formatPandocCitationText(
  */
 export interface PandocCitationSegmentOptions {
   narrative?: boolean;
+  pandocKeys?: boolean;
 }
 
 /**
@@ -232,7 +254,7 @@ export function splitPandocCitationSegments(
   entries: ReadonlyMap<string, PandocCitationEntry>,
   options: PandocCitationSegmentOptions = {}
 ): PandocCitationSegment[] {
-  const bracketSegments = splitBracketPandocCitationSegments(text, entries);
+  const bracketSegments = splitBracketPandocCitationSegments(text, entries, options.pandocKeys);
   if (!options.narrative || entries.size === 0) return bracketSegments;
 
   const result: PandocCitationSegment[] = [];
@@ -241,14 +263,15 @@ export function splitPandocCitationSegments(
       result.push(segment);
       continue;
     }
-    result.push(...splitNarrativeCitationSegments(segment.text, segment.start, entries));
+    result.push(...splitNarrativeCitationSegments(segment.text, segment.start, entries, options.pandocKeys));
   }
   return result;
 }
 
 function splitBracketPandocCitationSegments(
   text: string,
-  entries: ReadonlyMap<string, PandocCitationEntry>
+  entries: ReadonlyMap<string, PandocCitationEntry>,
+  pandocKeys = false,
 ): PandocCitationSegment[] {
   if (!text || entries.size === 0) {
     return text ? [{ kind: "text", text, start: 0, end: text.length }] : [];
@@ -332,7 +355,9 @@ function splitBracketPandocCitationSegments(
       let keyEnd = atIdx + 1;
       while (keyEnd < citation.length && /[a-z0-9_-]/i.test(citation[keyEnd])) keyEnd++;
 
-      const citekey = citation.slice(atIdx + 1, keyEnd);
+      const parsed = pandocKeys ? extractPandocCitekey(citation, atIdx) : null;
+      keyEnd = parsed?.keyEnd ?? keyEnd;
+      const citekey = parsed?.key ?? citation.slice(atIdx + 1, keyEnd);
       const suffix = citation.slice(keyEnd).trim();
 
       // Look up citekey
@@ -445,7 +470,8 @@ function isNarrativeUrlContext(text: string, atIndex: number): boolean {
 function splitNarrativeCitationSegments(
   text: string,
   offset: number,
-  entries: ReadonlyMap<string, PandocCitationEntry>
+  entries: ReadonlyMap<string, PandocCitationEntry>,
+  pandocKeys = false,
 ): PandocCitationSegment[] {
   const segments: PandocCitationSegment[] = [];
   let pending = "";
@@ -486,7 +512,9 @@ function splitNarrativeCitationSegments(
 
     let keyEnd = pos + 1;
     while (keyEnd < text.length && NARRATIVE_CITEKEY_CHAR.test(text[keyEnd])) keyEnd++;
-    const citekey = text.slice(pos + 1, keyEnd);
+    const parsed = pandocKeys ? extractPandocCitekey(text, pos) : null;
+    keyEnd = parsed?.keyEnd ?? keyEnd;
+    const citekey = parsed?.key ?? text.slice(pos + 1, keyEnd);
     const entry = citekey ? entries.get(citekey) : undefined;
 
     if (!entry) {
@@ -704,6 +732,30 @@ function resolveTooltipBounds(citation: HTMLElement, win: Window | null): Floati
  * the citation and its portaled tooltip (see attachCitationTooltipBehavior()'s
  * doc comment), short enough to still feel immediate. */
 export const TOOLTIP_CLOSE_GRACE_MS = 200;
+
+let crossReferenceTooltipId = 0;
+
+/** Shared by Crossref widgets and Markdown caption slots. */
+export function createCrossReferencePreviewElement(
+  owner: Document, text: string, lines?: readonly string[],
+): HTMLElement {
+  const span = createPandocCitationSpan(owner, "feuillets-cross-reference");
+  span.textContent = text;
+  if (lines?.length) {
+    const tooltip = createPandocCitationSpan(owner, `${PANDOC_CITATION_TOOLTIP_CLASS} feuillets-cross-reference-tooltip`);
+    tooltip.setAttribute("role", "tooltip");
+    tooltip.id = `feuillets-cross-reference-tooltip-${++crossReferenceTooltipId}`;
+    lines.forEach((value, index) => {
+      const line = createPandocCitationSpan(owner, `feuillets-pandoc-citation-notice-line${index === 0 ? " is-primary" : ""}`);
+      line.textContent = value;
+      tooltip.appendChild(line);
+    });
+    span.appendChild(tooltip);
+    span.setAttribute("aria-describedby", tooltip.id);
+    attachCitationTooltipBehavior(span, tooltip);
+  }
+  return span;
+}
 
 /**
  * Wires the tooltip's collision-aware positioning and its show/hide

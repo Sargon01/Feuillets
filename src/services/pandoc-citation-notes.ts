@@ -1,3 +1,4 @@
+import type { PandocCitationClaim } from "./cross-reference-pandoc.js";
 import { parseFootnotes } from "../utils/footnotes.js";
 import { maskProtectedContexts, parsePandocCitationDocument, type ParsedPandocCitationDocument } from "./pandoc-citation-parser.js";
 
@@ -37,12 +38,8 @@ function protectedDefinitionOffsets(markdown: string, bodyFrom: number, bodyTo: 
   return offsets;
 }
 
-/** Adds note ownership and reading order while preserving source coordinates. */
-export function buildNoteAwarePandocCitationDocument(markdown: string): {
-  document: ParsedPandocCitationDocument;
-  noteCount: number;
-  notes: readonly CitationNoteContext[];
-} {
+/** Parses source and note topology once, then applies citation ownership to that snapshot. */
+export function prepareNoteAwarePandocCitationDocument(markdown: string) {
   const parsed = parsePandocCitationDocument(markdown);
   const masked = maskProtectedContexts(markdown);
   const { references, definitions } = parseFootnotes(markdown);
@@ -88,19 +85,56 @@ export function buildNoteAwarePandocCitationDocument(markdown: string): {
   // Remove definition indentation only for protection scanning, never for citation coordinates.
   const definitionProtection = new Set(notes.filter((note) => note.kind === "reference")
     .flatMap((note) => [...protectedDefinitionOffsets(markdown, note.bodyFrom, note.bodyTo)]));
-  const ownership = new Map<string, CitationNoteContext>();
-  const occurrences = parsed.occurrences.filter((occurrence) => {
-    if (definitionProtection.has(occurrence.from)) return false;
-    if (invalidInlineRanges.some((range) => occurrence.from >= range.from && occurrence.to <= range.to)) return false;
-    const note = notes.find((context) => occurrence.from >= context.bodyFrom && occurrence.to <= context.bodyTo);
-    if (!note && inDefinition(occurrence.from)) return false;
-    if (note) ownership.set(occurrence.clusterId, note);
-    return true;
-  }).map((occurrence) => {
-    const note = ownership.get(occurrence.clusterId);
-    return note ? { ...occurrence, cluster: { ...occurrence.cluster, noteIndex: note.noteIndex } } : occurrence;
-  });
-  const ordered = [...occurrences].sort((a, b) =>
-    (ownership.get(a.clusterId)?.markerFrom ?? a.from) - (ownership.get(b.clusterId)?.markerFrom ?? b.from) || a.from - b.from);
-  return { document: { occurrences, clusters: ordered.map((occurrence) => occurrence.cluster) }, noteCount: notes.length, notes };
+  return (claims: readonly PandocCitationClaim[] = [], sourceOffset = 0): {
+    document: ParsedPandocCitationDocument;
+    noteCount: number;
+    notes: readonly CitationNoteContext[];
+  } => {
+    let occurrences = parsed.occurrences;
+    if (claims.length) {
+      const ordered = [...claims].sort((a, b) => a.from - b.from);
+      let at = 0;
+      occurrences = occurrences.filter(({ from, to }) => {
+        while (ordered[at]?.to <= from + sourceOffset) at++;
+        return !(ordered[at]?.from < to + sourceOffset);
+      });
+      for (const claim of ordered) {
+        for (const citation of claim.citations) {
+          const from = citation.from - sourceOffset;
+          const to = citation.to - sourceOffset;
+          if (from < 0 || to > markdown.length) continue;
+          const clusterId = `citation:${from}:${to}`;
+          occurrences.push({
+            from, to, clusterId, raw: markdown.slice(from, to), cluster: { id: clusterId, items: citation.items },
+            revealFrom: claim.from - sourceOffset, revealTo: claim.to - sourceOffset,
+          });
+        }
+      }
+      occurrences.sort((a, b) => a.from - b.from);
+    }
+    const ownership = new Map<string, CitationNoteContext>();
+    const visible = occurrences.filter((occurrence) => {
+      if (definitionProtection.has(occurrence.from)) return false;
+      if (invalidInlineRanges.some((range) => occurrence.from >= range.from && occurrence.to <= range.to)) return false;
+      const note = notes.find((context) => occurrence.from >= context.bodyFrom && occurrence.to <= context.bodyTo);
+      if (!note && inDefinition(occurrence.from)) return false;
+      if (note) ownership.set(occurrence.clusterId, note);
+      return true;
+    }).map((occurrence) => {
+      const note = ownership.get(occurrence.clusterId);
+      return note ? { ...occurrence, cluster: { ...occurrence.cluster, noteIndex: note.noteIndex } } : occurrence;
+    });
+    const ordered = [...visible].sort((a, b) =>
+      (ownership.get(a.clusterId)?.markerFrom ?? a.from) - (ownership.get(b.clusterId)?.markerFrom ?? b.from) || a.from - b.from);
+    return { document: { occurrences: visible, clusters: ordered.map((occurrence) => occurrence.cluster) }, noteCount: notes.length, notes };
+  };
+}
+
+/** Adds note ownership and reading order while preserving source coordinates. */
+export function buildNoteAwarePandocCitationDocument(
+  markdown: string,
+  claims?: readonly PandocCitationClaim[],
+  sourceOffset?: number,
+) {
+  return prepareNoteAwarePandocCitationDocument(markdown)(claims, sourceOffset);
 }

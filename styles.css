@@ -12072,6 +12072,10 @@ body.feuillets-text-width
    (PreviewView) ne produit jamais cette classe : il ne transforme les
    citations qu'en texte brut. */
 /* These editor-only marks preserve text metrics and never enter static renders. */
+.feuillets-cross-reference-anchor {
+  visibility: hidden;
+}
+
 .feuillets-cross-reference,
 .feuillets-cross-reference-source {
   background-image: radial-gradient(circle at 0.5px 0.5px, var(--text-faint) 0.5px, transparent 0.5px);

@@ -14,14 +14,17 @@
  */
 
 import type { CitationClusterInput } from "../api/citation-contract.js";
-import { buildNoteAwarePandocCitationDocument } from "./pandoc-citation-notes.js";
-import type { ScriveningsDocument } from "./scrivenings-document.js";
+import { prepareNoteAwarePandocCitationDocument } from "./pandoc-citation-notes.js";
+import type { PandocCitationClaim } from "./cross-reference-pandoc.js";
+import type { ScriveningsDocument, ScriveningsSegment } from "./scrivenings-document.js";
 
 export interface ScriveningsCslOccurrence {
   readonly clusterId: string;
   readonly from: number;
   readonly to: number;
   readonly raw: string;
+  readonly revealFrom?: number;
+  readonly revealTo?: number;
   readonly cluster: CitationClusterInput;
   readonly segmentPath: string;
   readonly segmentIndex: number;
@@ -43,8 +46,27 @@ export interface ScriveningsCslDocument {
  * Offsets are rebased into composite document coordinates, and cluster IDs are
  * deterministically generated from global offsets.
  */
+export function createScriveningsCitationParseSession() {
+  const segments = new Map<string, {
+    body: string; frontmatter: string; claims?: readonly PandocCitationClaim[];
+    project: ReturnType<typeof prepareNoteAwarePandocCitationDocument>;
+    parsed: ReturnType<ReturnType<typeof prepareNoteAwarePandocCitationDocument>>;
+  }>();
+  return (segment: ScriveningsSegment, claims?: readonly PandocCitationClaim[]) => {
+    const cached = segments.get(segment.path);
+    const unchanged = cached?.body === segment.body && cached.frontmatter === segment.frontmatter;
+    if (unchanged && cached.claims === claims) return cached.parsed;
+    const project = unchanged ? cached.project : prepareNoteAwarePandocCitationDocument(segment.body);
+    const parsed = project(claims, segment.frontmatter.length);
+    segments.set(segment.path, { body: segment.body, frontmatter: segment.frontmatter, claims, project, parsed });
+    return parsed;
+  };
+}
+
 export function buildScriveningsCslDocument(
-  doc: ScriveningsDocument
+  doc: ScriveningsDocument,
+  claimsFor?: (segment: ScriveningsSegment) => readonly PandocCitationClaim[] | undefined,
+  parse = createScriveningsCitationParseSession(),
 ): ScriveningsCslDocument {
   const occurrences: ScriveningsCslOccurrence[] = [];
   const segmentOccurrences: ScriveningsCslOccurrence[][] = [];
@@ -54,7 +76,7 @@ export function buildScriveningsCslDocument(
   for (let segmentIndex = 0; segmentIndex < doc.segments.length; segmentIndex++) {
     const segment = doc.segments[segmentIndex];
     const segmentList: ScriveningsCslOccurrence[] = [];
-    const noteAware = buildNoteAwarePandocCitationDocument(segment.body);
+    const noteAware = parse(segment, claimsFor?.(segment));
     const parsed = noteAware.document;
 
     for (const localOccurrence of parsed.occurrences) {
@@ -82,6 +104,8 @@ export function buildScriveningsCslDocument(
         from: globalFrom,
         to: globalTo,
         raw: localOccurrence.raw,
+        ...(localOccurrence.revealFrom === undefined ? {} : { revealFrom: segment.from + localOccurrence.revealFrom }),
+        ...(localOccurrence.revealTo === undefined ? {} : { revealTo: segment.from + localOccurrence.revealTo }),
         cluster,
         segmentPath: segment.path,
         segmentIndex,

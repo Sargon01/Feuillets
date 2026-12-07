@@ -1,4 +1,6 @@
-import { isCaptionedImageLine, publishCaptionCitations, type CaptionCitation } from "./cm-image-embed-dom.js";
+import { editorCrossReferenceClaims, editorCrossReferencePending } from "./cm-cross-reference-plan.js";
+import type { PandocCitationClaim } from "../services/cross-reference-pandoc.js";
+import { editorImageCaptionOwns, publishCaptionCitations, type CaptionCitation } from "./cm-image-embed-dom.js";
 import { Decoration, ViewPlugin } from "@codemirror/view";
 import { normalizePath, TFolder, type App, type TFile } from "obsidian";
 import {
@@ -26,6 +28,7 @@ import type {
 } from "../services/csl-citation-host.js";
 import {
   buildScriveningsCslDocument,
+  createScriveningsCitationParseSession,
   type ScriveningsCslDocument,
 } from "../services/scrivenings-csl-document.js";
 import { resolveScriveningsCslResources } from "../services/scrivenings-csl-resources.js";
@@ -130,19 +133,21 @@ function buildScriveningsCitationDecorations(
   boundariesField: unknown,
   app: App,
   getSettings: () => FeuilletsSettings,
-  files: readonly TFile[]
+  files: readonly TFile[],
+  doc: ScriveningsDocument | null,
 ): BuildResult {
   const none = { decorations: DecorationTyped?.none ?? [], bibliographyPaths: new Set<string>() };
   if (typeof DecorationTyped?.set !== "function" || !view.visibleRanges || !view.state?.doc) return none;
 
   const boundaries = view.state.field<number[]>(boundariesField, false) ?? [];
   const ranges = scriveningsSegmentRanges(boundaries, view.state.doc.length);
-  const visibleSegments = segmentsInVisibleRanges(ranges, files, view.visibleRanges);
+  const visibleSegments = segmentsInVisibleRanges(ranges, files, view.viewport ? [view.viewport] : view.visibleRanges);
   if (visibleSegments.length === 0) return none;
 
   const settings = getSettings();
   const bibliographyPaths = new Set<string>();
   const decos: DecorationRange[] = [];
+  const captions: CaptionCitation[] = [];
 
   for (const { range, file } of visibleSegments) {
     const { style, bibliographyPath } = resolvePandocCitationPreviewForFile(app, settings, file);
@@ -153,6 +158,8 @@ function buildScriveningsCitationDecorations(
     if (!catalog) continue;
 
     const segmentText = view.state.doc.sliceString(range.from, range.to);
+    const frontmatter = doc?.segments.find((segment) => segment.path === file.path)?.frontmatter ?? "";
+    const claims = editorCrossReferenceClaims(view, file.path, frontmatter + segmentText);
     const codeRanges = compositeScriveningsFormatting(range, segmentText).codeRanges;
     const isProtected = (from: number, to: number): boolean =>
       codeRanges.some((code) => from < code.to && to > code.from);
@@ -160,11 +167,12 @@ function buildScriveningsCitationDecorations(
     let pos = range.from;
     while (pos <= range.to) {
       const line = view.state.doc.lineAt(pos);
-      appendLineDecorations(line, view.state, catalog, decos, isProtected);
+      appendLineDecorations(line, view.state, catalog, decos, isProtected, claims, range.from - frontmatter.length, captions);
       pos = line.to + 1;
     }
   }
 
+  publishCaptionCitations(view, captions);
   return { decorations: DecorationTyped.set(decos, true), bibliographyPaths };
 }
 
@@ -183,6 +191,14 @@ function citationClustersSemanticKey(clusters: readonly CitationClusterInput[]):
       "]"
     )
     .join(";");
+}
+
+function sameCitationProjection(a: ScriveningsCslDocument, b: ScriveningsCslDocument): boolean {
+  return a === b || (
+    areCitationSequencesSemanticallyEqual(a.clusters, b.clusters)
+    && a.occurrences.length === b.occurrences.length
+    && a.occurrences.every((occurrence, index) => occurrence.clusterId === b.occurrences[index].clusterId)
+  );
 }
 
 export function createScriveningsCitationExtension(
@@ -204,8 +220,13 @@ export function createScriveningsCitationExtension(
       private readonly viewSeq = nextScriveningsViewSeq++;
       private currentDocumentId: string | null = null;
       private readySnapshot: CslHostReadySnapshot | null = null;
-      private readyCslDoc: ScriveningsCslDocument | null = null;
-      private lastDocText: string | null = null;
+      private liveSnapshot: { doc: EditorDocLike; boundaries: readonly number[]; document: ScriveningsDocument } | null = null;
+      private readonly parseSegment = createScriveningsCitationParseSession();
+      private projection: {
+        live: ScriveningsDocument;
+        claims: ReadonlyMap<string, readonly PandocCitationClaim[] | undefined>;
+        csl: ScriveningsCslDocument;
+      } | null = null;
       private lastRequestedSemanticSignature: string | null = null;
       private requestGeneration = 0;
       private debounceTimer: number | null = null;
@@ -213,11 +234,11 @@ export function createScriveningsCitationExtension(
       private destroyed = false;
       private liveDocumentWasReady = false;
       private initialRenderRequested = false;
+      private waitingForCrossReferences = false;
 
       constructor(view: EditorViewInstance) {
         this.view = view;
         this.decorations = DecorationTyped?.none ?? [];
-        this.lastDocText = view.state?.doc ? view.state.doc.sliceString(0, view.state.doc.length) : null;
         this.initCslSession();
         this.rebuild();
       }
@@ -240,6 +261,7 @@ export function createScriveningsCitationExtension(
 
       update(update: ViewUpdateLike): void {
         this.view = update.view;
+        if (update.docChanged) this.liveSnapshot = null;
         const isCsl = this.isCslModeActive();
 
         if (isCsl) {
@@ -249,7 +271,6 @@ export function createScriveningsCitationExtension(
             this.liveDocumentWasReady = false;
             if (this.readySnapshot !== null || this.decorations !== DecorationTyped.none) {
               this.readySnapshot = null;
-              this.readyCslDoc = null;
               this.lastRequestedSemanticSignature = null;
               this.decorations = DecorationTyped.none;
             }
@@ -265,44 +286,27 @@ export function createScriveningsCitationExtension(
               if (!this.currentDocumentId && cslContext) {
                 this.currentDocumentId = `scrivenings:${this.viewSeq}:${normalizePath(cslContext.projectRoot.path)}`;
               }
-              const currentDocText = this.view.state?.doc
-                ? this.view.state.doc.sliceString(0, this.view.state.doc.length)
-                : "";
-              this.lastDocText = currentDocText;
               this.scheduleCslRender(0);
               this.rebuild();
               return;
             }
           }
 
-          const currentDocText = this.view.state?.doc
-            ? this.view.state.doc.sliceString(0, this.view.state.doc.length)
-            : "";
-          const docTextChanged =
-            update.docChanged === true ||
-            (this.lastDocText !== null && currentDocText !== this.lastDocText);
-
-          if (docTextChanged) {
-            this.lastDocText = currentDocText;
-            const cslDoc = buildScriveningsCslDocument(liveDoc);
-
-            const canReuseSnapshot =
-              this.readySnapshot !== null &&
-              this.readyCslDoc !== null &&
-              areCitationSequencesSemanticallyEqual(
-                cslDoc.clusters,
-                this.readySnapshot.parsedDocument.clusters
-              );
+          const previous = this.projection?.csl;
+          const cslDoc = this.getProjection(liveDoc);
+          const crossReferencesReady = this.waitingForCrossReferences && !editorCrossReferencePending(this.view);
+          if (!previous || !sameCitationProjection(previous, cslDoc) || update.docChanged || crossReferencesReady) {
+            const canReuseSnapshot = this.readySnapshot !== null
+              && areCitationSequencesSemanticallyEqual(cslDoc.clusters, this.readySnapshot.parsedDocument.clusters);
 
             if (canReuseSnapshot) {
+              this.waitingForCrossReferences = false;
+              this.requestGeneration++;
               if (this.debounceTimer !== null) {
                 window.clearTimeout(this.debounceTimer);
                 this.debounceTimer = null;
               }
             } else {
-              this.readySnapshot = null;
-              this.readyCslDoc = null;
-              this.decorations = DecorationTyped.none;
               this.scheduleCslRender(150);
             }
           }
@@ -348,7 +352,6 @@ export function createScriveningsCitationExtension(
           (this.currentDocumentId !== null && invalidation.documentIds.has(this.currentDocumentId));
         if (isAffected) {
           this.readySnapshot = null;
-          this.readyCslDoc = null;
           this.lastRequestedSemanticSignature = null;
           this.decorations = DecorationTyped.none;
           this.scheduleCslRender(0);
@@ -373,11 +376,12 @@ export function createScriveningsCitationExtension(
           this.currentDocumentId = null;
         }
         this.readySnapshot = null;
-        this.readyCslDoc = null;
         this.lastRequestedSemanticSignature = null;
-        this.lastDocText = null;
+        this.liveSnapshot = null;
+        this.projection = null;
         this.liveDocumentWasReady = false;
         this.initialRenderRequested = false;
+        this.waitingForCrossReferences = false;
       }
 
       private getLiveDocument(): ScriveningsDocument | null {
@@ -385,6 +389,8 @@ export function createScriveningsCitationExtension(
         const mountedDoc = cslContext.document;
         const N = mountedDoc.segments.length;
         const boundaries = this.view.state.field<number[]>(boundariesField, false) ?? [];
+        const doc = this.view.state.doc;
+        if (this.liveSnapshot?.doc === doc && this.liveSnapshot.boundaries === boundaries) return this.liveSnapshot.document;
         const ranges = scriveningsSegmentRanges(boundaries, this.view.state.doc.length);
         if (ranges.length !== N) {
           return null;
@@ -404,14 +410,26 @@ export function createScriveningsCitationExtension(
           });
         }
 
-        return {
-          text: this.view.state.doc.sliceString(0, this.view.state.doc.length),
-          segments: liveSegments,
-        };
+        const document = { text: doc.sliceString(0, doc.length), segments: liveSegments };
+        this.liveSnapshot = { doc, boundaries, document };
+        return document;
+      }
+
+      private getProjection(live: ScriveningsDocument): ScriveningsCslDocument {
+        const claims = new Map(live.segments.map((segment) => [
+          segment.path, editorCrossReferenceClaims(this.view, segment.path, segment.frontmatter + segment.body),
+        ]));
+        if (this.projection?.live === live && [...claims].every(([path, value]) => this.projection?.claims.get(path) === value)) {
+          return this.projection.csl;
+        }
+        const csl = buildScriveningsCslDocument(live, (segment) => claims.get(segment.path), this.parseSegment);
+        this.projection = { live, claims, csl };
+        return csl;
       }
 
       private scheduleCslRender(delayMs: number): void {
         if (this.destroyed) return;
+        const generation = ++this.requestGeneration;
         if (this.debounceTimer !== null) {
           window.clearTimeout(this.debounceTimer);
           this.debounceTimer = null;
@@ -439,7 +457,9 @@ export function createScriveningsCitationExtension(
             return;
           }
 
-          const cslDoc = buildScriveningsCslDocument(liveDoc);
+          const cslDoc = this.getProjection(liveDoc);
+          this.waitingForCrossReferences = editorCrossReferencePending(this.view);
+          if (this.waitingForCrossReferences) return;
 
           if (cslDoc.occurrences.length === 0) {
             if (this.currentDocumentId) {
@@ -448,7 +468,6 @@ export function createScriveningsCitationExtension(
             const hadDecorations =
               this.readySnapshot !== null || this.decorations !== DecorationTyped.none;
             this.readySnapshot = null;
-            this.readyCslDoc = null;
             this.lastRequestedSemanticSignature = null;
             this.decorations = DecorationTyped.none;
             if (hadDecorations) {
@@ -483,7 +502,14 @@ export function createScriveningsCitationExtension(
           const documentId = this.currentDocumentId;
           if (!documentId) return;
 
-          const generation = ++this.requestGeneration;
+          const doc = this.view.state.doc;
+          const isCurrent = () => {
+            if (this.destroyed || generation !== this.requestGeneration || this.currentDocumentId !== documentId || this.view.state.doc !== doc) return false;
+            const currentLive = this.getLiveDocument();
+            if (!currentLive) return false;
+            const current = this.getProjection(currentLive);
+            return sameCitationProjection(current, cslDoc);
+          };
           this.lastRequestedSemanticSignature = signature;
 
           let snapshot: CslHostSnapshot;
@@ -496,24 +522,11 @@ export function createScriveningsCitationExtension(
               { includeBibliography: false }
             );
           } catch {
-            if (
-              this.destroyed ||
-              generation !== this.requestGeneration ||
-              this.currentDocumentId !== documentId
-            ) {
-              return;
-            }
-            this.failClosed();
+            if (isCurrent()) this.failClosed();
             return;
           }
 
-          if (
-            this.destroyed ||
-            generation !== this.requestGeneration ||
-            this.currentDocumentId !== documentId
-          ) {
-            return;
-          }
+          if (!isCurrent()) return;
 
           if (snapshot.status === "ready") {
             if (!isUsableCslSnapshot(snapshot, cslDoc.clusters)) {
@@ -521,12 +534,7 @@ export function createScriveningsCitationExtension(
               return;
             }
 
-            const currentLive = this.getLiveDocument();
-            if (!currentLive) {
-              this.failClosed();
-              return;
-            }
-            const currentCsl = buildScriveningsCslDocument(currentLive);
+            const currentCsl = cslDoc;
             const isSemanticallyEqual = areCitationSequencesSemanticallyEqual(
               currentCsl.clusters,
               snapshot.parsedDocument.clusters
@@ -534,7 +542,6 @@ export function createScriveningsCitationExtension(
 
             if (isSemanticallyEqual) {
               this.readySnapshot = snapshot;
-              this.readyCslDoc = currentCsl;
               this.decorations = this.buildCslDecorations();
               try {
                 this.view.dispatch({});
@@ -560,7 +567,6 @@ export function createScriveningsCitationExtension(
         const hadDecorations =
           this.readySnapshot !== null || this.decorations !== DecorationTyped.none;
         this.readySnapshot = null;
-        this.readyCslDoc = null;
         this.lastRequestedSemanticSignature = null;
         this.decorations = DecorationTyped.none;
         if (hadDecorations) {
@@ -582,14 +588,14 @@ export function createScriveningsCitationExtension(
           return this.clearCaptionCitations(DecorationTyped?.none ?? []);
         }
 
-        if (!this.readySnapshot || !this.readyCslDoc) {
+        if (!this.readySnapshot) {
           return this.clearCaptionCitations(DecorationTyped.none);
         }
 
         const liveDoc = this.getLiveDocument();
         if (!liveDoc) return this.clearCaptionCitations(DecorationTyped.none);
 
-        const currentCslDoc = buildScriveningsCslDocument(liveDoc);
+        const currentCslDoc = this.getProjection(liveDoc);
         if (!areCitationSequencesSemanticallyEqual(currentCslDoc.clusters, this.readySnapshot.parsedDocument.clusters)) {
           return this.clearCaptionCitations(DecorationTyped.none);
         }
@@ -626,9 +632,9 @@ export function createScriveningsCitationExtension(
           const oldCitation = oldClusterId ? citationByClusterId.get(oldClusterId) : undefined;
           if (!oldCitation) continue;
           captions.push({ from: occ.from, to: occ.to, citation: oldCitation });
-          if (!isVisible || selectionOverlaps(selection, occ.from, occ.to)) continue;
+          if (!isVisible || selectionOverlaps(selection, occ.revealFrom ?? occ.from, occ.revealTo ?? occ.to)) continue;
           const line = this.view.state.doc.lineAt(occ.from);
-          if (selectionOverlaps(selection, line.from, line.to) && isCaptionedImageLine(line.text)) continue;
+          if (editorImageCaptionOwns(line, occ.from, occ.to) || occ.to > line.to) continue;
 
           const projectedCitation: RenderedCitation =
             oldCitation.clusterId === occ.clusterId
@@ -675,9 +681,9 @@ export function createScriveningsCitationExtension(
           return;
         }
 
-        this.cleanupCslSession();
-
-        const result = buildScriveningsCitationDecorations(this.view, boundariesField, app, getSettings, files);
+        if (this.currentDocumentId) this.cleanupCslSession();
+        publishCaptionCitations(this.view, []);
+        const result = buildScriveningsCitationDecorations(this.view, boundariesField, app, getSettings, files, this.getLiveDocument());
         this.decorations = result.decorations;
 
         for (const path of this.registeredPaths) {

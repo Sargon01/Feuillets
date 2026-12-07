@@ -1,8 +1,9 @@
-import { Component, type App } from "obsidian";
+import { Component, editorInfoField, type App } from "obsidian";
 import type { RenderedCitation } from "../api/citation-engine.js";
 import { createScopedElement, renderCitationNodes } from "../services/citation-render-nodes.js";
+import { createCrossReferencePreviewElement, disposePandocCitationElement } from "../services/pandoc-citation-preview.js";
 import { renderImageCaptions } from "../services/image-caption-render.js";
-import { parseImageMarkdown } from "../services/image-markdown.js";
+import { parseImageMarkdown, unescapeImageCaption } from "../services/image-markdown.js";
 import { applyCompileTransforms } from "./compile-text.js";
 
 /**
@@ -47,9 +48,9 @@ export function buildImageEmbedDom(input: ImageEmbedDomInput): HTMLElement {
   if (input.width !== undefined) element.width = input.width;
   if (input.height !== undefined) element.height = input.height;
   root.appendChild(element);
-  if (input.caption?.trim()) {
+  if (input.caption?.trim() || input.richCaption?.crossReferences?.length) {
     const caption = createSpan({ cls: "cm-scrivenings-image-caption" });
-    caption.setText(input.caption);
+    caption.setText(input.caption ?? "");
     root.appendChild(caption);
     if (input.richCaption) renderEditorCaption(root, caption, input.richCaption, input.onLoad);
   }
@@ -57,17 +58,29 @@ export function buildImageEmbedDom(input: ImageEmbedDomInput): HTMLElement {
 }
 
 export function isCaptionedImageLine(text: string): boolean {
-  return text.trimStart().startsWith("![") && Boolean(parseImageMarkdown(text)?.caption);
+  if (!text.trimStart().startsWith("![")) return false;
+  const image = parseImageMarkdown(text);
+  return image?.syntax === "markdown" && (Boolean(image.caption) || /(?:^|[\s{])#fig:/i.test(image.attributes ?? ""));
+}
+
+export function editorImageCaptionOwns(line: { text: string; from: number }, from: number, to: number): boolean {
+  const trimmed = line.text.trimStart();
+  if (!trimmed.startsWith("![")) return false;
+  const image = parseImageMarkdown(trimmed, true);
+  if (image?.syntax !== "markdown") return false;
+  const start = line.from + line.text.length - trimmed.length + 2;
+  return from >= start && to <= start + (image.caption?.length ?? 0);
 }
 
 export interface CaptionCitation {
   from: number;
   to: number;
-  citation: RenderedCitation;
+  citation: RenderedCitation | { text: string };
 }
 
 interface CaptionCitationEntry {
   readonly doc: unknown;
+  readonly file: unknown;
   readonly citations: readonly CaptionCitation[];
 }
 
@@ -81,20 +94,28 @@ function viewDocument(view: object): unknown {
   return (view as { state?: { doc?: unknown } }).state?.doc;
 }
 
+function viewFile(view: object): unknown {
+  const file = (view as { state?: { field?(field: unknown, required: boolean): { file?: { path: string } } | undefined } })
+    .state?.field?.(editorInfoField, false)?.file;
+  return file?.path;
+}
+
 export function sameCaptionCitations(a: readonly CaptionCitation[], b: readonly CaptionCitation[]): boolean {
-  return a.length === b.length && a.every((x, i) => x.from === b[i].from && x.to === b[i].to && x.citation === b[i].citation);
+  return a.length === b.length && a.every((x, i) => x.from === b[i].from && x.to === b[i].to && (x.citation === b[i].citation
+    || "text" in x.citation && "text" in b[i].citation && x.citation.text === b[i].citation.text));
 }
 
 /** The document's citation extension publishes the same results it decorates,
  * bound to the exact document snapshot whose source offsets they reference. */
 export function publishCaptionCitations(view: object, citations: readonly CaptionCitation[]): void {
   const doc = viewDocument(view);
+  const file = viewFile(view);
   const current = citationsByView.get(view);
   if (current && sameCaptionCitations(current.citations, citations)) {
-    if (current.doc !== doc) citationsByView.set(view, { doc, citations: current.citations });
+    if (current.doc !== doc || current.file !== file) citationsByView.set(view, { doc, file, citations: current.citations });
     return;
   }
-  citationsByView.set(view, { doc, citations: citations.length ? citations : noCitations });
+  citationsByView.set(view, { doc, file, citations: citations.length ? citations : noCitations });
 }
 
 export function registerCaptionCitationSync(view: object, sync: CaptionCitationSyncer): void {
@@ -115,11 +136,43 @@ export function captionCitationSnapshot(view: object): readonly CaptionCitation[
   const entry = citationsByView.get(view);
   if (!entry) return noCitations;
   const doc = viewDocument(view);
-  return doc === undefined || entry.doc === doc ? entry.citations : noCitations;
+  return (doc === undefined || entry.doc === doc) && entry.file === viewFile(view) ? entry.citations : noCitations;
 }
 
 export function captionCitations(view: object, from: number, to: number): readonly CaptionCitation[] {
   return captionCitationSnapshot(view).filter((entry) => entry.from >= from && entry.to <= to).sort((a, b) => a.from - b.from);
+}
+
+export interface CaptionCrossReference {
+  from: number;
+  to: number;
+  text: string;
+  tooltip?: readonly string[];
+}
+
+const noCrossReferences: readonly CaptionCrossReference[] = [];
+const crossReferencesByView = new WeakMap<object, { doc: unknown; file: unknown; edits: readonly CaptionCrossReference[] }>();
+
+export function sameCaptionCrossReferences(a = noCrossReferences, b = noCrossReferences): boolean {
+  return a.length === b.length && a.every((edit, index) => {
+    const other = b[index];
+    return edit.from === other.from && edit.to === other.to && edit.text === other.text
+      && (edit.tooltip ?? []).join("\n") === (other.tooltip ?? []).join("\n");
+  });
+}
+
+export function publishCaptionCrossReferences(view: object, edits: readonly CaptionCrossReference[]): void {
+  if (edits.length) crossReferencesByView.set(view, { doc: viewDocument(view), file: viewFile(view), edits });
+  else crossReferencesByView.delete(view);
+}
+
+export function captionCrossReferenceSnapshot(view: object): readonly CaptionCrossReference[] {
+  const snapshot = crossReferencesByView.get(view);
+  return snapshot && snapshot.doc === viewDocument(view) && snapshot.file === viewFile(view) ? snapshot.edits : noCrossReferences;
+}
+
+export function captionCrossReferences(view: object, from: number, to: number): readonly CaptionCrossReference[] {
+  return captionCrossReferenceSnapshot(view).filter((edit) => from <= edit.from && edit.to <= to);
 }
 
 export interface RichImageCaption {
@@ -128,6 +181,7 @@ export interface RichImageCaption {
   source: string;
   from: number;
   citations: readonly CaptionCitation[];
+  crossReferences?: readonly CaptionCrossReference[];
 }
 
 const captionComponents = new WeakMap<HTMLElement, Component>();
@@ -136,19 +190,32 @@ export function disposeImageEmbedDom(root: HTMLElement): void {
   const component = captionComponents.get(root);
   captionComponents.delete(root);
   component?.unload();
+  root.querySelectorAll?.<HTMLElement>(".feuillets-cross-reference").forEach(disposePandocCitationElement);
 }
 
 function renderEditorCaption(root: HTMLElement, caption: HTMLElement, input: RichImageCaption, onLoad?: () => void): void {
-  if (!input.citations.length && !/[*_`$\\&]/.test(input.source)) return;
+  if (!input.citations.length && !input.crossReferences?.length && !/[*_`$\\&]/.test(input.source)) return;
   let prefix = "FEUILLETSCITE";
   while (input.source.includes(prefix)) prefix += "X";
+  const edits = [...input.citations, ...(input.crossReferences ?? [])].sort((a, b) => a.from - b.from || a.to - b.to);
   const parts: string[] = [];
+  const fallback: string[] = [];
   let from = 0;
-  input.citations.forEach((entry, i) => {
-    parts.push(input.source.slice(from, entry.from - input.from), `${prefix}${i}SLOT`);
+  edits.forEach((entry, i) => {
+    const unchanged = input.source.slice(from, entry.from - input.from);
+    parts.push(unchanged, `${prefix}${i}SLOT`);
+    const text = "citation" in entry
+      ? "plainText" in entry.citation ? entry.citation.plainText : entry.citation.text
+      : entry.text;
+    fallback.push(unescapeImageCaption(unchanged), text);
     from = entry.to - input.from;
   });
-  parts.push(input.source.slice(from));
+  const tail = input.source.slice(from);
+  parts.push(tail);
+  if (edits.length) {
+    fallback.push(unescapeImageCaption(tail));
+    caption.setText(fallback.join(""));
+  }
   const source = applyCompileTransforms(parts.join(""), "", false);
   const component = new Component();
   captionComponents.set(root, component);
@@ -167,13 +234,18 @@ function renderEditorCaption(root: HTMLElement, caption: HTMLElement, input: Ric
       const replacement: (Node | string)[] = [];
       let offset = 0;
       for (const match of node.data.matchAll(slots)) {
-        const entry = input.citations[Number(match[1])];
+        const entry = edits[Number(match[1])];
         if (!entry || match.index === undefined) continue;
         replacement.push(node.data.slice(offset, match.index));
-        const citation = createScopedElement(doc, "span");
-        citation.className = "feuillets-csl-citation";
-        renderCitationNodes(entry.citation.content, citation, doc);
-        replacement.push(citation);
+        if ("citation" in entry) {
+          const span = createScopedElement(doc, "span");
+          span.className = "feuillets-csl-citation";
+          if ("content" in entry.citation) renderCitationNodes(entry.citation.content, span, doc);
+          else span.textContent = entry.citation.text;
+          replacement.push(span);
+        } else {
+          replacement.push(createCrossReferencePreviewElement(doc, entry.text, entry.tooltip));
+        }
         offset = match.index + match[0].length;
       }
       if (!offset) continue;

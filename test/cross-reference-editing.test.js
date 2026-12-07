@@ -885,15 +885,16 @@ test("XRef command: switching to Reading while the picker is open prevents inser
 });
 
 function fakeRenderView(state, text, file = state.ref) {
-  let source = text; let live = true; let ranges = [{ from: 0, to: 0 }];
+  const snapshot = (source) => ({ length: source.length, toString: () => source });
+  let doc = snapshot(text); let live = true; let ranges = [{ from: 0, to: 0 }];
   const view = {
     state: {
-      get doc() { return { length: source.length, toString: () => source }; },
+      get doc() { return doc; },
       get selection() { return { ranges }; },
       field(field) { return field === editorInfoField ? { file } : field === editorLivePreviewField ? live : undefined; },
     }, dom: {}, effects: [],
     dispatch(spec) { this.effects.push(spec.effects); },
-    source(value) { source = value; }, live(value) { live = value; }, selection(value) { ranges = value; },
+    source(value) { doc = snapshot(value); }, live(value) { live = value; }, selection(value) { ranges = value; },
   };
   return view;
 }
@@ -1286,4 +1287,52 @@ test("XRef command: the Continu target picker reads external changes to clean se
   FeuilletsPlugin.prototype.registerCrossReferenceCommand.call(plugin);
   assert.equal(commands[0].checkCallback(false), true);
   assert.equal(await done.promise, state.b.content);
+});
+
+test("C2 rejects a late Crossref failure after editing and restoring the previous snapshot", async (t) => {
+  const state = await fixture();
+  const original = "Voir @fig:original.";
+  state.b.content = "![Carte originale](b.png){#fig:original}";
+  const entered = deferred();
+  const release = deferred();
+  const [, Plugin] = createCrossReferenceExtension(state.app, () => state.settings, (file) => file === state.a && delayed
+    ? (entered.resolve(), release.promise) : Promise.resolve(file.content));
+  let delayed = false;
+  const view = fakeRenderView(state, original);
+  const plugin = new Plugin(view);
+  t.after(() => plugin.destroy());
+  await waitFor(() => plugin.decorations[0]?.widget?.text === "Figure 2");
+  delayed = true;
+  view.source("Voir @fig:autre.");
+  plugin.update({ view, docChanged: true });
+  notifyCrossReferenceEditors(state.app, 0, [state.a.path]);
+  await entered.promise;
+  delayed = false;
+  view.source(original);
+  plugin.update({ view, docChanged: true });
+  notifyCrossReferenceEditors(state.app, 0, [state.a.path]);
+  await waitFor(() => plugin.decorations[0]?.widget?.text === "Figure 2");
+  const dispatches = view.effects.length;
+  release.reject(new Error("ancienne lecture en échec"));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(view.effects.length, dispatches);
+  assert.equal(plugin.decorations[0]?.widget?.text, "Figure 2");
+  assert.equal(view.state.doc.toString(), original);
+});
+
+test("C2 skips all neighboring Markdown reads for literary prose in Live Preview and Continu", async (t) => {
+  const state = await fixture();
+  const read = t.mock.fn(async (file) => file.content);
+  const text = "# Titre\n\nUne page de prose.";
+  const document = buildScriveningsDocument([{ file: state.ref, content: text }]);
+  const [, Native] = createCrossReferenceExtension(state.app, () => state.settings, read);
+  const [, Continu] = createCrossReferenceExtension(state.app, () => state.settings, read, () => ({ scope: state.scope, document }));
+  const native = fakeRenderView(state, text);
+  const continuous = fakeRenderView(state, document.text, null);
+  const first = new Native(native);
+  const second = new Continu(continuous);
+  t.after(() => { first.destroy(); second.destroy(); });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(read.mock.callCount(), 0);
+  assert.equal(native.effects.length + continuous.effects.length, 0);
 });

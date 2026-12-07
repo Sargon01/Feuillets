@@ -982,6 +982,7 @@ class FeuilletsPlugin extends Plugin {
       if (file instanceof TFile && file.extension === "md") notifyPreviewCrossReferenceChange(file);
       if (!(file instanceof TFile)) return;
       const ext = file.extension.toLowerCase();
+      if (ext === "bib" || ext === "csl") notifyCrossReferenceEditors(this.app);
       if (ext === "bib") {
         notifyPandocCitationBibliographyChanged(file);
         this.cslCitationHost?.invalidateResource(file.path);
@@ -1963,7 +1964,7 @@ class FeuilletsPlugin extends Plugin {
 
     this.registerEvent(this.app.vault.on("delete", (file) => {
       if (isRewriteHistoryPath(file.path)) return;
-      notifyCrossReferenceEditors(this.app, CROSS_REFERENCE_DEBOUNCE_MS);
+      notifyCrossReferenceEditors(this.app, CROSS_REFERENCE_DEBOUNCE_MS, [file.path]);
       const documents = this.settings.editorialDocuments;
       if (documents) {
         const deleted = Object.keys(documents).filter(path => path === file.path || path.startsWith(file.path + "/"));
@@ -2010,7 +2011,7 @@ class FeuilletsPlugin extends Plugin {
 
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
       if (isRewriteHistoryPath(oldPath) && isRewriteHistoryPath(file.path)) return;
-      notifyCrossReferenceEditors(this.app, CROSS_REFERENCE_DEBOUNCE_MS);
+      notifyCrossReferenceEditors(this.app, CROSS_REFERENCE_DEBOUNCE_MS, [oldPath, file.path]);
       if (file instanceof TFile) this.projectDraftAutoRenamer?.handleRename(file, oldPath);
       void this.maybeAutoInitializeResearchFile(file);
       /* Un renommage/déplacement dans le coffre rend obsolètes les chemins
@@ -3248,6 +3249,7 @@ class FeuilletsPlugin extends Plugin {
   }
 
   refreshCitationRendering(): void {
+    notifyCrossReferenceEditors(this.app);
     this.cslCitationHost?.invalidateAllResources();
     wakeAllPandocCitationCatalogViews();
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_PREVIEW)) {

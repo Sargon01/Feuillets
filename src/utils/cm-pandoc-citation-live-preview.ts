@@ -1,6 +1,9 @@
+import { crossReferenceProjectSettings } from "../services/cross-reference-context.js";
+import { editorCrossReferenceClaims, editorCrossReferencePending } from "./cm-cross-reference-plan.js";
+import type { PandocCitationClaim } from "../services/cross-reference-pandoc.js";
 import {
   captionCitationSnapshot,
-  isCaptionedImageLine,
+  editorImageCaptionOwns,
   publishCaptionCitations,
   registerCaptionCitationSync,
   unregisterCaptionCitationSync,
@@ -21,6 +24,7 @@ import {
   registerPandocCitationCatalogView,
   resolvePandocCitationPreviewForFile,
   splitPandocCitationSegments,
+  formatLegacyCitationProjection,
   unregisterPandocCitationCatalogView,
   type PandocCitationCatalog,
 } from "../services/pandoc-citation-preview.js";
@@ -284,22 +288,40 @@ export function appendLineDecorations(
   state: EditorStateLike,
   catalog: PandocCitationCatalog,
   decos: DecorationRange[],
-  isProtected?: (absFrom: number, absTo: number) => boolean
+  isProtected?: (absFrom: number, absTo: number) => boolean,
+  claims: readonly PandocCitationClaim[] = [],
+  sourceOffset = 0,
+  captions?: CaptionCitation[],
 ): void {
-  const segments = splitPandocCitationSegments(line.text, catalog.entries, { narrative: true });
+  const publish = (text: string, keys: string[], from: number, to: number, revealFrom = from, revealTo = to) => {
+    if (from >= to || isProtected?.(from, to)) return;
+    if (captions && editorImageCaptionOwns(line, from, to)) {
+      captions.push({ from, to, citation: { text } });
+      return;
+    }
+    if (selectionOverlaps(state.selection, revealFrom, revealTo)) return;
+    decos.push(DecorationTyped.replace({
+      widget: new PandocCitationWidget(text, keys, catalog.records), inclusive: false,
+    }).range(from, to));
+  };
+  const relevant = claims.filter((claim) => claim.from + sourceOffset < line.to && claim.to + sourceOffset > line.from);
+  const segments = splitPandocCitationSegments(line.text, catalog.entries, { narrative: true, pandocKeys: true });
   for (const segment of segments) {
     if (segment.kind !== "citation") continue;
-    const absFrom = line.from + segment.start;
-    const absTo = line.from + segment.end;
-    if (absFrom >= absTo) continue;
-    if (selectionOverlaps(state.selection, absFrom, absTo)) continue;
-    if (isProtected?.(absFrom, absTo)) continue;
-    decos.push(
-      DecorationTyped.replace({
-        widget: new PandocCitationWidget(segment.text, segment.citekeys, catalog.records),
-        inclusive: false,
-      }).range(absFrom, absTo)
-    );
+    const from = line.from + segment.start;
+    const to = line.from + segment.end;
+    if (relevant.some((claim) => claim.from + sourceOffset < to && claim.to + sourceOffset > from)) continue;
+    publish(segment.text, segment.citekeys, from, to);
+  }
+  for (const claim of relevant) {
+    for (const citation of claim.citations) {
+      const from = citation.from + sourceOffset;
+      const to = citation.to + sourceOffset;
+      if (from < line.from || to > line.to) continue;
+      const raw = line.text.slice(from - line.from, to - line.from);
+      const rendered = formatLegacyCitationProjection(citation.items, raw, catalog.entries);
+      if (rendered) publish(rendered, citation.items.map(({ id }) => id), from, to, claim.from + sourceOffset, claim.to + sourceOffset);
+    }
   }
 }
 
@@ -318,7 +340,7 @@ function buildLegacyDecorations(view: EditorViewInstance, getSettings: () => Feu
   const file = info?.file ?? null;
   if (!info || !file) return { decorations: DecorationTyped.none, bibliographyPath: null };
 
-  const { style, bibliographyPath } = resolvePandocCitationPreviewForFile(info.app, getSettings(), file);
+  const { style, bibliographyPath } = resolvePandocCitationPreviewForFile(info.app, crossReferenceProjectSettings(info.app, getSettings(), file.path), file);
   if (style !== "author-date" || !bibliographyPath) return { decorations: DecorationTyped.none, bibliographyPath: null };
   const normalizedPath = normalizePath(bibliographyPath);
 
@@ -328,15 +350,20 @@ function buildLegacyDecorations(view: EditorViewInstance, getSettings: () => Feu
   const isProtected = (rangeFrom: number, rangeTo: number): boolean => isRangeInsideCode(view.state, rangeFrom, rangeTo);
 
   const decos: DecorationRange[] = [];
-  for (const { from, to } of view.visibleRanges) {
+  const captions: CaptionCitation[] = [];
+  const claims = editorCrossReferenceClaims(view, file.path, getDocumentSource(view.state.doc));
+  const viewport = view.viewport;
+  const ranges = viewport ? [viewport] : view.visibleRanges;
+  for (const { from, to } of ranges) {
     let pos = from;
     while (pos <= to) {
       const line = view.state.doc.lineAt(pos);
-      appendLineDecorations(line, view.state, catalog, decos, isProtected);
+      appendLineDecorations(line, view.state, catalog, decos, isProtected, claims, 0, captions);
       pos = line.to + 1;
     }
   }
 
+  publishCaptionCitations(view, captions);
   return { decorations: DecorationTyped.set(decos, true), bibliographyPath: normalizedPath };
 }
 
@@ -414,11 +441,11 @@ export function createPandocCitationLivePreviewExtension(
       private currentDocumentId: string | null = null;
       private currentFilePath: string | null = null;
       private readySnapshot: CslHostReadySnapshot | null = null;
-      private readySource: string | null = null;
-      private lastDocSource: string | null = null;
       private currentDocSource: string | null = null;
+      private currentClaims: readonly PandocCitationClaim[] | undefined;
       private currentParsed: ParsedPandocCitationDocument | null = null;
       private requestGeneration = 0;
+      private waitingForCrossReferences = false;
       private debounceTimer: number | null = null;
       private unsubscribeHostInvalidation: (() => void) | null = null;
       private destroyed = false;
@@ -430,7 +457,6 @@ export function createPandocCitationLivePreviewExtension(
       constructor(view: EditorViewInstance) {
         this.view = view;
         this.decorations = DecorationTyped?.none ?? [];
-        this.lastDocSource = getDocumentSource(view.state?.doc);
         registerCaptionCitationSync(view, this.syncFromUpdate);
         this.ensureHostSubscription();
         this.rebuild();
@@ -454,40 +480,22 @@ export function createPandocCitationLivePreviewExtension(
         }
 
         const settings = getSettings();
-        const { style } = resolvePandocCitationPreviewForFile(info.app, settings, file);
+        const { style } = resolvePandocCitationPreviewForFile(info.app, crossReferenceProjectSettings(info.app, settings, file.path), file);
         if (style === "csl") {
-          const currentDoc = getDocumentSource(this.view.state.doc);
-          const docTextChanged =
-            update.docChanged === true ||
-            (this.lastDocSource !== null && currentDoc !== this.lastDocSource);
-
-          if (docTextChanged) {
-            this.lastDocSource = currentDoc;
-            if (this.currentDocSource !== currentDoc) {
-              this.currentDocSource = currentDoc;
-              this.currentParsed = buildNoteAwarePandocCitationDocument(currentDoc).document;
-            }
-
-            const canReuseSnapshot =
-              this.readySnapshot !== null &&
-              this.currentParsed !== null &&
-              areCitationSequencesSemanticallyEqual(
-                this.currentParsed.clusters,
-                this.readySnapshot.parsedDocument.clusters
-              );
-
+          const previous = this.currentParsed;
+          const parsed = this.parseCurrent(file);
+          const crossReferencesReady = this.waitingForCrossReferences && !editorCrossReferencePending(this.view);
+          if (previous !== parsed || update.docChanged || crossReferencesReady) {
+            const canReuseSnapshot = this.readySnapshot !== null
+              && areCitationSequencesSemanticallyEqual(parsed.clusters, this.readySnapshot.parsedDocument.clusters);
             if (canReuseSnapshot) {
-              // Pure prose change or undo back to a matching citation sequence:
-              // invalidate any in-flight request for an abandoned edit and keep
-              // visual decorations stable at the new offsets without calling Host.
+              this.waitingForCrossReferences = false;
               this.requestGeneration++;
               if (this.debounceTimer !== null) {
                 window.clearTimeout(this.debounceTimer);
                 this.debounceTimer = null;
               }
             } else {
-              // Citation structure changed (or no ready snapshot yet):
-              // Debounce whole-document CSL render through Host.
               this.scheduleCslRender(CSL_LIVE_PREVIEW_DEBOUNCE_MS);
             }
           }
@@ -522,9 +530,8 @@ export function createPandocCitationLivePreviewExtension(
         }
         this.currentFilePath = null;
         this.readySnapshot = null;
-        this.readySource = null;
-        this.lastDocSource = null;
         this.currentDocSource = null;
+        this.currentClaims = undefined;
         this.currentParsed = null;
       }
 
@@ -546,8 +553,6 @@ export function createPandocCitationLivePreviewExtension(
           this.readySnapshot === null
         ) {
           this.readySnapshot = null;
-          this.readySource = null;
-          this.lastDocSource = null;
           this.currentDocSource = null;
           this.currentParsed = null;
           publishCaptionCitations(this.view, []);
@@ -557,6 +562,7 @@ export function createPandocCitationLivePreviewExtension(
 
       private cleanupCslSession(): void {
         this.requestGeneration++;
+        this.waitingForCrossReferences = false;
         publishCaptionCitations(this.view, []);
         if (this.debounceTimer !== null) {
           window.clearTimeout(this.debounceTimer);
@@ -571,14 +577,25 @@ export function createPandocCitationLivePreviewExtension(
         }
         this.currentFilePath = null;
         this.readySnapshot = null;
-        this.readySource = null;
-        this.lastDocSource = null;
         this.currentDocSource = null;
+        this.currentClaims = undefined;
         this.currentParsed = null;
+      }
+
+      private parseCurrent(file: TFile): ParsedPandocCitationDocument {
+        const source = getDocumentSource(this.view.state.doc);
+        const claims = editorCrossReferenceClaims(this.view, file.path, source);
+        if (!this.currentParsed || source !== this.currentDocSource || claims !== this.currentClaims) {
+          this.currentDocSource = source;
+          this.currentClaims = claims;
+          this.currentParsed = buildNoteAwarePandocCitationDocument(source, claims).document;
+        }
+        return this.currentParsed;
       }
 
       private scheduleCslRender(delayMs: number): void {
         if (this.destroyed) return;
+        const generation = ++this.requestGeneration;
         if (this.debounceTimer !== null) {
           window.clearTimeout(this.debounceTimer);
           this.debounceTimer = null;
@@ -601,7 +618,7 @@ export function createPandocCitationLivePreviewExtension(
             return;
           }
 
-          const projectRoot = getProjectFolder(info.app, getSettings());
+          const projectRoot = getProjectFolder(info.app, crossReferenceProjectSettings(info.app, getSettings(), file.path));
           if (!projectRoot) {
             this.clearCslStateAndDispatch();
             return;
@@ -614,40 +631,30 @@ export function createPandocCitationLivePreviewExtension(
           }
 
           const source = getDocumentSource(this.view.state.doc);
-          const generation = ++this.requestGeneration;
-          const matchesCurrentDocument = (clusters?: readonly CitationClusterInput[]): boolean => {
-            const currentDoc = getDocumentSource(this.view.state.doc);
-            if (currentDoc === source) return true;
-            if (this.currentDocSource !== currentDoc) {
-              this.currentDocSource = currentDoc;
-              this.currentParsed = buildNoteAwarePandocCitationDocument(currentDoc).document;
-            }
-            if (!this.currentParsed) return false;
-            const expected = clusters ?? buildNoteAwarePandocCitationDocument(source).document.clusters;
-            return areCitationSequencesSemanticallyEqual(this.currentParsed.clusters, expected);
-          };
-
+          const doc = this.view.state.doc;
+          const parsed = this.parseCurrent(file);
+          this.waitingForCrossReferences = editorCrossReferencePending(this.view);
+          if (this.waitingForCrossReferences) return;
+          const isCurrent = () => !this.destroyed && generation === this.requestGeneration
+            && this.currentDocumentId === documentId && this.view.state.doc === doc
+            && (this.view.state.field<EditorInfoLike>(editorInfoField, false)?.file ?? null) === file
+            && this.parseCurrent(file) === parsed;
           let snapshot: CslHostSnapshot;
           try {
             snapshot = await host.renderDocument(documentId, source, projectRoot, file, {
               includeBibliography: false,
+              ...(this.currentClaims?.length ? { parsedDocument: parsed } : {}),
             });
           } catch {
-            if (this.destroyed || generation !== this.requestGeneration || this.currentDocumentId !== documentId) {
-              return;
-            }
-            if (matchesCurrentDocument()) this.clearCslStateAndDispatch();
+            if (isCurrent()) this.clearCslStateAndDispatch();
             return;
           }
 
-          if (this.destroyed || generation !== this.requestGeneration || this.currentDocumentId !== documentId) {
-            return;
-          }
+          if (!isCurrent()) return;
 
           if (snapshot.status === "ready" && isUsableCslSnapshot(snapshot)) {
-            if (matchesCurrentDocument(snapshot.parsedDocument.clusters)) {
+            if (areCitationSequencesSemanticallyEqual(parsed.clusters, snapshot.parsedDocument.clusters)) {
               this.readySnapshot = snapshot;
-              this.readySource = source;
               this.decorations = this.buildCslDecorations();
               try {
                 this.view.dispatch({});
@@ -655,7 +662,7 @@ export function createPandocCitationLivePreviewExtension(
                 // Ignore if view was closed
               }
             }
-          } else if (matchesCurrentDocument()) {
+          } else {
             this.clearCslStateAndDispatch();
           }
         };
@@ -679,9 +686,6 @@ export function createPandocCitationLivePreviewExtension(
 
       private clearCslStateAndDispatch(): void {
         this.readySnapshot = null;
-        this.readySource = null;
-        this.currentDocSource = null;
-        this.currentParsed = null;
         this.decorations = this.clearCaptionCitations(DecorationTyped.none);
         try {
           this.view.dispatch({});
@@ -704,26 +708,10 @@ export function createPandocCitationLivePreviewExtension(
           return this.clearCaptionCitations(DecorationTyped.none);
         }
 
-        const currentDoc = getDocumentSource(this.view.state.doc);
-        if (this.currentDocSource !== currentDoc) {
-          this.currentDocSource = currentDoc;
-          this.currentParsed = buildNoteAwarePandocCitationDocument(currentDoc).document;
-        }
-
-        const parsed = this.currentParsed;
-        if (!parsed) {
-          return this.clearCaptionCitations(DecorationTyped.none);
-        }
-
-        const isExactSourceMatch = this.readySource !== null && this.readySource === currentDoc;
-        const isSemanticallyEqual =
-          isExactSourceMatch ||
-          areCitationSequencesSemanticallyEqual(
-            parsed.clusters,
-            this.readySnapshot.parsedDocument.clusters
-          );
-
-        if (!isSemanticallyEqual) {
+        const file = this.view.state.field<EditorInfoLike>(editorInfoField, false)?.file;
+        if (!file) return this.clearCaptionCitations(DecorationTyped.none);
+        const parsed = this.parseCurrent(file);
+        if (!areCitationSequencesSemanticallyEqual(parsed.clusters, this.readySnapshot.parsedDocument.clusters)) {
           return this.clearCaptionCitations(DecorationTyped.none);
         }
 
@@ -757,9 +745,10 @@ export function createPandocCitationLivePreviewExtension(
           const oldCitation = oldClusterId ? citationByClusterId.get(oldClusterId) : undefined;
           if (!oldCitation) continue;
           captions.push({ from: occ.from, to: occ.to, citation: oldCitation });
-          if (!isVisible || selectionOverlaps(selection, occ.from, occ.to)) continue;
+          if (!isVisible || selectionOverlaps(selection, occ.revealFrom ?? occ.from, occ.revealTo ?? occ.to)) continue;
           const line = this.view.state.doc.lineAt(occ.from);
-          if (selectionOverlaps(selection, line.from, line.to) && isCaptionedImageLine(line.text)) continue;
+          if (editorImageCaptionOwns(line, occ.from, occ.to)) continue;
+          if (occ.to > line.to) continue;
 
           // Project rendered citation to the current occurrence clusterId
           const projectedCitation: RenderedCitation =
@@ -801,7 +790,7 @@ export function createPandocCitationLivePreviewExtension(
         }
 
         const settings = getSettings();
-        const { style } = resolvePandocCitationPreviewForFile(info.app, settings, file);
+        const { style } = resolvePandocCitationPreviewForFile(info.app, crossReferenceProjectSettings(info.app, settings, file.path), file);
 
         if (style === "off") {
           this.cleanupCslSession();
@@ -833,12 +822,13 @@ export function createPandocCitationLivePreviewExtension(
             this.scheduleCslRender(0);
           }
 
+          this.parseCurrent(file);
           this.decorations = this.buildCslDecorations();
           return;
         }
 
-        this.cleanupCslSession();
-
+        if (this.currentDocumentId) this.cleanupCslSession();
+        publishCaptionCitations(this.view, []);
         const result = buildLegacyDecorations(this.view, getSettings);
         this.decorations = result.decorations;
         if (result.bibliographyPath !== this.registeredPath) {

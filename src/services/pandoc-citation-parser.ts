@@ -25,6 +25,8 @@ export interface ParsedPandocCitationOccurrence {
   from: number;
   to: number;
   raw: string;
+  revealFrom?: number;
+  revealTo?: number;
   cluster: CitationClusterInput;
 }
 
