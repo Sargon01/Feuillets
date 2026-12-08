@@ -9,7 +9,6 @@ import {
   Footer,
   Header,
   PageNumber,
-  PageOrientation,
   BookmarkStart,
   BookmarkEnd,
   bookmarkUniqueNumericIdGen,
@@ -19,7 +18,6 @@ import {
   TableOfContents,
   VerticalAlignSection,
   LineRuleType,
-  sectionPageSizeDefaults,
 } from "docx";
 import type { App, TFolder } from "obsidian";
 import type { IParagraphStyleOptions, ISectionOptions, IStylesOptions } from "docx";
@@ -44,6 +42,8 @@ import {
   titleRoleOf,
 } from "./export-docx-style.js";
 import { inlineChildren, blockToParagraphs, headingPageBreakBefore, measureWordBodyLineTwips, type DocxBlock } from "./docx-blocks.js";
+import { resolvePageGeometry } from "./page-geometry.js";
+import { docxFrontImageLayout, docxImageLayout, docxPageDimensions } from "./docx-page-layout.js";
 import { applyDocxListNumbers } from "./docx-list-numbering.js";
 import { createDropCapSelector } from "./export-drop-caps.js";
 import { generatedContentsDescriptor, type GeneratedContentsKind } from "./generated-contents.js";
@@ -217,11 +217,18 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
     top: cm(template.page.marginsCm.top), bottom: cm(template.page.marginsCm.bottom),
     left: cm(template.page.marginsCm.left), right: cm(template.page.marginsCm.right),
   };
-  const wordPageWidth = template.page.orientation === "landscape" ? sectionPageSizeDefaults.HEIGHT : sectionPageSizeDefaults.WIDTH;
+  const page = docxPageDimensions(resolvePageGeometry(resolvedLegacyTemplate, docxSettings));
   const { left, right } = template.page.marginsCm;
   const columnCount = template.page.columns?.count ?? 1;
   const columnGapPt = template.page.columns?.gutterPt ?? 0;
-  const openingWidthPt = (wordPageWidth / 20 - (left + right) * 72 / 2.54 - (columnCount - 1) * columnGapPt) / columnCount;
+  const openingWidthPt = (page.widthTwips / 20 - (left + right) * 72 / 2.54 - (columnCount - 1) * columnGapPt) / columnCount;
+  const sheet = { widthTwips: page.widthTwips, heightTwips: page.heightTwips };
+  const headerFooterLineTwips = Math.ceil(Math.max(9, template.body.fontSizePt) * 20 * template.body.lineHeight * 1.25);
+  const frontImageLayout = docxFrontImageLayout(sheet, template.page.marginsCm,
+    template.body.fontSizePt, template.body.lineHeight, headerFooterLineTwips);
+  const bodyImageLayout = docxImageLayout(sheet, template.page.marginsCm, columnCount, columnGapPt,
+    template.header?.enabled !== false ? headerFooterLineTwips : 0,
+    template.footer?.enabled !== false ? headerFooterLineTwips : 0);
   // Les choix éditoriaux dédiés suivent le profil V2, y compris pour une
   // copie personnalisée de « Classique ».
   const isManuscriptTemplate = template.profile === "manuscript";
@@ -264,7 +271,7 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
     footnoteIdByHref.set(f.id, id);
     const blocks = Array.from(f.contentElement.children);
     const paragraphs = blocks.flatMap((block) => {
-      const children = blockToParagraphs(block, new Map(), tpl, {}, images);
+      const children = blockToParagraphs(block, new Map(), tpl, {}, images, null, 0, undefined, bodyImageLayout);
       // The library's footnote API accepts paragraphs only; retain text from unsupported blocks.
       return children.every((child): child is Paragraph => child instanceof Paragraph)
         ? children : [new Paragraph({ children: inlineChildren(block, new Map(), images) })];
@@ -314,7 +321,7 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
     if (!currentFrontBuffer) return;
     frontSections.push({
       properties: {
-        page: { margin: pageMargin },
+        page: { margin: pageMargin, size: page.size },
         verticalAlign: currentFrontIsRoleTitle ? VerticalAlignSection.TOP : VerticalAlignSection.CENTER,
         type: SectionType.NEXT_PAGE,
       },
@@ -491,7 +498,7 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
         const id = target && bookmarkIdFor(target.path);
         return id && sourceSegmentByBookmark.has(id) ? id : undefined;
       },
-    } : undefined);
+    } : undefined, currentFrontBuffer ? frontImageLayout : bodyImageLayout);
     (currentFrontBuffer || bodyParagraphs).push(...paras);
   }
   if (openBookmarkLinkId != null) {
@@ -602,7 +609,7 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
         properties: {
           page: {
             margin: pageMargin,
-            size: template.page.orientation === "landscape" ? { orientation: PageOrientation.LANDSCAPE } : undefined,
+            size: page.size,
           },
           column: template.page.columns ? { count: template.page.columns.count, space: `${template.page.columns.gutterPt}pt` } : undefined,
           titlePage: template.firstPage?.hideHeader ?? true,

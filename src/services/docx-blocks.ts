@@ -52,6 +52,10 @@ import { normalizeFootnoteFragment } from "./footnote-dom.js";
 import { CSL_BIBLIOGRAPHY_ANCHOR_ATTR } from "./csl-bibliography-anchor.js";
 import { paragraphLayoutPropertiesOf } from "./document-layout.js";
 import {
+  DOCX_CAPTION_FONT_PT, DOCX_CAPTION_SPACING, fitDocxImage, isLongDocxCaption,
+  type DocxImageLayout, type DocxImagePlacement,
+} from "./docx-page-layout.js";
+import {
   FRONT_PAGE_LINE_SPACING,
   alignmentFor,
   frontInlineMarks,
@@ -129,10 +133,6 @@ export function headingPageBreakBefore(
   return tag === "H1" || tag === "H2";
 }
 
-/* Largeur maximale d'une image dans la page, en points docx. Au-delà, l'image
-   est réduite en conservant son rapport hauteur/largeur. */
-const MAX_IMAGE_WIDTH = 500;
-
 /* Formats que `docx` sait empaqueter. Le `type` est OBLIGATOIRE : sans lui, la
    bibliothèque écrit la ressource sous `word/media/<hash>.undefined`, que Word
    n'ouvre pas — l'image est alors silencieusement absente du manuscrit livré.
@@ -147,29 +147,67 @@ function docxImageType(ext: string | undefined): "jpg" | "png" | "gif" | "bmp" |
   return DOCX_IMAGE_TYPES[String(ext || "").toLowerCase()] || null;
 }
 
-/**
- * Légende d'une image, si le paragraphe en contient une et qu'un texte de
- * légende est disponible (`caption` de l'image, sinon son attribut `alt`).
- * @param {any} el
- * @param {ExportImages} [images]
- * @returns {any|null} `null` si le paragraphe n'a pas d'image, ou pas de texte.
- */
-export function captionParagraphFor(el: ExportDomElement, images: ExportImages = new Map(), footnoteIdByHref = new Map<string, number>()) {
-  if (!el || el.tagName !== "P") return null;
-  const imgEl = el.querySelector("img");
-  if (!imgEl) return null;
+type FigureCaption = {
+  element: ExportDomElement | null;
+  text: string;
+};
 
-  const figureCaption = el.querySelector("figcaption");
-  const match = images.get(imgEl);
-  const captionText = (match && match.caption ? match.caption : imgEl.getAttribute("alt")) || "";
-  if (!figureCaption && !captionText) return null;
-  const marks = { italics: true, size: 18, color: "666666" };
+function captionTextOf(node: ExportDomElement | ExportDomNode): string {
+  if (node.nodeType === TEXT_NODE) return (node.nodeValue ?? "").replace(/\s+/gu, " ");
+  if (!isExportDomElement(node)) return "";
+  if (node.tagName === "BR") return "\n";
+  return node.childNodes.length ? Array.from(node.childNodes, captionTextOf).join("") : node.textContent ?? "";
+}
 
+function imageCaption(img: ExportDomElement, images: ExportImages, element: ExportDomElement | null): FigureCaption | null {
+  const text = (element ? captionTextOf(element) : images.get(img)?.caption || img.getAttribute("alt") || "").trim();
+  return text ? { element, text } : null;
+}
+
+function captionParagraph(
+  caption: FigureCaption, images: ExportImages, footnoteIdByHref: Map<string, number>,
+  indent: IParagraphOptions["indent"], keepLines: boolean,
+) {
+  const marks = { italics: true, size: DOCX_CAPTION_FONT_PT * 2, color: "666666" };
   return new Paragraph({
     alignment: AlignmentType.CENTER,
-    spacing: { before: 80, after: 200 },
-    children: figureCaption ? inlineChildren(figureCaption, footnoteIdByHref, images, marks) : [new TextRun({ text: captionText, ...marks })],
+    spacing: DOCX_CAPTION_SPACING,
+    indent,
+    keepLines,
+    children: caption.element
+      ? inlineChildren(caption.element, footnoteIdByHref, images, marks)
+      : [new TextRun({ text: caption.text, ...marks })],
   });
+}
+
+export function captionParagraphFor(el: ExportDomElement, images: ExportImages = new Map(), footnoteIdByHref = new Map<string, number>()) {
+  if (el?.tagName !== "P") return null;
+  const img = el.querySelector("img");
+  const caption = img && imageCaption(img, images, el.querySelector("figcaption"));
+  return caption ? captionParagraph(caption, images, footnoteIdByHref, undefined, !isLongDocxCaption(caption.text, undefined)) : null;
+}
+
+type InlinePart =
+  | { kind: "text"; runs: ParagraphChild[] }
+  | { kind: "figure"; run?: ImageRun; caption: FigureCaption | null; alignment?: IParagraphOptions["alignment"] }
+  | { kind: "block"; node: ExportDomElement };
+
+type InlineLayout = {
+  placement?: DocxImagePlacement;
+  parts?: InlinePart[];
+};
+
+function isListBlock(el: ExportDomElement): boolean {
+  return el.tagName === "UL" || el.tagName === "OL"
+    || el.classList.contains("feuillets-answer-line") || el.classList.contains("feuillets-answer-space");
+}
+
+function authoredAlignment(el: ExportDomElement): IParagraphOptions["alignment"] {
+  const local = paragraphLayoutPropertiesOf(el).alignment;
+  if (local !== undefined) return alignmentFor({ align: local });
+  const align = (el.getAttribute("align") ?? /text-align\s*:\s*(left|right|center|justify)\b/iu.exec(el.getAttribute("style") ?? "")?.[1])?.toLowerCase();
+  if (align === "left" || align === "right" || align === "center" || align === "justify") return alignmentFor({ align });
+  return undefined;
 }
 
 /**
@@ -183,9 +221,18 @@ export function captionParagraphFor(el: ExportDomElement, images: ExportImages =
  * @param {boolean} [normalizeAfterBreak] nettoie les blancs techniques des vers de citation.
  * @returns {any[]}
  */
-export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<string, number>, images: ExportImages = new Map(), defaultMarks: InlineMarks = {}, normalizeAfterBreak = false, omitNestedLists = false, resolveBookmark?: (href: string) => string | undefined, raised?: InlineMarks) {
+export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<string, number>, images: ExportImages = new Map(), defaultMarks: InlineMarks = {}, normalizeAfterBreak = false, omitNestedLists = false, resolveBookmark?: (href: string) => string | undefined, raised?: InlineMarks, layout?: InlineLayout) {
   const runs: ParagraphChild[] = [];
   let afterBreak = false;
+  let hasVisibleRuns = false;
+  const parts = layout?.parts;
+  const flushText = () => {
+    const textRuns = runs.splice(0);
+    if (hasVisibleRuns) parts?.push({ kind: "text", runs: textRuns });
+    hasVisibleRuns = false;
+  };
+  let figcaption = el.tagName === "FIGURE" ? el.querySelector("figcaption") : null;
+  let figureAlignment: IParagraphOptions["alignment"];
   const bibliographyAlignment = el.classList.contains("feuillets-csl-bibliography-entry")
     && Boolean(readCslBibliographyLayout(el).secondFieldAlign);
 
@@ -203,6 +250,7 @@ export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<strin
       if (afterBreak && !text?.trim()) return;
       const visibleText = afterBreak ? text?.replace(/^\s+/, "") : text;
       if (visibleText) {
+        if (parts && visibleText.trim()) hasVisibleRuns = true;
         runs.push(
           new TextRun({
             text: visibleText,
@@ -228,7 +276,13 @@ export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<strin
 
     const tag = node.tagName.toLowerCase();
     // Block content is emitted separately by the list converter.
-    if ((omitNestedLists && (tag === "ol" || tag === "ul")) || node.classList.contains("feuillets-answer-line") || node.classList.contains("feuillets-answer-space")) return;
+    if (isListBlock(node) && (omitNestedLists || (tag !== "ol" && tag !== "ul"))) {
+      if (parts) {
+        flushText();
+        parts.push({ kind: "block", node });
+      }
+      return;
+    }
     if (tag === "br") {
       // Saut de ligne DANS le paragraphe (interligne simple), ex. le « / » d'un
       // bloc de page de titre — pas un nouveau paragraphe.
@@ -246,7 +300,7 @@ export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<strin
     if (tag === "strong" || tag === "b") nextMarks.bold = true;
     if (tag === "em" || tag === "i") nextMarks.italics = true;
     if (tag === "code" && el.tagName === "FIGCAPTION") nextMarks.font = "Courier New";
-    if (resolveBookmark) {
+    if (resolveBookmark || el.tagName === "FIGCAPTION") {
       if (tag === "u") nextMarks.underline = {};
       if (tag === "s" || tag === "del") nextMarks.strike = true;
       if (tag === "sup") nextMarks.superScript = true;
@@ -305,29 +359,27 @@ export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<strin
          Map, donc un TypeError qui faisait échouer tout export .docx d'un
          manuscrit contenant ne serait-ce qu'une image. */
       const match = images.get(node);
-      if (match && match.bytes) {
+      const caption = parts ? imageCaption(node, images, figcaption) : null;
+      figcaption = null;
+      let run: ImageRun | undefined;
+      if (match?.bytes) {
         const type = docxImageType(match.ext);
         if (!type) {
           console.warn(`Feuillets: format d'image non exportable en .docx (${match.ext}) — image ignorée`);
-          return;
-        }
-        try {
-          let w = match.width || 400;
-          let h = match.height || 300;
-          if (w > MAX_IMAGE_WIDTH) {
-            h = Math.round((h * MAX_IMAGE_WIDTH) / w);
-            w = MAX_IMAGE_WIDTH;
+        } else {
+          try {
+            const size = fitDocxImage({ width: match.width || 400, height: match.height || 300 }, layout?.placement, caption?.text);
+            run = new ImageRun({ type, data: match.bytes, transformation: size });
+          } catch (e) {
+            console.warn("Feuillets: échec insertion image docx", e);
           }
-          runs.push(
-            new ImageRun({
-              type,
-              data: match.bytes,
-              transformation: { width: w, height: h },
-            })
-          );
-        } catch (e) {
-          console.warn("Feuillets: échec insertion image docx", e);
         }
+      }
+      if (parts && (run || caption)) {
+        flushText();
+        parts.push({ kind: "figure", run, caption, alignment: authoredAlignment(node) ?? figureAlignment });
+      } else if (run) {
+        runs.push(run);
       }
       return;
     }
@@ -338,6 +390,7 @@ export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<strin
         const idStr = href.replace(/^#fn-?/, "").replace(/^#fnref-?/, "");
         const num = footnoteIdByHref.get(normalizeFootnoteFragment(href) ?? "") || footnoteIdByHref.get(idStr) || footnoteIdByHref.get(href.replace(/^#/, ""));
         if (num != null) {
+          hasVisibleRuns = true;
           runs.push(new FootnoteReferenceRun(num));
           return;
         }
@@ -357,9 +410,15 @@ export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<strin
       }
     }
 
+    const previousAlignment = figureAlignment;
+    const previousCaption = figcaption;
+    if (parts && (tag === "figure" || tag === "p")) figureAlignment = authoredAlignment(node) ?? previousAlignment;
+    if (parts && tag === "figure") figcaption = node.querySelector("figcaption");
     for (let index = 0; index < node.childNodes.length; index++) {
       walk(node.childNodes[index], nextMarks);
     }
+    figureAlignment = previousAlignment;
+    if (parts && tag === "figure") figcaption = previousCaption;
     if (bibliographyAlignment && node.classList.contains("feuillets-csl-left-margin")) {
       runs.push(new TextRun({ children: [new Tab()] }));
     }
@@ -368,6 +427,7 @@ export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<strin
   for (let index = 0; index < el.childNodes.length; index++) {
     walk(el.childNodes[index], defaultMarks);
   }
+  if (parts) flushText();
   return runs;
 }
 
@@ -589,6 +649,42 @@ function dropCapParagraphs(
  * Front-page overrides retain their existing typography; vertical placement belongs to
  * the Word section. A title line without a role uses the title-size fallback.
  */
+function imagePlacement(
+  layout: DocxImageLayout | undefined, tpl: ExportTemplate, indentTwips: number, spacingTwips = 0,
+): DocxImagePlacement | undefined {
+  return layout && { layout, indentTwips, spacingTwips, lineMultiple: tpl.lineHeight ?? 1.5, bodyFontPt: tpl.fontSizePt ?? 12 };
+}
+
+function figureParagraphs(
+  figure: Extract<InlinePart, { kind: "figure" }>,
+  options: IParagraphOptions,
+  placement: DocxImagePlacement | undefined,
+  images: ExportImages,
+  footnotes: Map<string, number>,
+  prefix?: string,
+  captionIndent?: IParagraphOptions["indent"],
+): Paragraph[] {
+  const { run, caption } = figure;
+  const keepLines = !!caption && !isLongDocxCaption(caption.text, placement);
+  const paragraphs: Paragraph[] = [];
+  if (run || prefix) {
+    paragraphs.push(new Paragraph({
+      ...options,
+      alignment: figure.alignment ?? options.alignment ?? AlignmentType.CENTER,
+      indent: { ...options.indent, firstLine: 0 },
+      spacing: { ...options.spacing, ...FRONT_PAGE_LINE_SPACING },
+      ...(keepLines ? { keepNext: true } : {}),
+      children: [...(prefix ? [new TextRun(prefix)] : []), ...(run ? [run] : [])],
+    }));
+  }
+  if (caption) {
+    paragraphs.push(captionParagraph(caption, images, footnotes, {
+      ...(captionIndent ?? options.indent), firstLine: 0,
+    }, keepLines));
+  }
+  return paragraphs;
+}
+
 export function blockToParagraphs(
   el: ExportDomElement,
   footnoteIdByHref: Map<string, number>,
@@ -598,6 +694,7 @@ export function blockToParagraphs(
   frontOverride: { style?: TitlePageStyle | null; isTitleLine?: boolean; manualPageBreak?: boolean } | null = null,
   listDepth = 0,
   dropCap?: DocxDropCap,
+  imageLayout?: DocxImageLayout,
 ): DocxBlock[] {
   if (!el || el.nodeType !== ELEMENT_NODE) return [];
   if (el.getAttribute(CSL_BIBLIOGRAPHY_ANCHOR_ATTR) !== null) return [];
@@ -678,7 +775,7 @@ export function blockToParagraphs(
       }),
     ];
   }
-  if (tag === "P") {
+  if (tag === "P" || tag === "FIGURE") {
     const local = paragraphLayoutPropertiesOf(el);
     const baseSpacing = frontOverride ? frontSpacing(frontOverride)
       : tpl.paragraphSpacingPt != null || tpl.paragraphSpacingAfterPt != null
@@ -705,24 +802,35 @@ export function blockToParagraphs(
         ...(local.spacingAfterPt !== undefined ? { after: local.spacingAfterPt * 20 } : {}),
       } : baseSpacing,
     };
+    const marks = frontOverride ? frontInlineMarks(frontOverride) : {};
+    if (el.querySelector("img")) {
+      const horizontalIndent = ((frontOverride?.style?.marginLeftPt ?? 0) + (frontOverride?.style?.marginRightPt ?? 0)) * 20;
+      const imageIndent = {
+        left: options.indent?.left,
+        right: options.indent?.right,
+      };
+      const placement = imagePlacement(imageLayout, tpl, horizontalIndent,
+        (Number(options.spacing?.before) || 0) + (Number(options.spacing?.after) || 0));
+      const parts: InlinePart[] = [];
+      inlineChildren(el, footnoteIdByHref, images, marks, false, false, undefined, undefined, { placement, parts });
+      if (parts.some((part) => part.kind === "figure")) {
+        return parts.flatMap((part, index) => {
+          const paragraphOptions = { ...options, pageBreakBefore: index === 0 && manualPageBreak };
+          if (part.kind === "text") return [new Paragraph({ ...paragraphOptions, children: part.runs })];
+          if (part.kind === "block") return blockToParagraphs(part.node, footnoteIdByHref, tpl, headings, images, frontOverride, listDepth, undefined, imageLayout);
+          return figureParagraphs(part, {
+            ...paragraphOptions, indent: imageIndent,
+            alignment: authoredAlignment(el) ?? (frontOverride ? frontAlignment(frontOverride) : undefined),
+          }, placement, images, footnoteIdByHref);
+        });
+      }
+    }
     const capped = dropCap && !frontOverride && !manualPageBreak
       ? dropCapParagraphs(el as Element, dropCap, tpl, options, footnoteIdByHref, images)
       : null;
-    const paragraphs = capped ?? [
-      new Paragraph({
-        ...options,
-        children: inlineChildren(
-          el,
-          footnoteIdByHref,
-          images,
-          frontOverride ? frontInlineMarks(frontOverride) : {}
-        ),
-      }),
-    ];
-    const captionPara = captionParagraphFor(el, images, footnoteIdByHref);
-    if (captionPara) paragraphs.push(captionPara);
-    return paragraphs;
+    return capped ?? [new Paragraph({ ...options, children: inlineChildren(el, footnoteIdByHref, images, marks) })];
   }
+
   if (tag === "BLOCKQUOTE") {
     const quote = tpl.blockquote;
     const children = Array.from(el.children);
@@ -753,16 +861,51 @@ export function blockToParagraphs(
       const value = li.getAttribute("value");
       if (value !== null && /^-?\d+$/u.test(value)) number = Number(value);
       const prefix = tag === "UL" ? "• " : `${number++}. `;
-      const paragraph = new Paragraph({
+      const children = Array.from(li.children);
+      const blocks = children.filter(isListBlock);
+      const left = listDepth * 360;
+      const listOptions = {
         pageBreakBefore: i === 0 && manualPageBreak,
         spacing: frontOverride ? FRONT_PAGE_LINE_SPACING : undefined,
         alignment: frontOverride ? AlignmentType.CENTER : undefined,
-        indent: listDepth ? { left: listDepth * 360 } : undefined,
-        keepNext: Array.from(li.children).some((child) => child.classList.contains("feuillets-answer-line") || child.classList.contains("feuillets-answer-space")),
+        indent: left ? { left } : undefined,
+      };
+      const convertBlock = (child: ExportDomElement) =>
+        blockToParagraphs(child, footnoteIdByHref, tpl, headings, images, frontOverride, listDepth + 1, undefined, imageLayout);
+      if (li.querySelector("img")) {
+        const continuationIndent = { left: left + 360, firstLine: 0 };
+        const markerTwips = Math.max(360, prefix.length * (tpl.fontSizePt ?? 12) * 20 * 0.6);
+        const placement = imagePlacement(imageLayout, tpl, left + markerTwips);
+        const parts: InlinePart[] = [];
+        inlineChildren(li, footnoteIdByHref, images, {}, false, true, undefined, undefined, { placement, parts });
+        const paragraphs: DocxBlock[] = [];
+        if (parts[0]?.kind === "block") paragraphs.push(new Paragraph({ ...listOptions, children: [new TextRun(prefix)] }));
+        parts.forEach((part, index) => {
+          const first = paragraphs.length === 0;
+          const options = first ? listOptions : { ...listOptions, pageBreakBefore: false, indent: continuationIndent };
+          if (part.kind === "block") {
+            paragraphs.push(...convertBlock(part.node));
+          } else if (part.kind === "text") {
+            const next = parts[index + 1];
+            paragraphs.push(new Paragraph({
+              ...options,
+              keepNext: next?.kind === "block" && next.node.tagName !== "UL" && next.node.tagName !== "OL",
+              children: first ? [new TextRun(prefix), ...part.runs] : part.runs,
+            }));
+          } else {
+            paragraphs.push(...figureParagraphs(part, {
+              ...options, alignment: first ? options.alignment ?? AlignmentType.LEFT : options.alignment,
+            }, placement, images, footnoteIdByHref, first ? prefix : undefined, continuationIndent));
+          }
+        });
+        if (paragraphs.length) return paragraphs;
+      }
+      const paragraph = new Paragraph({
+        ...listOptions,
+        keepNext: blocks.some((child) => child.tagName !== "UL" && child.tagName !== "OL"),
         children: [new TextRun(prefix), ...inlineChildren(li, footnoteIdByHref, images, {}, false, true)],
       });
-      const blocks = Array.from(li.children).filter((child) => child.tagName === "UL" || child.tagName === "OL" || child.classList.contains("feuillets-answer-line") || child.classList.contains("feuillets-answer-space"));
-      return [paragraph, ...blocks.flatMap((child) => blockToParagraphs(child, footnoteIdByHref, tpl, headings, images, frontOverride, listDepth + 1))];
+      return [paragraph, ...blocks.flatMap(convertBlock)];
     });
   }
   if (tag === "HR") {
@@ -771,5 +914,5 @@ export function blockToParagraphs(
   if (tag === "PRE" || tag === "CODE") {
     return [new Paragraph({ ...(manualPageBreak ? { pageBreakBefore: true } : {}), children: [new TextRun({ text: el.textContent || "", font: "Courier New" })] })];
   }
-  return Array.from(el.children).flatMap((child) => blockToParagraphs(child, footnoteIdByHref, tpl, headings, images, frontOverride));
+  return Array.from(el.children).flatMap((child) => blockToParagraphs(child, footnoteIdByHref, tpl, headings, images, frontOverride, listDepth, undefined, imageLayout));
 }

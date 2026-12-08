@@ -403,7 +403,7 @@ function elDeep(tagName, { children = [] } = {}) {
   return {
     nodeType: 1,
     tagName,
-    children,
+    children: children.filter(child => child.nodeType === 1),
     childNodes: children,
     textContent: children.map((c) => c.textContent ?? c.nodeValue ?? "").join(""),
     getAttribute: () => null,
@@ -485,4 +485,68 @@ test("DOCX caption keeps inline formatting and CSL superscript once", () => {
   assert.match(xml, /"rootKey":"w:b"/);
   assert.match(xml, /Courier New/);
   assert.match(xml, /superscript/);
+});
+
+test("DOCX: figure paragraphs use local alignment, clear the body indent and keep ordinary captions together", async () => {
+  const img = elDeep("IMG");
+  const caption = elDeep("FIGCAPTION", { children: [texte("Figure ordinaire")] });
+  const figure = elDeep("FIGURE", { children: [img, caption] });
+  const paragraph = {
+    ...elDeep("P", { children: [figure] }),
+    getAttribute: name => name === "class" ? "feuillets-paragraph-alignment-right" : null,
+  };
+  const natural = { bytes: PNG, ext: "png", width: 752, height: 1211 };
+  const layout = { widthTwips: 6130, heightTwips: 6200 };
+  const exportFigure = (node) => blockToParagraphs(node, noFootnotes, TPL, {}, new Map([[img, natural]]), null, 0, undefined, layout);
+  const long = elDeep("P", { children: [
+    elDeep("FIGURE", { children: [img, elDeep("FIGCAPTION", { children: [texte("Explication détaillée. ".repeat(200))] })] }),
+  ] });
+  const doc = await JSZip.loadAsync(await Packer.toBuffer(new Document({
+    sections: [{ children: [...exportFigure(paragraph), ...exportFigure(long)] }],
+  })));
+  const xml = await doc.file("word/document.xml").async("string");
+  const [image, shortCaption, longImage, longCaption] = xml.match(/<w:p>[\s\S]*?<\/w:p>/gu);
+  assert.match(image, /<w:keepNext\/>/u);
+  assert.match(image, /<w:ind w:firstLine="0"\/>/u);
+  assert.match(image, /<w:jc w:val="right"\/>/u);
+  assert.match(shortCaption, /<w:keepLines\/>/u);
+  assert.doesNotMatch(longImage, /<w:keepNext\b/u);
+  assert.match(longCaption, /<w:keepLines w:val="false"\/>/u);
+});
+
+test("DOCX: illustrated lists keep each caption, nested order, list markers and footnote calls", async () => {
+  const images = new Map();
+  const figure = (children) => {
+    const img = elDeep("IMG");
+    images.set(img, { bytes: PNG, ext: "png", width: 500, height: 600 });
+    return elDeep("FIGURE", { children: [img, elDeep("FIGCAPTION", { children })] });
+  };
+  const note = el("A", { attrs: { href: "#fn-1" }, classes: ["footnote-ref"], childNodes: [texte("1")] });
+  const li = elDeep("LI", { children: [
+    elDeep("P", { children: [texte("Avant"), note] }),
+    elDeep("P", { children: [figure([elDeep("STRONG", { children: [texte("Légende A")] })])] }),
+    texte("Entre"),
+    elDeep("UL", { children: [elDeep("LI", { children: [texte("Sous-liste"), figure([texte("Légende B")])] })] }),
+    elDeep("P", { children: [figure([texte("Légende C")])] }),
+    texte("Après"),
+  ] });
+  const list = elDeep("OL", { children: [li, elDeep("LI", { children: [texte("Suite")] })] });
+  const blocks = blockToParagraphs(list, new Map([["1", 1]]), TPL, {}, images, null, 0, undefined,
+    { widthTwips: 7500, heightTwips: 6000 });
+  const doc = await JSZip.loadAsync(await Packer.toBuffer(new Document({
+    sections: [{ children: blocks }],
+    footnotes: { 1: { children: [blocks.at(-1)] } },
+  })));
+  const xml = await doc.file("word/document.xml").async("string");
+  const paragraphs = xml.match(/<w:p>[\s\S]*?<\/w:p>/gu);
+  assert.deepEqual(paragraphs.map(p => p.includes("<w:drawing>") ? "image" :
+    [...p.matchAll(/<w:t[^>]*>([^<]*)<\/w:t>/gu)].map(match => match[1]).join("")), [
+    "1. Avant", "image", "Légende A", "Entre", "• Sous-liste", "image", "Légende B", "image", "Légende C", "Après", "2. Suite",
+  ]);
+  assert.match(paragraphs[0], /<w:footnoteReference w:id="1"\/>/u);
+  assert.match(paragraphs[2], /<w:b\/>/u);
+  assert.match(paragraphs[6], /<w:ind w:left="720" w:firstLine="0"\/>/u);
+  assert.equal((xml.match(/<w:keepNext\/>/gu) ?? []).length, 3);
+  assert.equal((xml.match(/<w:keepLines\/>/gu) ?? []).length, 3);
+  assert.doesNotMatch(xml, /<w:numPr>/u);
 });
