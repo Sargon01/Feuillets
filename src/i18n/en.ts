@@ -3288,6 +3288,8 @@ export const en = {
   "export.pdf.alreadyActive": "A PDF export is already in progress.",
   "export.pdf.printBoxHint": "Choose “Save as PDF” in the print dialog.",
   "export.odt.unavailableImages": "ODT export: images not embedded (unavailable resource or unsupported format): {list}",
+  "export.docx.mathSourceMissing": "[Equation not converted, LaTeX source unavailable]",
+  "export.docx.mathFallback": "DOCX export: {count} equation(s) not converted, including {missing} with no recoverable LaTeX source. See the fallback text in the document.",
   "export.render.missingImages": "Export: {count} image(s) not found in vault: {list}{more}",
   "shared.research.citeSource": "Cite this source…",
   "shared.contextMenu.versions": "Versions…",

@@ -93,6 +93,7 @@ export async function renderManuscriptHtml(
   variant: ContentVariant | null = null,
   beforeVariant?: (container: HTMLElement) => void | Promise<void>,
   afterVariant?: (container: HTMLElement) => void | Promise<void>,
+  keepAttribute?: (element: Element, name: string) => boolean,
 ): Promise<RenderedManuscript> {
   /* Créé via l'helper Obsidian createDiv() : l'élément appartient au
      document principal Obsidian mais reste détaché du début à la fin de
@@ -116,7 +117,7 @@ export async function renderManuscriptHtml(
     // (where applyPandocCitationPreview() still handles any raw citekey left
     // over) so no interactive citation notice ever reaches pagination/export.
     flattenPandocCitationElementsForStaticRender(container);
-    stripObsidianCruft(container);
+    stripObsidianCruft(container, keepAttribute);
     if (renderMarkdown.includes(ILLUSTRATION_TABLE_MARKER)) {
       const blocks = Array.from(container.children);
       for (let i = 0; i < blocks.length; i++) {
@@ -702,13 +703,14 @@ function arrayBufferToBase64(buf: ArrayBuffer): string {
  * code, attributs data-* internes) — le contenu sémantique (titres,
  * paragraphes, gras/italique, listes, citations, références de notes)
  * reste intact. */
-function stripObsidianCruft(container: HTMLElement): void {
+function stripObsidianCruft(container: HTMLElement, keepAttribute?: (element: Element, name: string) => boolean): void {
   container
     .querySelectorAll("button, .copy-code-button, .edit-block-button, .callout-icon, .collapse-indicator")
     .forEach((el) => el.remove());
   container.querySelectorAll("*").forEach((el) => {
     for (const attr of Array.from(el.attributes)) {
-      if (attr.name.startsWith("data-") && attr.name !== "data-footnote-id" && attr.name !== CSL_BIBLIOGRAPHY_ANCHOR_ATTR) {
+      if (attr.name.startsWith("data-") && attr.name !== "data-footnote-id"
+        && attr.name !== CSL_BIBLIOGRAPHY_ANCHOR_ATTR && !keepAttribute?.(el, attr.name)) {
         el.removeAttribute(attr.name);
       }
     }

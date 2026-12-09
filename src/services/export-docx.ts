@@ -20,6 +20,7 @@ import {
   LineRuleType,
 } from "docx";
 import type { App, TFolder } from "obsidian";
+import { Notice } from "obsidian";
 import type { IParagraphStyleOptions, ISectionOptions, IStylesOptions } from "docx";
 import { renderManuscriptHtml } from "./export-render.js";
 import { applyPandocCitationPreview, type ExportCitationSettings } from "./pandoc-citation-preview.js";
@@ -44,6 +45,8 @@ import {
 import { inlineChildren, blockToParagraphs, headingPageBreakBefore, measureWordBodyLineTwips, type DocxBlock } from "./docx-blocks.js";
 import { resolvePageGeometry } from "./page-geometry.js";
 import { docxFrontImageLayout, docxImageLayout, docxPageDimensions } from "./docx-page-layout.js";
+import { containsDocxMath, keepDocxMathAttribute, prepareDocxMath } from "./docx-math.js";
+import { t } from "../i18n/index.js";
 import { applyDocxListNumbers } from "./docx-list-numbering.js";
 import { createDropCapSelector } from "./export-drop-caps.js";
 import { generatedContentsDescriptor, type GeneratedContentsKind } from "./generated-contents.js";
@@ -262,7 +265,10 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
       }
     : undefined;
   const beforeVariant = (container: HTMLElement) => applyDocxListNumbers(container, renderMarkdown);
-  const { containerEl, footnotes, images }: RenderedManuscript = await renderManuscriptHtml(app, renderMarkdown, sourcePath, [], contentVariant ?? null, beforeVariant, afterVariant);
+  const { containerEl, footnotes, images }: RenderedManuscript = await renderManuscriptHtml(
+    app, renderMarkdown, sourcePath, [], contentVariant ?? null, beforeVariant, afterVariant, keepDocxMathAttribute,
+  );
+  const equations = await prepareDocxMath([containerEl, ...footnotes.map(note => note.contentElement)], t("export.docx.mathSourceMissing"));
 
   const footnoteIdByHref = new Map<string, number>();
   const footnoteMap: Record<string, { children: Paragraph[] }> = {};
@@ -414,6 +420,7 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
     }
     const tag = (child as HTMLElement).tagName;
     const opening = dropCapExcluded ? null : selectDropCap?.(child);
+    const hasMath = /^H[1-6]$/u.test(tag) && containsDocxMath(child);
     if (currentStructuralPart && isManuscriptTemplate && ["H1", "H2", "H3", "H4", "H5", "H6"].includes(tag)) {
       const partText = (child.textContent || "").toLocaleUpperCase("fr");
       const rtlPart = containsArabicScript(partText);
@@ -422,12 +429,12 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
         pageBreakBefore: true,
         alignment: AlignmentType.CENTER,
         children: [
-          new TextRun({
+          ...(hasMath ? inlineChildren(child, footnoteIdByHref, images, { bold: true, allCaps: true, size: 32 }) : [new TextRun({
             text: partText,
             bold: true,
             size: 32,
             ...(rtlPart ? { font: docxFont(headingFontFor(headingLevelKey(tag))), rightToLeft: true } : {}),
-          }),
+          })]),
           new PageBreak(),
         ],
       }));
@@ -437,6 +444,12 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
     if (["H1", "H2", "H3", "H4", "H5", "H6"].includes(tag) && currentSourceSegment && !currentFrontType) {
       const sourceTitle = currentSourceSegment.sourceTitle ? normalized(currentSourceSegment.sourceTitle) : "";
       const sourceSubtitle = currentSourceSegment.sourceSubtitle ? normalized(currentSourceSegment.sourceSubtitle) : "";
+      const next = child.nextElementSibling;
+      const hasMathInSubtitle = sourceSubtitle && next && /^H[1-6]$/u.test(next.tagName) && containsDocxMath(next);
+      if (!structuralHeadingHandled && (hasMath || hasMathInSubtitle)) {
+        structuralHeadingHandled = true;
+        subtitleHeadingSkipped = true;
+      }
       if (!structuralHeadingHandled && (sourceTitle || sourceSubtitle)) {
         structuralHeadingHandled = true;
         const content = sourceTitle || sourceSubtitle;
@@ -459,7 +472,7 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
         (currentFrontBuffer || bodyParagraphs).push(new Paragraph({ heading: headingLevelForTag[tag], pageBreakBefore: headingPageBreakBefore(tag, headings), children: runs }));
         continue;
       }
-      if (structuralHeadingHandled && sourceSubtitle && !subtitleHeadingSkipped && normalized(child.textContent || "") === sourceSubtitle) {
+      if (structuralHeadingHandled && !hasMath && sourceSubtitle && !subtitleHeadingSkipped && normalized(child.textContent || "") === sourceSubtitle) {
         subtitleHeadingSkipped = true;
         continue;
       }
@@ -644,5 +657,13 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
     ],
   });
 
-  return Packer.toBuffer(doc);
+  const buffer = await Packer.toBuffer(doc);
+  const fallbacks = equations.filter(equation => equation.reason !== undefined);
+  if (fallbacks.length) {
+    const missing = fallbacks.filter(equation => equation.source === undefined).length;
+    const reasons = Array.from(new Set(fallbacks.map(equation => equation.reason)));
+    console.warn("Feuillets DOCX math", { fallbacks: fallbacks.length, missing, reasons });
+    new Notice(t("export.docx.mathFallback", { count: String(fallbacks.length), missing: String(missing) }));
+  }
+  return buffer;
 }

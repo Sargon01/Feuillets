@@ -51,6 +51,7 @@ import { readCslBibliographyLayout, cslBibliographyTabPositionPt } from "./csl-b
 import { normalizeFootnoteFragment } from "./footnote-dom.js";
 import { CSL_BIBLIOGRAPHY_ANCHOR_ATTR } from "./csl-bibliography-anchor.js";
 import { paragraphLayoutPropertiesOf } from "./document-layout.js";
+import { docxMathOf } from "./docx-math.js";
 import {
   DOCX_CAPTION_FONT_PT, DOCX_CAPTION_SPACING, fitDocxImage, isLongDocxCaption,
   type DocxImageLayout, type DocxImagePlacement,
@@ -76,6 +77,7 @@ export type DocxBlock = Paragraph | Table;
 
 type InlineMarks = {
   bold?: boolean;
+  allCaps?: boolean;
   italics?: boolean;
   color?: string;
   size?: number;
@@ -222,6 +224,8 @@ function authoredAlignment(el: ExportDomElement): IParagraphOptions["alignment"]
  * @returns {any[]}
  */
 export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<string, number>, images: ExportImages = new Map(), defaultMarks: InlineMarks = {}, normalizeAfterBreak = false, omitNestedLists = false, resolveBookmark?: (href: string) => string | undefined, raised?: InlineMarks, layout?: InlineLayout) {
+  const equation = docxMathOf(el);
+  if (equation) return [equation.run];
   const runs: ParagraphChild[] = [];
   let afterBreak = false;
   let hasVisibleRuns = false;
@@ -255,6 +259,7 @@ export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<strin
           new TextRun({
             text: visibleText,
             bold: marks.bold,
+            allCaps: marks.allCaps,
             italics: marks.italics,
             color: marks.color,
             size: marks.size,
@@ -273,6 +278,14 @@ export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<strin
       return;
     }
     if (!isExportDomElement(node)) return;
+
+    const equation = docxMathOf(node);
+    if (equation) {
+      runs.push(equation.run);
+      hasVisibleRuns = true;
+      afterBreak = false;
+      return;
+    }
 
     const tag = node.tagName.toLowerCase();
     // Block content is emitted separately by the list converter.
@@ -713,6 +726,14 @@ export function blockToParagraphs(
     })];
   }
   const manualPageBreak = !!frontOverride?.manualPageBreak || el.classList.contains("feuillets-page-break-before");
+  const equation = docxMathOf(el);
+  if (equation) {
+    return [new Paragraph({
+      ...(manualPageBreak ? { pageBreakBefore: true } : {}),
+      ...(equation.display ? { alignment: AlignmentType.CENTER } : {}),
+      children: [equation.run],
+    })];
+  }
   // A manual body break is independent of title-page typography.
   if (frontOverride && !("style" in frontOverride || "isTitleLine" in frontOverride)) frontOverride = null;
 
