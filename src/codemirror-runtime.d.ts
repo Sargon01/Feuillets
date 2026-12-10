@@ -3,6 +3,10 @@ declare module "@codemirror/state" {
   export const StateField: unknown;
   export const EditorState: unknown;
   export const Prec: unknown;
+  export class EditorSelection {
+    static range(anchor: number, head: number): { anchor: number; head: number };
+    static create(ranges: readonly { anchor: number; head: number }[], mainIndex?: number): EditorSelection;
+  }
   export class Compartment {
     of(extension: unknown): unknown;
     reconfigure(extension: unknown): unknown;
@@ -15,6 +19,11 @@ declare module "@codemirror/state" {
   export class ChangeSet {
     static of(changes: readonly { from: number; to: number; insert: string }[], length: number): ChangeSet;
     apply(doc: Text): Text;
+    compose(other: ChangeSet): ChangeSet;
+    iterChanges(
+      fn: (from: number, to: number, newFrom: number, newTo: number, inserted: Text) => void,
+      individual?: boolean,
+    ): void;
     mapPos(position: number, association?: number): number;
   }
 }

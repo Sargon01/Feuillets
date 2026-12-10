@@ -1,9 +1,24 @@
+import {
+  maskSourceSpans, sourceMathBlocks, unionSourceSpans, type SourceBlockSpan, type SourceMathContainer, type SourceSpan,
+} from "./source-markdown-syntax.js";
+
 /** Source-only protections applied after Markdown has identified its own syntax. */
 const LATEX_ARGUMENT_COMMANDS =
   /\\(?:label|ref|eqref|pageref|cite|citet|citep|includepdf|includegraphics|input|include|bibliography|bibliographystyle|pagestyle|thispagestyle|begin|end|addcontentsline|vspace|hspace|newcommand|renewcommand)(?![A-Za-z])\*?/y;
 
 const URL = /(?:[a-z][a-z0-9+.-]*:\/\/|mailto:|www\.)[^\s<>"`{}]+/iy;
 const PATH = /(?:[A-Za-z]:[\\/]|\\\\(?=[\w.-]+\\)|\/(?!\/)|(?:~|\.{1,2})\/)(?:\\[ \u00a0]|[^\s<>"`()[\]{}])*/uy;
+const SOURCE_URL = new RegExp(URL.source.replace("[^", "[^\\0"), URL.flags);
+const SOURCE_PATH = new RegExp(PATH.source.replace("[^", "[^\\0"), PATH.flags);
+const SOURCE_LATEX_COMMAND = /\\[A-Za-z]+\*?/y;
+const RELATIVE_FILE_PATH = /(?:[\p{L}\p{N}_.'’-]+\/)+(?:\\[ \u00a0]|[\p{L}\p{N}_.'’-])+\.[\p{L}\p{N}]+/uy;
+const DOCUMENT_EXTENSION = /\.(?:md|txt|pdf|docx|odt|tex|bib|csl)(?![\p{L}\p{N}_])/iu;
+const DOCUMENT_FILENAME = new RegExp("[\\p{L}\\p{N}_.'’-]+" + DOCUMENT_EXTENSION.source, "iuy");
+const SOURCE_SCAN_TRIGGER = new RegExp(
+  String.raw`[/@$\\{]|\[\^|[0-9]:|:::| {2}\r?\n|mailto:|www\.|` + DOCUMENT_EXTENSION.source, "iu",
+);
+const PANDOC_DIV_FENCE = /[ \t]*(?:>[ \t]*)*:{3,}(?=[ \t{\r\n]|$)[^\r\n]*/y;
+const MARKDOWN_HARD_BREAK = / {2,}(?=\r?\n)/y;
 const TIME = /\d{1,2}:\d{2}(?::\d{2})?(?!\w)/y;
 // Same unbraced word/internal-punctuation rules as the Pandoc citation parser.
 // The braced alternative stops at the first brace or whitespace on failed input.
@@ -16,7 +31,7 @@ const WORD_CHAR = /[\p{L}\p{N}_]/u;
 const WHITESPACE = /\s/;
 const PATH_TOKEN_CHAR = /[\p{L}\p{N}_.+-]/u;
 
-export type InlineMarkdownSpan = { to: number; kind: "escape" | "wikilink" | "reference" };
+export type InlineMarkdownSpan = { to: number; kind: "escape" | "wikilink" | "reference" | "option" };
 
 function endOfMatch(pattern: RegExp, text: string, from: number): number {
   pattern.lastIndex = from;
@@ -43,11 +58,18 @@ function latexArgumentEnd(text: string, from: number): number {
   return text.length;
 }
 
-function latexCommandEnd(text: string, from: number): number {
-  let end = endOfMatch(LATEX_ARGUMENT_COMMANDS, text, from);
+function latexCommandEnd(
+  text: string, from: number, preserveSource: boolean, inline: ReadonlyMap<number, InlineMarkdownSpan>, offset: number,
+): number {
+  let end = endOfMatch(preserveSource ? SOURCE_LATEX_COMMAND : LATEX_ARGUMENT_COMMANDS, text, from);
   if (end === from) return from;
   while (end < text.length) {
     const arg = endOfMatch(ARGUMENT_SPACE, text, end);
+    const option = preserveSource ? inline.get(offset + arg) : undefined;
+    if (option?.kind === "option") {
+      end = option.to - offset;
+      continue;
+    }
     if (text[arg] !== "{" && text[arg] !== "[") break;
     // Keep Markdown’s note and wikilink openers available to compilation.
     if (text[arg] === "[" && (text[arg + 1] === "^" || text[arg + 1] === "[")) break;
@@ -112,17 +134,44 @@ function atLineEnd(text: string, from: number): boolean {
   return end === text.length || text[end] === "\n" || text.startsWith("\r\n", end);
 }
 
+function latexEnvironmentEnds(text: string): ReadonlyMap<number, number> {
+  const opens: { name: string; from: number }[] = [];
+  const ends = new Map<number, number>();
+  for (const token of text.matchAll(/\\\\|\\(begin|end)\{([A-Za-z]+\*?)\}/g)) {
+    const [, command, name] = token;
+    if (command === "begin") opens.push({ name, from: token.index });
+    if (command === "end" && opens[opens.length - 1]?.name === name) {
+      ends.set(opens.pop()!.from, token.index + token[0].length);
+    }
+  }
+  return ends;
+}
+
 function scanParagraph(
   text: string,
   offset: number,
   inline: ReadonlyMap<number, InlineMarkdownSpan>,
   protect: (from: number, to: number) => void,
   protectCitekeys: boolean,
+  preserveSource: boolean,
 ): void {
   // A failed search rules out another attempt with the same delimiter
   // before the boundary it reached. Successful spans are consumed outright.
   const retryFrom = new Map<MathDelimiter, number>();
+  const environments = preserveSource && text.includes("\\begin{") ? latexEnvironmentEnds(text) : undefined;
   for (let i = 0; i < text.length;) {
+    if (preserveSource && text[i] === "\0") {
+      do { i++; } while (text[i] === "\0");
+      continue;
+    }
+    if (preserveSource && (i === 0 || text[i - 1] === "\n")) {
+      const fenceEnd = endOfMatch(PANDOC_DIV_FENCE, text, i);
+      if (fenceEnd > i) {
+        protect(offset + i, offset + fenceEnd);
+        i = fenceEnd;
+        continue;
+      }
+    }
     const span = inline.get(offset + i);
     if (span?.kind === "wikilink") {
       i = span.to - offset;
@@ -139,22 +188,31 @@ function scanParagraph(
     if (ch === "[" && next === "^") {
       const noteEnd = endOfMatch(FOOTNOTE_MARKER, text, i);
       if (noteEnd > i) {
-        if (!protectCitekeys) protect(offset + i, offset + noteEnd);
-        i = noteEnd;
+        const end = preserveSource && text[noteEnd] === ":" ? noteEnd + 1 : noteEnd;
+        if (!protectCitekeys || preserveSource) protect(offset + i, offset + end);
+        i = end;
         continue;
       }
     }
     const previous = text[i - 1] ?? "";
     const boundary = !WORD_CHAR.test(previous) && previous !== "\\";
-    let end = i;
-    if (boundary && !PATH_TOKEN_CHAR.test(previous) && ch !== "$" && ch !== "@") {
-      end = endOfMatch(URL, text, i);
-      if (end === i && previous !== "/") end = endOfMatch(PATH, text, i);
+    let end = environments?.get(i) ?? i;
+    if (preserveSource && ch === " " && previous !== " ") end = endOfMatch(MARKDOWN_HARD_BREAK, text, i);
+    if (end === i && boundary && !PATH_TOKEN_CHAR.test(previous) && ch !== "$" && ch !== "@") {
+      end = endOfMatch(preserveSource ? SOURCE_URL : URL, text, i);
+      if (end === i && previous !== "/") end = endOfMatch(preserveSource ? SOURCE_PATH : PATH, text, i);
+      if (preserveSource && end === i && previous !== "/" && previous !== "'" && previous !== "’" && WORD_CHAR.test(ch)) {
+        end = endOfMatch(RELATIVE_FILE_PATH, text, i);
+        if (end === i) end = endOfMatch(DOCUMENT_FILENAME, text, i);
+      }
       if (end === i && /\d/.test(ch)) end = endOfMatch(TIME, text, i);
     }
     if (protectCitekeys && end === i && ch === "@" && boundary) end = endOfMatch(CITEKEY, text, i);
     if (end === i && ch === "{" && next === "#") end = endOfMatch(ATTRIBUTE_ID, text, i);
-    if (end === i && ch === "\\" && boundary) end = latexCommandEnd(text, i);
+    if (end === i && ch === "\\") {
+      if (preserveSource && (next === " " || next === "\u00a0")) end = i + 2;
+      else if (boundary || preserveSource) end = latexCommandEnd(text, i, preserveSource, inline, offset);
+    }
 
     let delimiter: MathDelimiter | undefined;
     let tokenEnd = i + 1;
@@ -194,9 +252,10 @@ export function scanTechnicalSyntax(
   inline: ReadonlyMap<number, InlineMarkdownSpan>,
   emit: (from: number, to: number, technical: boolean) => void,
   protectCitekeys = true,
+  preserveSource = false,
 ): void {
   const text = source.slice(from, to);
-  if (!inline.size && !/[:/@$\\{.]/.test(text)) {
+  if (!inline.size && !(preserveSource ? SOURCE_SCAN_TRIGGER : /[:/@$\\{.]/).test(text)) {
     if (from < to) emit(from, to, false);
     return;
   }
@@ -214,12 +273,50 @@ export function scanTechnicalSyntax(
     const blank = /^\s*$/.test(line[0].slice(prefix.length));
     if (blank || (line.index > 0 && quote !== previousQuote)) {
       const scanFrom = Math.max(paragraph, start - from);
-      if (scanFrom < line.index) scanParagraph(text.slice(scanFrom, line.index), from + scanFrom, inline, protect, protectCitekeys);
+      if (scanFrom < line.index) scanParagraph(text.slice(scanFrom, line.index), from + scanFrom, inline, protect, protectCitekeys, preserveSource);
       paragraph = blank ? line.index + line[0].length : line.index;
     }
     previousQuote = quote;
   }
   const scanFrom = Math.max(paragraph, start - from);
-  scanParagraph(text.slice(scanFrom), from + scanFrom, inline, protect, protectCitekeys);
+  scanParagraph(text.slice(scanFrom), from + scanFrom, inline, protect, protectCitekeys, preserveSource);
   if (start < to) emit(start, to, false);
+}
+
+/** Scan source syntax against the fixed-width Markdown view. Delimiters in
+ * opaque spans cannot match. A final interval union retains the full span
+ * even when a TeX, URL, or other lexical match crosses one of its edges. */
+export function scanSourceTechnicalSyntax(
+  text: string,
+  inline: SourceSpan[],
+  blocks: SourceBlockSpan[],
+  markers: ReadonlyMap<number, InlineMarkdownSpan>,
+  containers: SourceMathContainer[],
+  emit: (from: number, to: number, technical: boolean) => void,
+): void {
+  const markdown = unionSourceSpans([...inline, ...blocks]);
+  const view = markdown.length ? maskSourceSpans(text, markdown) : text;
+  const maths = sourceMathBlocks(view, containers, blocks);
+  const lexical: SourceSpan[] = [];
+  const record = (from: number, to: number, technical: boolean) => {
+    if (technical) lexical.push({ from, to });
+  };
+  let end = 0;
+  for (const { from, to } of unionSourceSpans([...blocks, ...maths])) {
+    if (end < from) scanTechnicalSyntax(view, end, from, markers, record, true, true);
+    end = to;
+  }
+  if (end < text.length) scanTechnicalSyntax(view, end, text.length, markers, record, true, true);
+
+  const escapes: SourceSpan[] = [];
+  for (const [from, marker] of markers) if (marker.kind === "escape") escapes.push({ from, to: marker.to });
+  const protectedSpans = unionSourceSpans([...markdown, ...maths, ...lexical,
+    ...escapes]);
+  end = 0;
+  for (const { from, to } of protectedSpans) {
+    if (end < from) emit(end, from, false);
+    emit(from, to, true);
+    end = to;
+  }
+  if (end < text.length) emit(end, text.length, false);
 }

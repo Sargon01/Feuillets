@@ -7,8 +7,11 @@
 
 import { parser } from "@lezer/markdown";
 import { parseMarkdownWithBoundedDestinations } from "./markdown-destination-parser.js";
-import { pandocImageAttributeEnd, trailingHeadingAttributeStart } from "../services/image-markdown.js";
-import { scanTechnicalSyntax, type InlineMarkdownSpan } from "./compile-technical-syntax.js";
+import { bareMarkdownImageParts, pandocImageAttributeEnd, trailingHeadingAttributeStart } from "../services/image-markdown.js";
+import { scanSourceTechnicalSyntax, scanTechnicalSyntax, type InlineMarkdownSpan } from "./compile-technical-syntax.js";
+import {
+  maskObsidianComments, obsidianCommentSpans, type SourceBlockSpan, type SourceMathContainer, type SourceSpan,
+} from "./source-markdown-syntax.js";
 import { frenchTypography } from "./core.js";
 import { renamespaceFootnotes, renumberFootnotesAcrossTexts } from "./footnotes.js";
 
@@ -40,6 +43,37 @@ const compilationParser = parser.configure({
         : -1;
     },
   }],
+});
+
+const sourceParser = compilationParser.configure({
+  defineNodes: ["PandocAttribute", "DenseInlineSource", "BareImageTail"],
+  parseInline: [
+    {
+      name: "BoundInlineParsing",
+      before: "Escape",
+      parse(context, _next, position) {
+        if (position !== context.offset || context.text.length < 8192) return -1;
+        // Lezer scans earlier inline elements at every closing link marker.
+        // Keep unusually dense paragraphs intact rather than retrying syntax
+        // or guessing at link boundaries while editing the source.
+        const markers = /[[\]_*`<{]/g;
+        for (let count = 0; markers.test(context.text); count++) {
+          if (count === 1024) return context.addElement(context.elt("DenseInlineSource", position, context.end));
+        }
+        return -1;
+      },
+    },
+    {
+      name: "PandocAttribute",
+      before: "Link",
+      parse(context, next, position) {
+        if (next !== 123) return -1;
+        const start = position - context.offset;
+        const end = pandocImageAttributeEnd(context.text, start);
+        return end > start ? context.addElement(context.elt("PandocAttribute", position, context.offset + end)) : -1;
+      },
+    },
+  ],
 });
 
 /**
@@ -101,34 +135,81 @@ interface MarkdownPiece {
 /** Separate readable text from syntax before any of the compilation passes.
  * Full references have a separate key. In shortcut and collapsed references
  * the first bracketed span is itself the key, even though it also displays. */
-function splitTechnicalMarkdown(text: string, sharedReferences?: ReadonlySet<string>, scanCitekeys = false): MarkdownPiece[] {
+export function splitTechnicalMarkdown(
+  text: string,
+  sharedReferences?: ReadonlySet<string>,
+  mode: "compile" | "citations" | "source" = "compile",
+): MarkdownPiece[] {
+  const source = mode === "source";
+  const scanCitekeys = mode === "citations";
   const pieces: MarkdownPiece[] = [];
+  const emit = (from: number, to: number, technical: boolean) => {
+    pieces.push({ text: text.slice(from, to), technical });
+  };
   let position = 0;
   let inline = new Map<number, InlineMarkdownSpan>();
   const appendReadable = (to: number) => {
-    scanTechnicalSyntax(text, position, to, inline, (from, end, technical) => {
-      pieces.push({ text: text.slice(from, end), technical });
-    }, !scanCitekeys);
+    scanTechnicalSyntax(text, position, to, inline, emit, !scanCitekeys);
     inline = new Map();
   };
-  if (!/[[<&`~\\]/.test(text) && !(scanCitekeys && text.includes("{"))) {
-    appendReadable(text.length);
+  if (!/[[<&`~\\]/.test(text) && !((scanCitekeys || source) && text.includes("{")) &&
+      !(source && /\$\$|%%|^(?: {4}| {0,3}\t| {0,3}>)/m.test(text))) {
+    if (source) scanTechnicalSyntax(text, 0, text.length, inline, emit, true, true);
+    else appendReadable(text.length);
     return pieces;
   }
 
-  const tree = parseMarkdownWithBoundedDestinations(text, compilationParser);
+  const bareImages = new Map<number, SourceSpan>();
+  const bareTails = new Map<number, number>();
+  if (source && text.includes("![")) {
+    for (const match of text.matchAll(/^ {0,3}(!\[[^\r\n]*)/gm)) {
+      const line = match[1].trimEnd();
+      const bare = bareMarkdownImageParts(line);
+      if (!bare) continue;
+      const start = match.index + match[0].length - match[1].length;
+      bareImages.set(start, { from: start + bare.captionEnd, to: start + line.length });
+      bareTails.set(start + bare.captionEnd + 1, start + line.length);
+    }
+  }
+
+  // CommonMark can otherwise parse the first word of a note as a link
+  // destination, hiding inline syntax in its definition from the tree.
+  const input = source ? text.replace(/^( {0,3}(?:>[ \t]*)*\[\^[^[\]\r\n]+\]):/gm, "$1\0") : text;
+  const markdownParser = !source ? compilationParser : !bareTails.size ? sourceParser : sourceParser.configure({
+    parseInline: [{
+      name: "BareImageTail",
+      before: "Link",
+      parse(context, next, position) {
+        const end = next === 40 ? bareTails.get(position) : undefined;
+        return end !== undefined && end <= context.end
+          ? context.addElement(context.elt("BareImageTail", position, end)) : -1;
+      },
+    }],
+  });
+  const sourceInline = source && text.includes("%%") ? obsidianCommentSpans(input, markdownParser) : [];
+  const tree = parseMarkdownWithBoundedDestinations(sourceInline.length ? maskObsidianComments(input, sourceInline) : input, markdownParser);
+  const sourceBlocks: SourceBlockSpan[] = [];
+  const mathContainers: SourceMathContainer[] = [];
   const localReferences = new Set<string>();
   if (!sharedReferences && text.includes("]:")) addReferenceKeys(text, tree, localReferences);
   const references = sharedReferences ?? localReferences;
 
   const protect = (from: number, to: number) => {
+    if (source) {
+      sourceBlocks.push({ from, to });
+      return;
+    }
     if (to <= position) return;
     if (from > position) appendReadable(from);
     pieces.push({ text: text.slice(Math.max(from, position), to), technical: true });
     position = to;
   };
+  const protectInline = source
+    ? (from: number, to: number) => { sourceInline.push({ from, to }); }
+    : protect;
+  const attributeEnd = (image: boolean, to: number) => image || source ? pandocImageAttributeEnd(text, to) : to;
   const htmlCodeEnds = new Map<number, number>();
-  if (scanCitekeys && /<code\b/i.test(text)) {
+  if ((scanCitekeys || source) && /<code\b/i.test(text)) {
     let opening: number | undefined;
     tree.iterate({ enter(node) {
       if (node.name !== "HTMLTag") return;
@@ -160,6 +241,34 @@ function splitTechnicalMarkdown(text: string, sharedReferences?: ReadonlySet<str
         protect(node.from, htmlCodeEnds.get(node.from) ?? node.to);
         return false;
       }
+      if (source) {
+        if (node.name === "Blockquote") mathContainers.push({ from: node.from, to: node.to });
+        if (node.name === "ListItem") {
+          const mark = node.node.getChild("ListMark");
+          if (mark) mathContainers.push({ from: node.from, to: node.to, listMarkTo: mark.to });
+        }
+        if (node.name === "CodeBlock") {
+          sourceBlocks.push({ from: node.from, to: node.to, indentedCode: true });
+          return false;
+        }
+        const codeEnd = htmlCodeEnds.get(node.from);
+        if (codeEnd !== undefined) {
+          const nextLine = text.indexOf("\n", node.from);
+          (nextLine < 0 || codeEnd <= nextLine ? protectInline : protect)(node.from, codeEnd);
+          return false;
+        }
+        if (node.name === "HTMLBlock" || node.name === "CommentBlock" || node.name === "ProcessingInstructionBlock") {
+          protect(node.from, node.to);
+          return false;
+        }
+        if (node.name === "ObsidianWikilink" || node.name === "Comment" || node.name === "HTMLTag" ||
+            node.name === "PandocAttribute" || node.name === "InlineCode" || node.name === "Entity" ||
+            node.name === "Autolink" || node.name === "ProcessingInstruction" ||
+            node.name === "DenseInlineSource") {
+          protectInline(node.from, node.to);
+          return false;
+        }
+      }
       if (node.name === "Escape" || node.name === "ObsidianWikilink") {
         // Inline math can contain Markdown escapes. Keep them available as
         // source text, while retaining their protection in the prose pass.
@@ -175,31 +284,43 @@ function splitTechnicalMarkdown(text: string, sharedReferences?: ReadonlySet<str
       if (node.name === "Link" || node.name === "Image") {
         const image = node.name === "Image";
         if (image && text.startsWith("![[", node.from) && text.slice(node.to - 2, node.to) === "]]") {
-          protect(node.from, node.to);
+          protectInline(node.from, node.to);
           return false;
+        }
+        const bare = source && image && !node.node.getChild("URL") ? bareImages.get(node.from) : undefined;
+        if (bare) {
+          protectInline(node.from, node.from + 2);
+          protectInline(bare.from, bare.to);
         }
         const label = node.node.getChild("LinkLabel");
         if (label && label.to - label.from === 2) {
-          protect(node.from, image ? pandocImageAttributeEnd(text, node.to) : node.to);
+          protectInline(node.from, attributeEnd(image, node.to));
           return false;
         }
         const explicit = label || node.node.getChild("URL") || node.node.getChild("LinkTitle") ||
-          (scanCitekeys && node.node.getChildren("LinkMark").some((mark) => text[mark.from] === "("));
-        if (label && !image && !references.has(referenceKey(text.slice(label.from, label.to)))) {
+          ((scanCitekeys || source) && node.node.getChildren("LinkMark").some((mark) => text[mark.from] === "("));
+        const unresolved = label && !image && !references.has(referenceKey(text.slice(label.from, label.to)));
+        if (source && unresolved) {
+          // Two undefined brackets can be LaTeX options. The lexical pass
+          // may claim both together when they are arguments of a command.
+          inline.set(node.from, { to: node.to, kind: "option" });
+        }
+        if (!source && unresolved) {
           // Unresolved [a][b] can also be consecutive LaTeX options. The
           // syntax scanner keeps both Markdown marks opaque to math.
           inline.set(node.from, { to: node.from + 1, kind: "reference" });
         } else if (explicit) {
-          protect(node.from, node.from + (image ? 2 : 1));
+          protectInline(node.from, node.from + (image ? 2 : 1));
         } else if (references.size && references.has(referenceKey(text.slice(node.from + (image ? 1 : 0), node.to)))) {
-          protect(node.from, image ? pandocImageAttributeEnd(text, node.to) : node.to);
+          protectInline(node.from, attributeEnd(image, node.to));
           return false;
         }
       }
       if (node.name === "LinkLabel" && (node.node.parent?.name === "Link" || node.node.parent?.name === "Image")) {
-        const end = node.node.parent.name === "Image" ? pandocImageAttributeEnd(text, node.to) : node.to;
-        if (node.node.parent.name === "Image" || references.has(referenceKey(text.slice(node.from, node.to)))) {
-          protect(node.from - 1, end);
+        const image = node.node.parent.name === "Image";
+        const end = attributeEnd(image, node.to);
+        if (source || image || references.has(referenceKey(text.slice(node.from, node.to)))) {
+          protectInline(node.from - 1, end);
         } else {
           inline.set(node.from - 1, { to: end, kind: "reference" });
         }
@@ -208,8 +329,7 @@ function splitTechnicalMarkdown(text: string, sharedReferences?: ReadonlySet<str
       if (node.name !== "LinkMark" || text[node.from] !== "(") return;
       const owner = node.node.parent;
       if (owner?.name !== "Image" && owner?.name !== "Link") return;
-      const end = owner.name === "Image" ? pandocImageAttributeEnd(text, owner.to) : owner.to;
-      protect(node.from - 1, end);
+      protectInline(node.from - 1, attributeEnd(owner.name === "Image", owner.to));
     },
     leave(node) {
       if (headingAttribute && /^(?:ATX|Setext)Heading[1-6]$/.test(node.name)) {
@@ -218,13 +338,14 @@ function splitTechnicalMarkdown(text: string, sharedReferences?: ReadonlySet<str
       }
     },
   });
-  appendReadable(text.length);
+  if (source) scanSourceTechnicalSyntax(text, sourceInline, sourceBlocks, inline, mathContainers, emit);
+  else appendReadable(text.length);
   return pieces;
 }
 
 /** Leave citation keys readable while retaining the compilation syntax boundaries. */
 export function maskTechnicalMarkdownForCitations(text: string, references?: ReadonlySet<string>): string {
-  return splitTechnicalMarkdown(text, references, true)
+  return splitTechnicalMarkdown(text, references, "citations")
     .map((piece) => piece.technical ? piece.text.replace(/[^\r\n]/g, "\u0000") : piece.text)
     .join("");
 }

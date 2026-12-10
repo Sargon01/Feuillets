@@ -59,6 +59,7 @@ const LEGACY_FIELD_ALIASES: Record<string, string[]> = {
  * - jamais d'écriture : le fichier source n'est pas modifié.
  */
 const FRONTMATTER_BLOCK_RE = /^\uFEFF?---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/;
+const PANDOC_FRONTMATTER_BLOCK_RE = /^\uFEFF?---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
 
 export function stripFrontmatter(content: string): string {
   if (typeof content !== "string" || !content) return "";
@@ -74,9 +75,9 @@ export function stripFrontmatter(content: string): string {
  * `stripFrontmatter` (BOM, CRLF, YAML vide) : un seul découpage, jamais une
  * seconde expression régulière qui pourrait diverger.
  */
-export function splitFrontmatter(content: string): { frontmatter: string; body: string } {
+export function splitFrontmatter(content: string, allowPandocEndMarker = false): { frontmatter: string; body: string } {
   if (typeof content !== "string" || !content) return { frontmatter: "", body: "" };
-  const match = content.match(FRONTMATTER_BLOCK_RE);
+  const match = content.match(allowPandocEndMarker ? PANDOC_FRONTMATTER_BLOCK_RE : FRONTMATTER_BLOCK_RE);
   if (!match) return { frontmatter: "", body: content };
   return { frontmatter: match[0], body: content.slice(match[0].length) };
 }

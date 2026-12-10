@@ -113,5 +113,5 @@ export const Prec = {
 const realStateUrl = new URL(import.meta.url.includes("/.test-dist/")
   ? "../../../../node_modules/@codemirror/state/dist/index.js"
   : "../node_modules/@codemirror/state/dist/index.js", import.meta.url);
-const { ChangeSet, Text } = await import(realStateUrl.href);
-export { ChangeSet, Text };
+const { ChangeSet, EditorSelection, Text } = await import(realStateUrl.href);
+export { ChangeSet, EditorSelection, Text };

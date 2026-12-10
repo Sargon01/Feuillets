@@ -266,7 +266,7 @@ export function compactLineBreaks(text: string): string {
 /** Corrections typographiques françaises. skipFrontmatter : préserve l'en-tête.
  * Le code (bloc ``` ``` ou span `inline`) n'est jamais touché : guillemets et
  * apostrophes y ont un sens syntaxique, pas typographique. */
-export function frenchTypography(text: string, skipFrontmatter: boolean): string {
+export function frenchTypography(text: string, skipFrontmatter: boolean, replaceProseRule?: FrenchTypographyPass): string {
   let head = "";
   let body = text;
   if (skipFrontmatter) {
@@ -277,22 +277,45 @@ export function frenchTypography(text: string, skipFrontmatter: boolean): string
     }
   }
   const NB = " "; // espace fine insécable
-  const applyRules = (s: string): string =>
-    s
-      .replace(/\.\.\./g, "…")
-      .replace(/(^|[\s(«])"([^"]+)"/g, (_, a, inner) => `${a}«${NB}${inner}${NB}»`)
-      .replace(/'/g, "’")
-      .replace(/[ \t]+([;:!?»])/g, `${NB}$1`)
-      .replace(/«[ \t]+/g, `«${NB}`)
-      .replace(/([\wÀ-ÿ…!?.])([;:!?])/g, (m0, a, p) =>
-        p === ";" || p === ":" || p === "!" || p === "?" ? `${a}${NB}${p}` : m0
-      );
+  const applyRules = (s: string): string => {
+    const replace = replaceProseRule ?? replaceFrenchTypographyRule;
+    s = replace(s, /\.\.\./g, () => [{ from: 0, to: 3, insert: "…" }]);
+    s = replace(s, /(^|[\s(«])"([^"]+)"/g, (match, prefix) => [
+      { from: prefix.length, to: prefix.length + 1, insert: `«${NB}` },
+      { from: match.length - 1, to: match.length, insert: `${NB}»` },
+    ]);
+    s = replace(s, /'/g, () => [{ from: 0, to: 1, insert: "’" }]);
+    s = replace(s, /(?<![ \t])[ \t]+([;:!?»])/g, (match) => [{ from: 0, to: match.length - 1, insert: NB }]);
+    s = replace(s, /«[ \t]+/g, (match) => [{ from: 1, to: match.length, insert: NB }]);
+    return replace(s, /([\wÀ-ÿ…!?.])([;:!?])/g, () => [{ from: 1, to: 1, insert: NB }]);
+  };
+  // The source command supplies a view whose technical spans are already masked.
+  if (replaceProseRule) return head + applyRules(body);
   body = body
     .split(/(```[\s\S]*?```|`[^`\n]*`)/g)
     .map((part, i) => (i % 2 === 1 ? part : applyRules(part)))
     .join("");
   return head + body;
 }
+
+export interface FrenchTypographyEdit { from: number; to: number; insert: string }
+
+/** Edits are relative to one match. A match can leave text between its edits
+ * intact, as with guillemets surrounding an inline technical span. */
+export type FrenchTypographyPass = (
+  text: string, pattern: RegExp, edits: (match: string, ...groups: string[]) => FrenchTypographyEdit[],
+) => string;
+
+const replaceFrenchTypographyRule: FrenchTypographyPass = (text, pattern, edits) =>
+  text.replace(pattern, (match, ...groups: string[]) => {
+    let replaced = "";
+    let position = 0;
+    for (const edit of edits(match, ...groups)) {
+      replaced += match.slice(position, edit.from) + edit.insert;
+      position = edit.to;
+    }
+    return replaced + match.slice(position);
+  });
 
 export function todayKey(): string {
   const d = new Date();

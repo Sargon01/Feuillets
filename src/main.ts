@@ -24,8 +24,9 @@ import { type CompileScope, compileScopesEqual, createProjectScope, createFolder
 import type { ScriveningsScrollAnchor } from "./utils/cm-scrivenings-scroll.js";
 import { VIEW_SIDEBAR, VIEW_BOARD, VIEW_NOTES, VIEW_PROPERTIES, VIEW_RESEARCH, VIEW_JOURNAL, VIEW_PROJECT, VIEW_DOCX_REVIEW, VIEW_SIDEBAR_FEUILLETS, VIEW_PREVIEW, VIEW_SCRIVENINGS, VIEW_PRESENTATION_PREVIEW, HIDEABLE_PANELS } from "./constants.js";
 import { migrateLegacyProjectTypes, migrateLegacyTaxonomyEntries } from "./services/project-settings.js";
-import { countWords, escapeRegExp, todayKey, parseStoryDate, compactLineBreaks, frenchTypography, isValidHexColor } from "./utils/core.js";
+import { countWords, escapeRegExp, todayKey, parseStoryDate, compactLineBreaks, isValidHexColor } from "./utils/core.js";
 import { createLiveTypographyExtension } from "./utils/cm-live-typography.js";
+import { applyManualTypography } from "./services/manual-typography-editor.js";
 import { isEligibleTypographyTarget } from "./services/typography-scope.js";
 import { dateKey, statsForDay, resolveProjectStats, validateStatsTable, recordDailyTotal, mergeLegacyStats, trimStatsTable, dailyWordDelta } from "./utils/journal-stats.js";
 import { stripWritingNoise, countSentences, countParagraphs, formatNumber } from "./utils/text-metrics.js";
@@ -2510,18 +2511,9 @@ class FeuilletsPlugin extends Plugin {
           new Notice(t("main.notice.manuscriptFilesOnly"));
           return;
         }
-        const hasSel = editor.somethingSelected();
-        const src = hasSel ? editor.getSelection() : editor.getValue();
-        const out = this.frenchTypography(src, !hasSel);
-        if (out === src) {
+        if (!applyManualTypography(editor)) {
           new Notice(t("main.notice.nothingToFixShort"));
           return;
-        }
-        if (hasSel) editor.replaceSelection(out);
-        else {
-          const cursor = editor.getCursor();
-          editor.setValue(out);
-          editor.setCursor(cursor);
         }
         new Notice(t("main.notice.frenchTypographyApplied"));
       },
@@ -4047,7 +4039,6 @@ class FeuilletsPlugin extends Plugin {
   }
 
   compactLineBreaks(text: string): string { return compactLineBreaks(text); }
-  frenchTypography(text: string, skipFrontmatter: boolean): string { return frenchTypography(text, skipFrontmatter); }
 
   async loadSettings(): Promise<void> {
     /* loadData() est typé `Promise<any>` par l'API Obsidian : la donnée

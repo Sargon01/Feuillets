@@ -97,14 +97,21 @@ export function parseImageMarkdown(embed: string, preserveCaptionEscapes = false
 
   // Feuillets already accepts bare paths containing spaces in standalone
   // images. Keep that fallback for paths that CommonMark does not parse.
-  if (!trimmed.endsWith(")")) return null;
-  const closeAlt = findUnescapedCaptionEnd(trimmed, 2);
-  if (closeAlt < 0) return null;
-  const target = stripAngleBrackets(trimmed.slice(closeAlt + 2, -1));
-  if (!target) return null;
-  const source = trimmed.slice(2, closeAlt);
+  const bare = bareMarkdownImageParts(trimmed);
+  if (!bare) return null;
+  const source = trimmed.slice(2, bare.captionEnd);
   const caption = preserveCaptionEscapes ? source : unescapeImageCaption(source);
-  return { syntax: "markdown", target, ...(caption ? { caption } : {}) };
+  return { syntax: "markdown", target: bare.target, ...(caption ? { caption } : {}) };
+}
+
+/** Source boundary for the existing standalone-image fallback. The caller
+ * supplies the exact trimmed line, after excluding code and comments. */
+export function bareMarkdownImageParts(line: string): { captionEnd: number; target: string } | null {
+  if (!line.startsWith("![") || !line.endsWith(")")) return null;
+  const captionEnd = findUnescapedCaptionEnd(line, 2);
+  if (captionEnd < 0) return null;
+  const target = stripAngleBrackets(line.slice(captionEnd + 2, -1));
+  return target ? { captionEnd, target } : null;
 }
 
 /** Reads an inline image already located by the shared Markdown grammar. */
