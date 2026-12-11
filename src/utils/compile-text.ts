@@ -8,6 +8,7 @@
 import { parser } from "@lezer/markdown";
 import { parseMarkdownWithBoundedDestinations } from "./markdown-destination-parser.js";
 import { bareMarkdownImageParts, pandocImageAttributeEnd, trailingHeadingAttributeStart } from "../services/image-markdown.js";
+import { parsePandocCitationDocument } from "../services/pandoc-citation-parser.js";
 import { scanSourceTechnicalSyntax, scanTechnicalSyntax, type InlineMarkdownSpan } from "./compile-technical-syntax.js";
 import {
   maskObsidianComments, obsidianCommentSpans, type SourceBlockSpan, type SourceMathContainer, type SourceSpan,
@@ -27,6 +28,15 @@ import { renamespaceFootnotes, renumberFootnotesAcrossTexts } from "./footnotes.
    livré, mais le mot qu'il porte, si. */
 const WIKILINK_RE = /(?<!!)\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/g;
 
+function isInlineCitationNote(text: string, from: number, match: string): boolean {
+  if (text[from - 1] !== "^" || !match.includes("@")) return false;
+  let escape = from - 2;
+  while (text[escape] === "\\") escape--;
+  if ((from - 2 - escape) % 2 !== 0) return false;
+  const body = match.slice(1, -1);
+  return parsePandocCitationDocument(body).occurrences[0]?.raw === body;
+}
+
 // Treat a wikilink in a readable label as one inline object so that Lezer
 // can see the enclosing Markdown link before stripWikilinks removes it.
 const compilationParser = parser.configure({
@@ -38,7 +48,8 @@ const compilationParser = parser.configure({
       if (next !== 91 || context.char(position + 1) !== 91) return -1;
       const wiki = /\[\[[^[\]\r\n]+\]\]/y;
       wiki.lastIndex = position - context.offset;
-      return wiki.exec(context.text)
+      const match = wiki.exec(context.text);
+      return match && !isInlineCitationNote(context.text, match.index, match[0])
         ? context.addElement(context.elt("ObsidianWikilink", position, context.offset + wiki.lastIndex))
         : -1;
     },
@@ -101,8 +112,8 @@ export function footnotePrefixFor(path: string): string {
  * (`![[…]]`) sont laissés intacts : ce sont des images, pas des liens.
  */
 export function stripWikilinks(str: string): string {
-  return str.replace(WIKILINK_RE, (_match: string, target: string, alias?: string) =>
-    (alias !== undefined ? alias : target).trim()
+  return str.replace(WIKILINK_RE, (match: string, target: string, alias: string | undefined, from: number) =>
+    isInlineCitationNote(str, from, match) ? match : (alias ?? target).trim()
   );
 }
 

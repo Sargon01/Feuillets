@@ -33,6 +33,14 @@ test("stripWikilinks : embed et lien voisins", () => {
   );
 });
 
+test("compilation preserves bracketed citations at the start of inline Pandoc notes", () => {
+  const input = "Texte^[[@moureau_plume_2006]]. Puis ^[[-@bolter_remediation:_2000]]. [[Dossier|alias]] ![[image.png]] [[@page]]";
+  const expected = input.replace("[[Dossier|alias]]", "alias").replace("[[@page]]", "@page");
+  assert.equal(applyCompileTransforms(input, "fiche"), expected);
+  assert.equal(renumberCompiledFootnotes([expected])[0], expected);
+  assert.equal(stripWikilinks(String.raw`\^[[@page]]`), String.raw`\^@page`);
+});
+
 test("stripWikilinks : plusieurs liens sur la même ligne", () => {
   assert.equal(
     stripWikilinks("[[A]] et [[B|bé]] et [[C]]"),
