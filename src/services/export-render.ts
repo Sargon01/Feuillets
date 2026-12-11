@@ -9,7 +9,7 @@ import { applyContentVariant } from "./content-variant-render.js";
 import type { ContentVariant } from "./content-variants.js";
 import { joinCompiledSegments } from "./compile-segments.js";
 import { flattenPandocCitationElementsForStaticRender } from "./pandoc-citation-preview.js";
-import { STATIC_RENDER_ATTR, STATIC_RENDER_ATTR_VALUE } from "./pandoc-citation-static-csl.js";
+import { protectCitationKeysForStaticMarkdown, STATIC_RENDER_ATTR, STATIC_RENDER_ATTR_VALUE } from "./pandoc-citation-static-csl.js";
 import { CSL_BIBLIOGRAPHY_ANCHOR_ATTR } from "./csl-bibliography-anchor.js";
 import { DROP_CAP_EXCLUDED_CLASS } from "./export-drop-caps.js";
 import { ILLUSTRATION_TABLE_CLASS, ILLUSTRATION_TABLE_MARKER } from "./tables-generator.js";
@@ -106,7 +106,7 @@ export async function renderManuscriptHtml(
   let media: Awaited<ReturnType<typeof inlineImages>>;
   try {
     const renderMarkdown = overrides.length ? injectDocumentLayoutMarkers(markdown, overrides) : markdown;
-    await MarkdownRenderer.render(app, renderMarkdown, container, sourcePath, component);
+    await MarkdownRenderer.render(app, protectCitationKeysForStaticMarkdown(renderMarkdown), container, sourcePath, component);
     applySemanticRoles(container);
     applyDocumentLayoutMarkers(container);
     // MarkdownRenderer.render() runs every registered markdown post-processor,

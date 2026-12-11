@@ -1,7 +1,7 @@
 import { MarkdownRenderer, type App, type Component } from "obsidian";
 import { createScopedElement } from "./citation-render-nodes.js";
 import { flattenPandocCitationElementsForStaticRender } from "./pandoc-citation-preview.js";
-import { STATIC_RENDER_ATTR, STATIC_RENDER_ATTR_VALUE } from "./pandoc-citation-static-csl.js";
+import { protectCitationKeysForStaticMarkdown, STATIC_RENDER_ATTR, STATIC_RENDER_ATTR_VALUE } from "./pandoc-citation-static-csl.js";
 
 /** Render inline captions together, using the same Markdown renderer as the
  * manuscript. The prefix keeps text such as "- panel" in an inline context. */
@@ -19,7 +19,7 @@ export async function renderImageCaptions(
   const holder = createScopedElement(doc, "div");
   holder.setAttribute(STATIC_RENDER_ATTR, STATIC_RENDER_ATTR_VALUE);
   const markdown = captions.map((caption, i) => `${prefix}${i}SLOT ${caption.replace(/\r?\n/g, " ")}`).join("\n\n");
-  await MarkdownRenderer.render(app, markdown, holder, sourcePath, component);
+  await MarkdownRenderer.render(app, protectCitationKeysForStaticMarkdown(markdown), holder, sourcePath, component);
   flattenPandocCitationElementsForStaticRender(holder);
   const marker = new RegExp(`^${prefix}(\\d+)SLOT `);
   for (const paragraph of Array.from(holder.querySelectorAll("p"))) {

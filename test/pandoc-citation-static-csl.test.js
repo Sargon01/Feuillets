@@ -10,6 +10,7 @@ import { CitationEngineRegistry } from "../src/api/citation-engine.js";
 import { CslCitationHost } from "../src/services/csl-citation-host.js";
 import {
   applyNativeCslToStaticRender,
+  protectCitationKeysForStaticMarkdown,
   createStaticDocumentId,
   CITATION_RENDER_CSS,
   STATIC_RENDER_ATTR,
@@ -1647,6 +1648,54 @@ test("Static notes: an unmappable split citation leaves body, notes and bibliogr
   assert.equal(await f.run(), false);
   assert.equal(f.requests.length, 0);
   assert.equal(f.container.outerHTML, before);
+});
+
+test("Static CSL keeps linked groups intact in the body and notes while resolving neighboring groups", async (t) => {
+  const href = "https://hyp.is/note";
+  const group = `[-@doe2023, [sur Hypothesis](${href}); @smith2024, p. 12]`;
+  const f = bibliographyFixture(t, { source: `[@valid2024] ${group} [@later2024]\n\n[^1]: ${group} [@note2024]` });
+  const addGroup = (parent) => {
+    parent.appendChild(f.doc.createTextNode(" [-@doe2023, "));
+    const link = f.doc.createElement("a");
+    link.setAttribute("href", href);
+    link.textContent = "sur Hypothesis";
+    parent.appendChild(link);
+    parent.appendChild(f.doc.createTextNode("; @smith2024, p. 12] "));
+    return link;
+  };
+  f.p.textContent = "[@valid2024]";
+  const bodyLink = addGroup(f.p);
+  f.p.appendChild(f.doc.createTextNode("[@later2024]"));
+  addNoteCall(f.doc, f.p, "fn1");
+  const notes = addNoteDefinitions(f.doc, f.container, [["fn1", ""]]);
+  const note = notes.querySelector("p");
+  const noteLink = addGroup(note);
+  note.appendChild(f.doc.createTextNode("[@note2024]"));
+  const untouched = [bodyLink, noteLink].map((link) => link.outerHTML);
+
+  assert.equal(await f.run(), true);
+  assert.equal(f.requests.length, 1);
+  assert.deepEqual(f.requests[0].clusters.map(({ items, noteIndex }) => [items.map(({ id }) => id), noteIndex]), [
+    [["valid2024"], undefined], [["later2024"], undefined], [["note2024"], 1],
+  ]);
+  assert.equal(f.container.querySelectorAll(".feuillets-csl-bibliography-entry").length, 3);
+  for (const [i, link] of [bodyLink, noteLink].entries()) {
+    assert.equal(link.outerHTML, untouched[i]);
+    assert.match(link.parentNode.textContent, /\[-@doe2023, sur Hypothesis; @smith2024, p\. 12\]/);
+  }
+});
+
+test("Static Markdown escapes citekey underscores without rewriting technical syntax", () => {
+  const markdown = "_avant_ @moureau_plume_2006; _après_\n\n" +
+    "[@rockwell_hermeneutica._2016; @rockwell_too_2018] [@{bolter_remediation:_2000}]\n\n" +
+    "[-@doe_key, [lien](https://hyp.is/@keep_url)] `@keep_code` [[@keep_wiki]] <!-- @keep_comment -->\n\n" +
+    "Texte^[[@inside_note]]. %% @keep_hidden %% $@keep_math$";
+  const protectedMarkdown = protectCitationKeysForStaticMarkdown(markdown);
+  let expected = markdown;
+  for (const key of ["moureau_plume_2006", "rockwell_hermeneutica._2016", "rockwell_too_2018", "bolter_remediation:_2000", "doe_key", "inside_note"]) {
+    expected = expected.replace(key, key.replaceAll("_", "\\_"));
+  }
+  assert.equal(protectedMarkdown, expected);
 });
 
 function appendCitationLines(doc, parent, lines) {

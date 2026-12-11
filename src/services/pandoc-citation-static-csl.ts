@@ -20,6 +20,7 @@ import { normalizePath, TFile, type App, type TFolder } from "obsidian";
 import { isUsableCslSnapshot, type CslCitationHost } from "./csl-citation-host.js";
 import type { CitationClusterInput } from "../api/citation-contract.js";
 import {
+  extractPandocCitekey,
   parsePandocCitationDocument,
   maskProtectedContexts,
   type ParsedPandocCitationDocument,
@@ -40,6 +41,22 @@ import { t } from "../i18n/index.js";
 
 export const STATIC_RENDER_ATTR = "data-feuillets-static-render";
 export const STATIC_RENDER_ATTR_VALUE = "true";
+
+/** Protect citation keys from inline emphasis in Obsidian's Markdown renderer. */
+export function protectCitationKeysForStaticMarkdown(markdown: string): string {
+  if (!markdown.includes("@") || !markdown.includes("_")) return markdown;
+  const syntax = maskPandocCrossReferenceContexts(markdown);
+  let result = "";
+  let offset = 0;
+  for (const { index } of syntax.matchAll(/@/g)) {
+    if (index < offset || /[\w\\]/.test(markdown[index - 1] ?? "")) continue;
+    const key = extractPandocCitekey(syntax, index);
+    if (!key?.key.includes("_")) continue;
+    result += markdown.slice(offset, index) + markdown.slice(index, key.keyEnd).replace(/_/g, "\\_");
+    offset = key.keyEnd;
+  }
+  return result + markdown.slice(offset);
+}
 
 export const CITATION_RENDER_CSS = `
 .feuillets-csl-font-normal {
@@ -188,7 +205,8 @@ type DomTextRun = {
   noteIndex: number | undefined;
   occurrences: readonly ParsedPandocCitationOccurrence[];
 };
-type CitationRegion = { text: string; syntax: string; occurrences: { from: number; to: number; raw: string }[] };
+type RegionOccurrence = { from: number; to: number; occurrence: ParsedPandocCitationOccurrence };
+type CitationRegion = { text: string; syntax: string; occurrences: RegionOccurrence[]; links: number[] };
 
 function isPlainBreak(node: Node | undefined): boolean {
   return node?.nodeType === DOM_ELEMENT_NODE
@@ -204,7 +222,7 @@ function collectNoteAwareTextNodes(container: HTMLElement): DomTextRun[] | null 
   const runs: DomTextRun[] = [];
   const regions: CitationRegion[] = [];
   const createRegion = () => {
-    const region: CitationRegion = { text: "", syntax: "", occurrences: [] };
+    const region: CitationRegion = { text: "", syntax: "", occurrences: [], links: [] };
     regions.push(region);
     return region;
   };
@@ -217,7 +235,12 @@ function collectNoteAwareTextNodes(container: HTMLElement): DomTextRun[] | null 
   const visit = (node: Node, noteIndex: number | undefined, region: CitationRegion): void => {
     if (node.nodeType !== DOM_ELEMENT_NODE) return;
     const element = node as Element;
-    if (isFootnoteSection(element) || isProtectedElement(element)) { region.text += " "; region.syntax += " "; return; }
+    if (isFootnoteSection(element) || isProtectedElement(element)) {
+      if (element.tagName === "A") region.links.push(region.text.length);
+      region.text += " ";
+      region.syntax += " ";
+      return;
+    }
     if (isFootnoteCall(element)) {
       region.text += " ";
       region.syntax += " ";
@@ -255,22 +278,40 @@ function collectNoteAwareTextNodes(container: HTMLElement): DomTextRun[] | null 
       const offset = currentRegion.text.length;
       currentRegion.text += text;
       currentRegion.syntax += syntax;
-      for (const { from, to, raw } of occurrences) {
-        currentRegion.occurrences.push({ from: offset + from, to: offset + to, raw });
+      for (const occurrence of occurrences) {
+        currentRegion.occurrences.push({ from: offset + occurrence.from, to: offset + occurrence.to, occurrence });
       }
       if (occurrences.length) runs.push({ parent: node, parts, text, noteIndex, occurrences });
     }
   };
   visit(container, undefined, createRegion());
-  // Reject groups that would need a replacement outside a verified sibling run.
-  if (regions.some(({ text, syntax, occurrences }) => {
+  const preserved = new Set<ParsedPandocCitationOccurrence>();
+  for (const { text, syntax, occurrences, links } of regions) {
     const combined = parsePandocCitationDocument(text, maskProtectedContexts(syntax, true)).occurrences;
-    return combined.length !== occurrences.length || combined.some(({ from, to, raw }, index) => {
-      const local = occurrences[index];
-      return from !== local.from || to !== local.to || raw !== local.raw;
-    });
-  })) return null;
-  return runs;
+    let localIndex = 0;
+    let linkIndex = 0;
+    for (const { from, to, raw } of combined) {
+      while (linkIndex < links.length && links[linkIndex] < from) linkIndex++;
+      // The regional parse can see a bracketed group across a protected link.
+      // Keep that entire group intact, including any local narrative fragments.
+      if (raw.startsWith("[") && links[linkIndex] < to) {
+        while (localIndex < occurrences.length && occurrences[localIndex].from < to) {
+          const local = occurrences[localIndex++];
+          if (local.from < from || local.to > to) return null;
+          preserved.add(local.occurrence);
+        }
+        continue;
+      }
+      const local = occurrences[localIndex++];
+      if (!local || from !== local.from || to !== local.to || raw !== local.occurrence.raw) return null;
+    }
+    if (localIndex !== occurrences.length) return null;
+  }
+  if (!preserved.size) return runs;
+  return runs.map((run) => ({
+    ...run,
+    occurrences: run.occurrences.filter((occurrence) => !preserved.has(occurrence)),
+  })).filter((run) => run.occurrences.length > 0);
 }
 
 type DomOccurrenceMapping = {
