@@ -1503,6 +1503,68 @@ function staticNoteInput(f, container) {
     documentId: createStaticDocumentId("static-notes", f.projectRoot.path) };
 }
 
+test("DOCX: a mixed native footnote keeps both images, inline text and its linked caption", async (t) => {
+  const f = createStaticCslFixture({ docContent: "Texte[^1]." });
+  t.after(() => f.host.dispose());
+  installBibliographyRender(t, f.doc);
+  const imageFile = f.addFile(`${f.projectRoot.path}/image.png`, "");
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  f.vault.readBinary = async () => Uint8Array.from(png).buffer;
+  f.app.metadataCache.getFirstLinkpathDest = (path) => path === imageFile.path ? imageFile : null;
+  const image = (width) => {
+    const img = f.doc.createElement("img");
+    img.setAttribute("src", imageFile.path);
+    img.setAttribute("width", String(width));
+    return img;
+  };
+  const previousImage = globalThis.Image;
+  globalThis.Image = class {
+    set src(_value) {
+      this.naturalWidth = 400;
+      this.naturalHeight = 300;
+      this.onload();
+    }
+  };
+  t.after(() => { globalThis.Image = previousImage; });
+  MarkdownRenderer.render = async (_app, _markdown, container) => {
+    const p = f.doc.createElement("p");
+    p.appendChild(image(100));
+    addNoteCall(f.doc, p, "fn1");
+    container.appendChild(p);
+    const section = addNoteDefinitions(f.doc, container, [["fn1", ""]]);
+    const note = section.querySelector("li");
+    note.textContent = "Avant la figure.";
+    const figure = f.doc.createElement("figure");
+    figure.appendChild(image(200));
+    const caption = f.doc.createElement("figcaption");
+    const link = f.doc.createElement("a");
+    link.setAttribute("href", "https://example.org/legend");
+    link.textContent = "Légende liée";
+    caption.appendChild(link);
+    figure.appendChild(caption);
+    note.appendChild(figure);
+    note.appendChild(image(120));
+    note.appendChild(f.doc.createTextNode("Après les figures."));
+  };
+  const zip = await JSZip.loadAsync(await exportDocx(f.app, f.settings, {
+    markdown: f.fileA.content, sourcePath: f.fileA.path, title: "Illustrations", author: "",
+  }));
+  const body = await zip.file("word/document.xml").async("string");
+  const note = await zip.file("word/footnotes.xml").async("string");
+  const relations = await zip.file("word/_rels/footnotes.xml.rels").async("string");
+  assert.equal((body.match(/<w:drawing>/g) ?? []).length, 1);
+  assert.match(body, /<w:footnoteReference w:id="1"/);
+  const embeds = [...note.matchAll(/<a:blip r:embed="([^"]+)"/g)];
+  assert.equal(embeds.length, 2);
+  assert.equal(embeds[0][1], embeds[1][1]);
+  const media = Object.keys(zip.files).filter((path) => /^word\/media\/.+\.png$/.test(path));
+  assert.equal(media.length, 1);
+  assert.deepEqual(await zip.file(media[0]).async("nodebuffer"), png);
+  assert.ok(relations.includes(`Id="${embeds[0][1]}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${media[0].slice(5)}"`));
+  assert.match(relations, /Target="https:\/\/example\.org\/legend" TargetMode="External"/);
+  assert.match(note, /Avant la figure\..*<wp:extent cx="1905000" cy="1428750"\/>.*<w:hyperlink\b[^>]*>.*Légende liée.*<\/w:hyperlink>.*<wp:extent cx="1143000" cy="857250"\/>.*Après les figures\./s);
+});
+
 test("Static notes: clusters interleave at first calls, irrespective of definition order", async (t) => {
   const f = createStaticCslFixture();
   t.after(() => f.host.dispose());

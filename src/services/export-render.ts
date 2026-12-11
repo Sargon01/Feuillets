@@ -22,6 +22,7 @@ export type RenderedFootnote = {
   html: string;
   text: string;
   contentElement: HTMLElement;
+  images?: Map<HTMLImageElement, RenderedImage>;
 };
 
 type RenderedImage = {
@@ -141,7 +142,7 @@ export async function renderManuscriptHtml(
   }
 
   const { images, missingResources } = media;
-  const footnotes = extractFootnotes(container);
+  const footnotes = extractFootnotes(container, images);
 
   /* Signalé ici, au point unique partagé par les 4 exporteurs natifs
      (EPUB/DOCX/ODT/PDF appellent tous renderManuscriptHtml*) — plutôt que
@@ -447,7 +448,9 @@ function isHtmlElement(node: Node): node is HTMLElement & { textContent: string 
   return "innerHTML" in node && "querySelectorAll" in node && typeof node.textContent === "string";
 }
 
-function extractFootnotes(container: HTMLElement): RenderedFootnote[] {
+function extractFootnotes(
+  container: HTMLElement, images: ReadonlyMap<HTMLImageElement, RenderedImage>,
+): RenderedFootnote[] {
   const footnotes: RenderedFootnote[] = [];
   try {
     const section = container.querySelector("section.footnotes, .footnotes");
@@ -460,12 +463,19 @@ function extractFootnotes(container: HTMLElement): RenderedFootnote[] {
 
       // HTML keeps backlinks; structured exports use a detached clone without them.
       const textOnlyClone = clone.cloneNode(true);
-      if (isHtmlElement(textOnlyClone)) {
-        textOnlyClone.querySelectorAll("a.footnote-backref, .footnote-backref").forEach((a) => a.remove());
-      }
+      if (!isHtmlElement(textOnlyClone)) return;
+      const sourceImages = li.querySelectorAll("img");
+      const noteImages = new Map<HTMLImageElement, RenderedImage>();
+      // DOCX looks up bytes and dimensions by node identity. Preserve each
+      // occurrence, including repeated sources with different authored sizes.
+      textOnlyClone.querySelectorAll("img").forEach((img, index) => {
+        const resource = images.get(sourceImages[index]);
+        if (resource) noteImages.set(img, resource);
+      });
+      textOnlyClone.querySelectorAll("a.footnote-backref, .footnote-backref").forEach((a) => a.remove());
 
       let html = clone.innerHTML.trim();
-      let text = (isHtmlElement(textOnlyClone) ? textOnlyClone.textContent : clone.textContent).trim();
+      let text = textOnlyClone.textContent.trim();
 
       /* Le caractère de la flèche "↩" (U+21A9) porte ses propres sélecteurs
          de variante de présentation textuelle/emoji U+FE0E/U+FE0F — jamais
@@ -487,8 +497,7 @@ function extractFootnotes(container: HTMLElement): RenderedFootnote[] {
         .replace(/(?:&nbsp;|\s)*[/\\]+\s*(<\/p>)/gi, "$1")
         .trim();
 
-      if (!isHtmlElement(textOnlyClone)) return;
-      footnotes.push({ id, html, text, contentElement: textOnlyClone });
+      footnotes.push({ id, html, text, contentElement: textOnlyClone, ...(noteImages.size ? { images: noteImages } : {}) });
     });
     section.remove();
   } catch (e) {

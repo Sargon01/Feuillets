@@ -26,6 +26,7 @@ import { renderManuscriptHtml } from "./export-render.js";
 import { applyPandocCitationPreview, type ExportCitationSettings } from "./pandoc-citation-preview.js";
 import type { CslCitationHost } from "./csl-citation-host.js";
 import { CSL_BIBLIOGRAPHY_ANCHOR_ATTR } from "./csl-bibliography-anchor.js";
+import { createScopedElement } from "./citation-render-nodes.js";
 import {
   applyNativeCslToStaticRender,
   createStaticDocumentId,
@@ -64,6 +65,28 @@ type ExportSegment = {
   startsWithGeneratedTitle?: boolean;
   structuralType?: "part";
 };
+
+const FOOTNOTE_BLOCK_TAGS = /^(?:BLOCKQUOTE|DIV|FIGURE|H[1-6]|HR|OL|P|PRE|TABLE|UL)$/;
+
+/** Obsidian may place text, links and uncaptioned images directly in the
+ * same note as figures. Keep the inline siblings in order around the blocks. */
+function illustratedFootnoteBlocks(note: HTMLElement): Element[] {
+  const blocks: Element[] = [];
+  let paragraph: HTMLParagraphElement | undefined;
+  for (const child of Array.from(note.childNodes)) {
+    if (child.nodeType === 1 && FOOTNOTE_BLOCK_TAGS.test((child as Element).tagName)) {
+      blocks.push(child as Element);
+      paragraph = undefined;
+    } else if (child.nodeType === 1 || (child.nodeType === 3 && (paragraph || child.textContent?.trim()))) {
+      if (!paragraph) {
+        paragraph = createScopedElement(note.ownerDocument, "p");
+        blocks.push(paragraph);
+      }
+      paragraph.appendChild(child);
+    }
+  }
+  return blocks;
+}
 
 const headingLevelForTag: Record<string, (typeof HeadingLevel)[keyof typeof HeadingLevel]> = { H1: HeadingLevel.HEADING_1, H2: HeadingLevel.HEADING_2, H3: HeadingLevel.HEADING_3, H4: HeadingLevel.HEADING_4, H5: HeadingLevel.HEADING_5, H6: HeadingLevel.HEADING_6 };
 const normalized = (value: string) => value.trim().replace(/\s+/g, " ");
@@ -275,14 +298,16 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
   footnotes.forEach((f, i) => {
     const id = i + 1;
     footnoteIdByHref.set(f.id, id);
-    const blocks = Array.from(f.contentElement.children);
+    const note = f.contentElement;
+    const noteImages = f.images ?? images;
+    const blocks = f.images ? illustratedFootnoteBlocks(note) : Array.from(note.children);
     const paragraphs = blocks.flatMap((block) => {
-      const children = blockToParagraphs(block, new Map(), tpl, {}, images, null, 0, undefined, bodyImageLayout);
+      const children = blockToParagraphs(block, new Map(), tpl, {}, noteImages, null, 0, undefined, bodyImageLayout);
       // The library's footnote API accepts paragraphs only; retain text from unsupported blocks.
       return children.every((child): child is Paragraph => child instanceof Paragraph)
-        ? children : [new Paragraph({ children: inlineChildren(block, new Map(), images) })];
+        ? children : [new Paragraph({ children: inlineChildren(block, new Map(), noteImages) })];
     });
-    footnoteMap[id] = { children: paragraphs.length ? paragraphs : [new Paragraph({ children: inlineChildren(f.contentElement, new Map(), images) })] };
+    footnoteMap[id] = { children: paragraphs.length ? paragraphs : [new Paragraph({ children: inlineChildren(note, new Map(), noteImages) })] };
   });
 
   const headings = template.headings;
