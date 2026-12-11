@@ -408,18 +408,16 @@ export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<strin
           return;
         }
       }
-      if (resolveBookmark && href) {
-        const external = /^(?:https?:|mailto:|tel:)/iu.test(href);
-        const anchor = external ? undefined : resolveBookmark(href);
-        if (external || anchor) {
-          const start = runs.length;
-          for (const child of Array.from(node.childNodes)) walk(child, nextMarks);
-          const children = runs.splice(start);
-          if (children.length) runs.push(anchor
-            ? new InternalHyperlink({ anchor, children })
-            : new ExternalHyperlink({ link: href, children }));
-          return;
-        }
+      const external = /^(?:https?:|mailto:|tel:)/iu.test(href);
+      const anchor = external || !href ? undefined : resolveBookmark?.(href);
+      if (external || anchor) {
+        const start = runs.length;
+        for (const child of Array.from(node.childNodes)) walk(child, nextMarks);
+        const children = runs.splice(start);
+        if (children.length) runs.push(anchor
+          ? new InternalHyperlink({ anchor, children })
+          : new ExternalHyperlink({ link: href, children }));
+        return;
       }
     }
 

@@ -23,6 +23,31 @@ const p = (children) => el("P", { childNodes: children, children });
 const TPL = { key: "classique", label: "Classique", align: "justify", indent: true };
 const noFootnotes = new Map();
 
+test("DOCX: external hyperlinks have relationships in the body and in footnotes", async () => {
+  const destination = "https://hyp.is/example?query=one&next=two";
+  const link = () => el("A", { attrs: { href: destination }, children: [el("EM", { children: [texte("sur Hypothesis")] })] });
+  const body = blockToParagraphs(p([link(), texte(" [@key, "), link(), texte("]"),
+    el("A", { attrs: { href: "#fn-1" }, children: [texte("1")] })]), new Map([["1", 1]]), TPL);
+  const note = blockToParagraphs(p([texte("Note "), link()]), noFootnotes, TPL);
+  const zip = await JSZip.loadAsync(await Packer.toBuffer(new Document({
+    sections: [{ children: body }],
+    footnotes: { 1: { children: note } },
+  })));
+  for (const [part, count] of [["document", 2], ["footnotes", 1]]) {
+    const xml = await zip.file(`word/${part}.xml`).async("string");
+    const relationships = await zip.file(`word/_rels/${part}.xml.rels`).async("string");
+    const ids = [...xml.matchAll(/<w:hyperlink\b[^>]*\br:id="([^"]+)"[^>]*>[\s\S]*?<\/w:hyperlink>/g)];
+    assert.equal(ids.length, count);
+    for (const [hyperlink, id] of ids) {
+      assert.match(hyperlink, /<w:i\/>.*sur Hypothesis/s);
+      const relationship = relationships.match(/<Relationship\b[^>]*\/>/g).find((tag) => tag.includes(`Id="${id}"`));
+      assert.ok(relationship?.includes(`Target="${destination.replace("&", "&amp;")}"`));
+      assert.ok(relationship.includes('TargetMode="External"'));
+    }
+  }
+  assert.match(await zip.file("word/document.xml").async("string"), /<w:footnoteReference w:id="1"/);
+});
+
 test("pedagogy: response lines are printable Word paragraphs after their question", async () => {
   const lines = Array.from({ length: 2 }, () => el("SPAN", { classes: ["feuillets-answer-line"] }));
   const list = el("OL", { children: [el("LI", { childNodes: [texte("Question"), ...lines], children: lines })] });
@@ -177,8 +202,8 @@ test("inlineChildren : un appel de note devient une référence de note", () => 
   assert.ok(has(runs[0], "w:footnoteReference"), "référence de note attendue");
 });
 
-test("inlineChildren : un lien ordinaire garde son texte", () => {
-  const lien = el("A", { attrs: { href: "https://exemple.fr" }, childNodes: [texte("un lien")] });
+test("inlineChildren : un lien interne sans signet garde son texte", () => {
+  const lien = el("A", { attrs: { href: "autre-feuillet" }, childNodes: [texte("un lien")] });
   const runs = inlineChildren(p([lien]), noFootnotes);
   assert.deepEqual(runTexts(runs[0]), ["un lien"]);
 });
