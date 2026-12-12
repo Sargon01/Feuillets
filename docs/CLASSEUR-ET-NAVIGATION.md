@@ -111,6 +111,10 @@ L’action dédiée du menu contextuel (ou le glisser-déposer) permet de dépla
 
 Voir [Du texte court à la série](DU-TEXTE-COURT-A-LA-SERIE.md).
 
+## Ouvrir un dossier existant
+
+Dans **Gérer les projets…**, ouvrez un dossier existant et choisissez de l’utiliser tel quel. Feuillets le prend comme périmètre de travail sans déplacer ni renommer les fichiers présents. L’option d’initialisation peut ajouter des dossiers auxiliaires. Dans le Classeur, développez un fichier pour vérifier ses titres internes, puis ouvrez deux feuillets en [Continu](MODE-CONTINU.md). [Commencer avec vos propres textes](DECOUVRIR.md#commencer-avec-vos-propres-textes)
+
 ## Repères de progression et numérotation
 
 Le menu d’affichage du Classeur propose les bandes de label, la pastille de statut et la barre de progression. Les métadonnées plus détaillées restent consultables dans Cartes et Plan : une clé historique de réglage ne signifie pas qu’un indicateur est encore affiché sur chaque ligne.

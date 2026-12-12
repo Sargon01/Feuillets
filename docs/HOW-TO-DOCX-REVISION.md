@@ -20,6 +20,8 @@ Open **Proofreading**, then **DOCX Review**. The dedicated Obsidian command open
 
 ## 4. Analyze the return
 
+On mobile, put the returned DOCX in the vault, then pick it from DOCX Review. Inspect the reasons behind **Safe**, **Review**, and **Ambiguous** before deciding. Once you apply selected changes, check the Markdown and the recorded decisions. Regeneration produces a revised DOCX to check in Word. [Compatibility and limits](COMPATIBILITY-AND-LIMITS.md)
+
 Choose the returned `.docx` and analyze it. Feuillets groups changes, moves, comments and items that need verification.
 
 ## 5. Decide

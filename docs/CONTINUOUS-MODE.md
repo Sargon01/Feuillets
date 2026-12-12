@@ -34,6 +34,10 @@ Preferences (order and filters) are persisted per project and independently per 
 
 ## Editing
 
+From a [meeting folder](MEETING-MANAGEMENT.md), filter a date range in Outline and open the filtered selection in Continuous. Switch to chronological order. Binder order remains the same. Edit the minutes and reopen the source file to see where the change was saved.
+
+Open the sheet in the native Markdown editor to use Layout options, image paste handling, or key-driven typography options. [Compatibility and limits](COMPATIBILITY-AND-LIMITS.md)
+
 The complete continuous document is genuinely editable. Sheet boundaries cannot be deleted or moved as ordinary text. Changes inside a segment are saved back to that segment's source file.
 
 Markdown headings from H1 to H6 render properly in Continuous. Its own context menu offers Cut, Copy, Paste, footnotes, **Annotation…**, **Capture an idea** and **Reorder text**.

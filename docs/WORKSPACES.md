@@ -47,6 +47,8 @@ Continuous mode, Preview and export may keep their own explicit scope choice whe
 
 ## Local settings and inheritance
 
+**Example.** A project supplies a long date format and a shared bibliography. An article folder inherits these values and can choose a short date format or another BibTeX file. Reopen the folder and check the origin of the effective setting. Declare the folder a work if it also needs its own editorial scope. [Thesis workflow](THESIS-WORKFLOW.md) · [From a short text to a series](FROM-SHORT-TEXT-TO-SERIES.md)
+
 For settings that support local overrides, the effective value follows this chain:
 
 ```text

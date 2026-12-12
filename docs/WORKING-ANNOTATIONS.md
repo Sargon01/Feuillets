@@ -78,4 +78,6 @@ Keeping these mechanisms separate prevents a private author note from being conf
 
 ## In short
 
+For a lesson, add a **presentation note** to an annotation on a passage you plan to discuss. When reviewing the [Presentation](PRESENTATION-EN.md#speaker-notes), verify the note is available in the presenter’s notes or plan and that the projected slide shows the intended content.
+
 > **Select → Annotation… → find → resolve → delete, without polluting Markdown.**

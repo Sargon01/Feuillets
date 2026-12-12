@@ -8,6 +8,10 @@ Le transport est un fichier `.feuillets` créé explicitement par l’utilisateu
 
 ## Côté auteur : créer la relecture
 
+**Partage.** Un `.feuillets` est une archive ZIP lisible. Ses empreintes SHA-256 servent à vérifier l’intégrité des textes de base. Le format ne chiffre pas le contenu et n’authentifie pas l’expéditeur. Choisissez un canal de transfert adapté à votre texte. Pour déplacer un projet entier, utilisez [`.feuil`](PROJET-PORTABLE-FEUIL.md).
+
+Essayez un aller-retour sur un seul passage. Envoyez un feuillet témoin, demandez au relecteur une modification et un fil de commentaire, puis ouvrez le retour. Vérifiez ensemble une modification acceptée et une laissée en attente. Étendez ensuite à un dossier si nécessaire.
+
 Dans **Relecture → Relecture collaborative** :
 
 1. choisissez **Nouvelle relecture** ;

@@ -1,4 +1,8 @@
-# Replace Aeon Timeline with Feuillets
+# Work with manuscript dates
+
+<a name="replace-aeon-timeline-with-feuillets"></a>
+
+[Timeline and continuity](TIMELINE-AND-CONTINUITY.md) use the project’s sheets and Research. Context checks the conditions described in the [Context guide](HOW-TO-CONTEXT.md#chronological-context), including the `validFrom` lower bound. Keep a tool such as Aeon for specialized temporal models and complex calendars.
 
 > [Français](Remplacer-Aeon-Timeline-par-Feuillets.md) · **English** · [Documentation index](README.md)
 

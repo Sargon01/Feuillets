@@ -1,5 +1,12 @@
 # Automatic rewrite history / Historique automatique des réécritures
 
+<a name="historique-automatique-des-réécritures"></a>
+<a name="automatic-rewrite-history"></a>
+
+Pour un essai, activez l’option, réécrivez un passage puis clôturez l’intervention. Dans le Journal, ouvrez son avant/après, puis choisissez **Comparer à l’actuel**. Le [parcours littéraire](PARCOURS-AUTEUR.md#réviser) situe ce geste avant l’échange de relecture.
+
+To try it, enable the option, rewrite a passage, then close the intervention. In Journal, open its before and after states, then choose **Compare to current**. The [literary workflow](AUTHOR-WORKFLOW.md#revise) places this step before collaborative review.
+
 ## Utilisation
 
 Activez **Historique automatique** dans Réglages → Interface → Apparence.

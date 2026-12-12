@@ -16,6 +16,17 @@ Le **Contexte** rapproche localement le passage autour du curseur de la Recherch
 
 Ainsi, l’auteur peut structurer, documenter, écrire, relire, réviser, composer et publier à différentes échelles. L’**Aperçu** sert à lire une portée comme un document composé et paginé, tandis que la **Révision**, l’**Édition** et l’export répondent aux étapes suivantes. Les outils restent facultatifs et travaillent autour des mêmes fichiers.
 
+## Choisir un parcours
+
+| Votre situation | Premier geste | Résultat et guide |
+|---|---|---|
+| **Écriture littéraire.** Vous préparez un roman ou une trilogie. | Ouvrez Candide ou vos scènes dans le Classeur. | Du Carnet au manuscrit révisé et composé. [Écrire un roman ou une trilogie](PARCOURS-AUTEUR.md) |
+| **Écriture universitaire et recherche.** Vous rédigez une thèse, un mémoire ou un article. | Associez le dossier de sources au chapitre. | Un chapitre avec citations, notes, figures, renvois et équations. [Rédiger un chapitre de thèse](PARCOURS-THESE.md) |
+| **Enseignement et pédagogie.** Vous voulez donner un exercice, préparer son corrigé et projeter le cours. | Rédigez une leçon et marquez les questions et solutions. | Fiche élève, corrigé, extraits et support de présentation issus du même Markdown. [Publier depuis une source commune](TUTORIEL-PUBLICATION-SEMANTIQUE.md) |
+| **Activités professionnelles et documentaires.** Vous relisez plusieurs réunions avant de faire un rapport. | Ouvrez le dossier comme projet Libre et datez les comptes rendus. | Une sélection chronologique et un rapport dont vous rédigez la synthèse. [Organiser un dossier et des réunions](GESTION-DES-REUNIONS.md) |
+| **Composition et publication.** Votre texte est prêt pour plusieurs formats. | Ouvrez le document, le dossier ou l’ouvrage à composer. | Un livrable contrôlé dans son format de destination. [Composer et exporter](COMPOSITION-ET-EXPORT.md) |
+| **Dossiers et soumissions éditoriales.** Vous préparez des pièces pour un destinataire. | Ouvrez le Dossier éditorial et préparez un extrait, un pitch ou une note d’intention. | Un dossier à transmettre, avec suivi intégré si Courrier est activé. [Préparer une soumission](SOUMISSIONS-EDITORIALES.md) |
+
 ## Découvrir Feuillets en cinq minutes avec Candide
 
 Feuillets contient déjà un projet de démonstration complet basé sur **Candide** de Voltaire. Il permet d’explorer le logiciel sans préparer de manuscrit et sans toucher à vos propres textes.
@@ -57,58 +68,11 @@ Pour suivre le travail dans son ordre naturel, voir [Le parcours d’un auteur](
 
 ## Vous cherchez une fonction précise ?
 
-- **J’ai déjà un dossier de textes.** Utilisez-le directement comme projet Feuillets : vos fichiers n’ont pas besoin d’être déplacés, renommés ou convertis. Voir [Classeur et navigation](CLASSEUR-ET-NAVIGATION.md).
-
-- **Je veux écrire plusieurs scènes ou chapitres ensemble.** Ouvrez un dossier ou une sélection en **Continu**. Feuillets les présente dans un seul éditeur réellement modifiable tout en conservant chaque feuillet dans son fichier Markdown d’origine ; ce n’est pas un simple aperçu. Voir [Mode Continu](MODE-CONTINU.md).
-
-- **Je veux travailler seulement sur une partie du manuscrit.** Feuillets sait travailler à l’échelle d’un **feuillet**, d’un **dossier**, d’une **sélection** ou du **projet entier**. Cette portée peut être utilisée selon l’action dans Continu, l’Aperçu et l’export, sans créer de copie du projet.
-
-- **Je veux produire plusieurs documents depuis la même source.** Ajoutez seulement les rôles sémantiques qui vous sont utiles, puis créez une **variante**, une **extraction** ou une **collection**. Le texte ordinaire reste inclus par défaut et le manuscrit source n’est pas dupliqué. Voir [Rôles sémantiques](ROLES-SEMANTIQUES.md) et [Variantes, extractions et collections](VARIANTES-EXTRACTIONS-COLLECTIONS.md).
-
-- **Je veux déplacer un paragraphe ou un passage.** Dans l’éditeur Markdown ou dans Continu, utilisez **clic droit → Réorganiser le texte**, puis faites glisser le paragraphe ou, lorsqu’il reste dans un même paragraphe, le fragment sélectionné vers sa nouvelle position. Appuyez sur **Échap** pour quitter le mode.
-
-- **Je veux me laisser une remarque sur une phrase.** Sélectionnez le passage puis choisissez **Annotation…**. L’annotation reste attachée au texte, fonctionne aussi dans Continu et n’est jamais écrite dans le Markdown ; pour une remarque concernant le feuillet entier, utilisez plutôt une note de travail. Voir [Annotations de travail](ANNOTATIONS-DE-TRAVAIL.md).
-
-- **Je veux écrire sans perdre la souplesse de Markdown.** L’éditeur natif conserve les vrais fichiers Markdown ; largeur, typographie, interligne, alinéas, Concentration et les aides d’écriture adaptent la surface de travail sans transformer le texte en format propriétaire.
-
-- **J’ai une idée rapide ou un texte brut.** Utilisez **Nouveau brouillon rapide** : le fichier reste hors de la compilation jusqu’à son déplacement dans un dossier ou chapitre du manuscrit via l’action dédiée.
-
-- **Ma documentation contient des PDF ou des documents bureautiques.** L’espace Recherche accueille directement les pièces jointes documentaires (PDF, Word, tableurs, présentations, EPUB, images) et permet d’importer des fichiers externes.
-
-- **Ma documentation existe déjà ailleurs dans le coffre.** Ne la déplacez pas : un dossier existant peut être **associé comme Recherche** tout en restant physiquement à son emplacement. Voir [Recherche et dossiers associés](RECHERCHE-ET-DOSSIERS-ASSOCIES.md).
-
-- **Je veux réfléchir visuellement autour d’un dossier.** Utilisez **Créer le Carnet** depuis le menu du dossier, puis retrouvez-le avec **Ouvrir le Carnet**. Ce Canvas accueille notes libres, connexions, styles, empilements et **mindmaps**. Le **Plan Binder du projet** prépare le manuscrit entier dans le Carnet global. Un dossier Recherche associé peut partager le même Carnet logique. Voir [Le Carnet — des idées au manuscrit](HOW-TO-CARNET.md).
-
-- **J’utilise déjà mes propres propriétés YAML.** Dans **Gérer les projets…**, Feuillets peut mapper ses champs logiques vers les propriétés déjà utilisées dans votre coffre. Vous n’avez pas besoin de renommer vos propriétés ni de migrer vos fichiers. Voir [Projet et propriétés YAML](PROJET-ET-PROPRIETES-YAML.md).
-
-- **Je veux transporter un projet Feuillets vers un autre coffre ou ordinateur.** Dans **Gérer les projets**, utilisez **Exporter en `.feuil`**. L’archive conserve le projet et les réglages pris en charge ; elle peut ensuite être importée dans un nouveau dossier sans convertir le manuscrit hors Markdown. Voir [Projet portable `.feuil`](PROJET-PORTABLE-FEUIL.md).
-
-- **Je veux tenter une grosse réécriture sans perdre mon état actuel.** Prenez un **instantané**, réécrivez normalement, puis utilisez **Comparer une version**. Feuillets affiche les ajouts, suppressions, remplacements et déplacements côte à côte ; vous pouvez restaurer un passage depuis l’instantané sans revenir en arrière sur tout le fichier. Voir [Réécriture, sauvegardes et versions](VERSIONNAGE-ET-SECURITE.md).
-
-- **Je veux relire ou faire relire mon texte.** Pour une remarque personnelle, utilisez une **Annotation** ; pour un relecteur utilisant Feuillets, utilisez la **Relecture collaborative** `.feuillets` ; pour un éditeur ou correcteur travaillant dans Word, utilisez **Révision DOCX**. Voir [Relecture collaborative](RELECTURE-COLLABORATIVE.md) et [Révision DOCX](HOW-TO-REVISION-DOCX.md).
-
-- **Je veux exporter seulement quelques chapitres.** Sélectionnez les feuillets ou dossiers voulus et utilisez cette sélection comme portée. Il n’est pas nécessaire de créer un projet séparé ni une copie du manuscrit.
-
-- **Je veux exporter sans ouvrir l’Aperçu.** Vous pouvez le faire. L’Aperçu sert à contrôler visuellement le document composé, mais il n’est pas requis pour exporter ; si Continu contient encore des modifications en attente, Feuillets les enregistre d’abord dans les fichiers sources.
-
-- **Je veux comprendre une information dans son contexte.** Ouvrez le panneau **Contexte** : il examine le passage autour du curseur et peut rapprocher les fiches Recherche pertinentes, y compris une chronologie reconnue. Une fiche Personnage peut par exemple contenir des événements datés ; si le personnage est mentionné dans un passage daté, Feuillets peut aider à vérifier son état à cette date, comme une présence, un décès ou un événement déjà survenu.
-
-- **Je veux transformer le même Markdown en présentation.** Séparez les diapositives avec `---`. Feuillets compose le contenu en 16:9, peut exploiter les rôles sémantiques sans les rendre obligatoires et garde les notes `[!speaker-notes]` hors projection. Voir [Présentation](PRESENTATION.md).
+L’[index de la documentation](README.md) donne accès aux procédures et références. Pour choisir une plateforme ou une sortie, consultez [Compatibilité et limites](COMPATIBILITE-ET-LIMITES.md).
 
 ## Des fonctions faciles à manquer
 
-- Un dossier Obsidian existant peut devenir un projet Feuillets sans être restructuré.
-- La même logique de portée permet de travailler sur un feuillet, un dossier, une sélection ou le projet entier.
-- **Réorganiser le texte** déplace des paragraphes ou des fragments sans passer par couper-coller.
-- Les **annotations** fonctionnent aussi dans Continu tout en restant hors du Markdown.
-- **Instantané → réécriture → comparaison → restauration d’un passage** forme un flux de réécriture non destructif.
-- Un dossier documentaire existant peut être **associé comme Recherche** sans être déplacé.
-- Un dossier du manuscrit peut avoir son **propre Carnet Canvas**, avec notes libres, relations et mindmaps ; le Plan Binder du projet reste global.
-- Le **remappage YAML** permet à Feuillets de s’adapter aux propriétés déjà présentes dans le coffre.
-- Un projet complet peut être transporté dans une archive **`.feuil`** puis réimporté dans un nouveau dossier.
-- L’**Aperçu est facultatif pour exporter** : il sert à vérifier la composition, pas à autoriser l’export.
-- Les **rôles sémantiques sont facultatifs** mais permettent de produire variantes, extractions et collections depuis une source unique.
-- Le même Markdown peut aussi alimenter une **Présentation 16:9**.
+Essayez le [Carnet](HOW-TO-CARNET.md) pour les idées, [Contexte](How-to-Contexte-Feuillets.md) pour les sources proches du curseur ou l’[historique](REWRITE-HISTORY.md) pour comparer une réécriture. L’[inventaire par usage](FONCTIONNALITES.md) oriente vers le guide de chaque mécanisme.
 
 ## Comprendre l’espace de travail Feuillets
 

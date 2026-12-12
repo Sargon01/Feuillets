@@ -6,6 +6,29 @@ Feuillets helps you write, organize and publish projects in Obsidian. Markdown f
 
 > Documentation de **Feuillets 4.1.0** · Documentation for **Feuillets 4.1.0**. [Notes de version / Release notes](../CHANGELOG.md#410)
 
+## Découvrir / Discover
+
+[Commencer avec Candide ou vos textes](DECOUVRIR.md) · [Start with Candide or your own writing](DISCOVER.md)
+
+## Apprendre / Learn
+
+| Parcours / Workflow | Français | English |
+|---|---|---|
+| Écriture littéraire / Literary writing | [Écrire un roman ou une trilogie](PARCOURS-AUTEUR.md) | [Write a novel or trilogy](AUTHOR-WORKFLOW.md) |
+| Écriture universitaire / Academic writing | [Du corpus au chapitre de thèse](PARCOURS-THESE.md) | [From research material to a thesis chapter](THESIS-WORKFLOW.md) |
+| Enseignement / Teaching | [Fiche, corrigé et présentation depuis une source](TUTORIEL-PUBLICATION-SEMANTIQUE.md) | [Worksheet, answer key, and presentation from one source](SEMANTIC-PUBLISHING-TUTORIAL.md) |
+| Dossiers professionnels / Professional folders | [Réunions, comptes rendus et rapport](GESTION-DES-REUNIONS.md) | [Meetings, minutes, and report](MEETING-MANAGEMENT.md) |
+| Composition et publication / Composition and publishing | [Composer et exporter](COMPOSITION-ET-EXPORT.md) | [Compose and export](COMPOSITION-AND-EXPORT.md) |
+| Dossiers et soumissions / Editorial submissions | [Préparer une soumission](SOUMISSIONS-EDITORIALES.md) | [Prepare an editorial submission](EDITORIAL-SUBMISSIONS.md) |
+
+## Approfondir / Explore the reference
+
+| Sujet / Topic | Français | English |
+|---|---|---|
+| Plateformes, formats et limites / Platforms, formats, and limits | [Compatibilité et limites](COMPATIBILITE-ET-LIMITES.md) | [Compatibility and limits](COMPATIBILITY-AND-LIMITS.md) |
+| Compagnons et applications / Companions and other tools | [Compagnons et intégrations](COMPAGNONS-ET-INTEGRATIONS.md) | [Companions and integrations](COMPANIONS-AND-INTEGRATIONS.md) |
+| Dates, fils et apparitions / Dates, threads, and appearances | [Chronologie et cohérence](CHRONOLOGIE-ET-COHERENCE.md) | [Timeline and continuity](TIMELINE-AND-CONTINUITY.md) |
+
 ## Commencer / Start here
 
 | Étape | Français | English |

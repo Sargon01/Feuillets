@@ -39,6 +39,10 @@ Les préférences (ordre et filtres) sont mémorisées par projet et de manière
 
 ## Éditer
 
+Depuis un [dossier de réunions](GESTION-DES-REUNIONS.md), filtrez une période dans le Plan et ouvrez la sélection filtrée en Continu. Passez à l’ordre chronologique. Les feuillets du Classeur gardent leur ordre. Corrigez un compte rendu et rouvrez son fichier pour vérifier où la modification a été enregistrée.
+
+Pour modifier les options de Disposition, utiliser le traitement du collage d’image ou appliquer les options typographiques basées sur les touches, ouvrez le feuillet dans l’éditeur Markdown natif. [Compatibilité et limites](COMPATIBILITE-ET-LIMITES.md)
+
 Le texte est réellement éditable de bout en bout. Les frontières entre feuillets ne peuvent pas être supprimées ou déplacées comme du texte ordinaire. Une modification à l’intérieur d’un segment est enregistrée dans le fichier source correspondant.
 
 Les titres Markdown de H1 à H6 sont rendus dans Continu. Le menu contextuel propre à Continu propose Couper, Copier, Coller, les notes de bas de page, **Annotation…**, **Noter une idée** et **Réorganiser le texte**.

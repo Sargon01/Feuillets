@@ -6,6 +6,8 @@ This guide follows a project in its natural order. Every step remains optional: 
 
 ## Think
 
+Try the first two chapters of [Candide](DISCOVER.md), or start with three short Markdown scenes in a Fiction project. For a trilogy, give each volume its own folder. Open a [Notebook](HOW-TO-NOTEBOOK.md) and add a question about a scene, the corresponding sheet, and a Research card. Use an idea tree or Mindmap to explore branches. Send one idea to the manuscript when it is ready to draft.
+
 Before writing, an author can keep ideas at project or folder level with the **Notebook**. The Canvas remains free-form; it can host a **Binder Plan**, files, links or **mindmaps**. An idea can later become a sheet or Research note when useful.
 
 A project Notebook suits the overview; a Notebook attached to a folder focuses on one part of the manuscript. A linked Research folder can share the same logical Notebook. See [Notebook — from ideas to manuscript](HOW-TO-NOTEBOOK.md).
@@ -14,6 +16,8 @@ Capture ideas, style or stack free notes and connect dependencies. The **Noteboo
 
 ## Organize
 
+Select the first volume in the Binder. Use **Cards** to compare synopses and **Outline** to check dates and statuses for the same sheets. If the volume needs its own composition, make it an independent work. Use a workspace for local writing or Research settings and check which values the volume inherits. [Workspaces](WORKSPACES.md) · [From a short text to a series](FROM-SHORT-TEXT-TO-SERIES.md)
+
 The **Binder** gives the manuscript a working structure: create, rename, move, search, filter and select sheets. A folder can be isolated for local work, then the author can return to its parent or the whole project; files are neither moved nor copied.
 
 The **Board** reads the same structure through several modes: **Cards**, **Outline**, **Story arcs** and **Timeline**. Story arcs can follow narrative threads, characters or POV, arcs, statuses and labels according to supported properties. One thread can connect several sheets to follow an object, promise, conflict or motif without creating a separate documentation system. Its first and last occurrence can naturally serve as an opening or setup and its resolution or payoff, while intermediate occurrences show development; Feuillets does not automatically assign those roles.
@@ -21,6 +25,8 @@ The **Board** reads the same structure through several modes: **Cards**, **Outli
 In **Manage projects…**, goals, statuses, labels, favorite tags and YAML property mapping can be adapted to the existing vault. Split view adds navigation on the left without replacing the working Binder.
 
 ## Document
+
+Give a character a Research sheet with a name, alias, and two dated states. Date the scene in which that character appears. Use **Timeline** to compare event order and narrative order, **Appearances** to inspect occurrences by chapter, and **Story arcs → Lanes** to see a thread. Enter that thread in another eligible sheet to observe the pending marker change. [Timeline and continuity](TIMELINE-AND-CONTINUITY.md)
 
 **Research** accepts free-form Markdown notes: a character, place, event, object, institution, concept, source or any other useful documentation. Structured properties remain optional. An existing folder can be linked from the Binder without being moved.
 
@@ -32,6 +38,8 @@ Workspaces keep this documentation at the relevant scale of a project part witho
 
 ## Write
 
+Open two scenes in Continuous, edit a passage, and reopen its individual sheet to check the edit. Enable **Reorder text** to move a paragraph or selected fragment within a sheet. Move the cursor near the character’s alias to check the Research sheet and dated state shown by [Context](HOW-TO-CONTEXT.md).
+
 Write in the native Markdown editor: the files remain real Markdown files. Text width, typography, line spacing, indents, Focus Mode, find/replace, footnotes and citations adapt the working surface without taking away the flexibility of the format.
 
 **Reorder text** lets you drag and drop a paragraph, or a selection contained within one paragraph. The insertion point is visible, **Escape** leaves this local mode and each move remains one Undo step that preserves exact Markdown.
@@ -42,11 +50,15 @@ For an internal reference such as “see image 2”, use [Cross-reference…](CR
 
 ## Reread
 
+Open Statistics on the chapter and check a nearby repetition, the chapter’s length in the manuscript, or rhythm you entered for scenes. Note an intended revision in the Journal. These data help locate work for the author to judge.
+
 **Preview** reads a scope — sheet, folder, selection or project — as a composed, paginated document. It lets you check headings, images, tables, typography, templates and footnotes placed in the composition. The editor is for working on text, Continuous for working across several sheets as one text, and Preview for reading the result; none replaces the source files.
 
 The **Notebook**, **Sheet** panel and **Research** panel remain available around the text when the author needs to return to notes, properties, annotations or sources.
 
 ## Revise
+
+Before a substantial rewrite, take a snapshot or enable [automatic rewrite history](REWRITE-HISTORY.md#automatic-rewrite-history) for the next editing session. Once the intervention closes, open it from the Journal and compare it with the current text. Pick a passage to keep, then exchange a [.feuillets review](COLLABORATIVE-REVIEW.md) or inspect a [Word return](HOW-TO-DOCX-REVISION.md).
 
 Revision can follow several levels:
 
@@ -70,6 +82,8 @@ In **Edition**, **Composition** chooses content, First page, front matter, gener
 Edition works beside the real Preview and shares its templates with exports. **16:9 Presentation** can also reuse the same Markdown when that format is relevant.
 
 ## Publish
+
+Compose the selected volume, check the title page and the footnotes in [Preview](COMPOSITION-AND-EXPORT.md), then export and inspect the file in its destination reader. Follow the [submission workflow](EDITORIAL-SUBMISSIONS.md) to prepare an excerpt, pitch, and statement of intent. Your deliverable is the composed volume or excerpt, with the original project still in Markdown.
 
 Export produces the supported formats — compiled Markdown, DOCX, EPUB, ODT and desktop PDF — from the selected scope. Preview helps check the document but is not required for export.
 

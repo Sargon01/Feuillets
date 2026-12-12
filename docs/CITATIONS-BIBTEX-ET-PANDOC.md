@@ -8,6 +8,8 @@ Feuillets conserve les citations universitaires dans du Markdown ordinaire. Il p
 
 ## Deux systèmes de citation
 
+Pour démarrer à partir d’un PDF local non associé, essayez la citation d’une pièce jointe admissible dans Références, complétez la fiche Source proposée et contrôlez la page. Pour un corpus déjà dans votre gestionnaire bibliographique, sélectionnez plutôt un export BibTeX et ses clés de citation. Le [parcours universitaire](PARCOURS-THESE.md) montre comment vérifier chaque voie au moment de composer.
+
 Feuillets propose actuellement deux chemins de citation distincts. Ils ne se recouvrent pas et ne partagent pas le même format de stockage.
 
 ### Fiches Source

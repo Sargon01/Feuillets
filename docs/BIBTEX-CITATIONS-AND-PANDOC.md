@@ -8,6 +8,8 @@ Feuillets keeps academic citations in ordinary Markdown. It offers three citatio
 
 ## Two citation systems
 
+To start from an unlinked local PDF, try citing an eligible attachment in References, complete the proposed Source sheet, and check the page. For a corpus already in a bibliography manager, choose a BibTeX export and its citation keys. The [thesis workflow](THESIS-WORKFLOW.md) shows how to verify either path in composition.
+
 Feuillets currently offers two distinct citation paths. They do not overlap and do not share a common storage format.
 
 ### Source sheets

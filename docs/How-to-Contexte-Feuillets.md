@@ -1,4 +1,6 @@
-# How-to — Utiliser le contexte intelligent de Feuillets
+# How-to — Utiliser le Contexte de Feuillets
+
+<a name="how-to--utiliser-le-contexte-intelligent-de-feuillets"></a>
 
 > **Français** · [English](HOW-TO-CONTEXT.md) · [Index](README.md)
 
@@ -61,15 +63,11 @@ Feuillets ne prétend pas qu’`étoffe` et `tissu`, ou `bateau` et `navire`, so
 
 ## Contexte chronologique
 
-Lorsqu’un feuillet possède une date, Feuillets peut utiliser les informations datées de la Recherche pour afficher :
+Datez le feuillet et renseignez des faits datés dans Recherche. Contexte peut indiquer un événement voisin, l’âge d’un personnage ou son dernier état à l’année de la scène. Essayez `**1890** : Première traversée` puis `**1895** : Retour au village` dans une fiche. Datez la scène de 1893 et placez le curseur près du nom ou de l’alias.
 
-- un événement voisin ;
-- l’âge ou l’état d’un personnage ;
-- un personnage déjà mort ou pas encore né ;
-- un objet ou une technique anachronique ;
-- une autre incompatibilité dérivable des informations du projet.
+Les alertes signalent un personnage pas encore né ou déjà mort, une propriété `anachronisme` explicite et une mention avant la date renseignée dans `validFrom` ou un alias reconnu. Le panneau ne contrôle pas `validTo`. Ces règles exploitent les faits fournis par l’auteur et laissent le manuscrit tel qu’il est écrit.
 
-Ces alertes n’écrivent jamais dans le manuscrit. Elles reposent sur les données présentes dans vos propres fichiers et restent donc des aides à vérifier, pas une vérité historique automatique.
+Utilisez [Apparitions et Chronologie](CHRONOLOGIE-ET-COHERENCE.md) pour retrouver le passage ou vérifier sa cohérence à l’échelle de plusieurs chapitres.
 
 ## Ouvrir une fiche sans perdre le texte
 

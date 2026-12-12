@@ -48,6 +48,8 @@ Mappings belong to the active project and are not meant to leak onto unrelated f
 
 ## Date display format
 
+For existing meeting notes that already use `meeting_date`, map that key to the logical **Date** property under **YAML properties**. Check Outline’s Date column before sorting. Display preferences inherit as described in [Workspaces](WORKSPACES.md).
+
 In the **Board**, **Outline** (view options or right-click on the **Date** column header), and **Timeline**, you can choose how dates are displayed:
 
 - **Long** (default): `28 August 2026` / `August 28, 2026` (following the active locale);

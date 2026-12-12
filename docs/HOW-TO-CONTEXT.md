@@ -61,15 +61,11 @@ Feuillets does not automatically assume that different words are synonyms. Use a
 
 ## Chronological context
 
-When a sheet has a date, Feuillets can use dated Research information to surface:
+Date the sheet and supply dated facts in Research. Context can show a nearby event, age, or the latest dated state at or before the scene year. To try it, put `**1890** : First crossing` and `**1895** : Returns home` in a character sheet, date the scene to 1893, and position the cursor near the character’s name or alias.
 
-- a nearby event;
-- a character’s age or state;
-- a character already dead or not yet born;
-- an anachronistic object or technique;
-- another inconsistency derivable from project data.
+The active checks flag characters before birth or after death, an explicit `anachronisme` property, and mentions before the date supplied in `validFrom` or a recognized alias. The panel does not check `validTo`. These rules use your project facts and the manuscript stays as written.
 
-These alerts never rewrite the manuscript. They depend on information stored in your own project and are prompts to verify, not an automatic historical authority.
+Use [Appearances and Timeline](TIMELINE-AND-CONTINUITY.md) to find occurrences or verify context across the whole chapter.
 
 ## Open a note without losing the manuscript
 

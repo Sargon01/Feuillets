@@ -84,6 +84,10 @@ From the sheet’s context menu, choose **Create notebook** to lay out questions
 
 Sorting and filters control what you see. Exports follow Binder order for items in the chosen scope. [Binder and navigation](BINDER-AND-NAVIGATION.md) · [Continuous mode](CONTINUOUS-MODE.md)
 
+## Prepare a synthesis of several meetings
+
+Use three sheets in a **Free** project, each with a date and time if needed. Link shared documentation to the project or a folder’s resources to its [workspace](WORKSPACES.md). Filter the two relevant meetings in Outline, then open the selection chronologically in Continuous. Write the synthesis in a separate sheet. If the notes already have `synthese` or `recommandation` blocks, a [Collection](CONTENT-VARIANTS-EXTRACTIONS-COLLECTIONS.md) can assemble them to support your drafting. Compose the report from the intended scope and open the output to check the title, sources, and appendices.
+
 ## Export individual minutes
 
 Choose **Compile this sheet…** from the sheet’s context menu. Check the sheet scope and choose **DOCX** or **PDF**. On desktop, save the PDF from the native print dialog. [Composition and export](COMPOSITION-AND-EXPORT.md)

@@ -68,3 +68,7 @@ Avant chaque release majeure :
 - Les notes de version et rapports de validation datés sont des archives. Les guides actuels priment pour décrire l’interface.
 
 Voir [la traçabilité de l’audit 3.7](validation/documentation-3.7-audit.md).
+
+## Organisation 4.1.0
+
+L’[index public](README.md) distingue Découvrir, Apprendre et Approfondir. Conservez les liens FR/EN et les anciennes ancres quand une rubrique est déplacée. Pour un choix de format, de plateforme ou de compagnon, gardez un exemple utile au geste dans le guide et renvoyez vers la [référence commune](COMPATIBILITE-ET-LIMITES.md). Distinguez le comportement lu dans le code, la présence d’un test, son exécution et une recette observée. Réservez les contenus et médias ES/DE par identifiant stable jusqu’à la publication des pages correspondantes.

@@ -193,6 +193,8 @@ An older **Idea Tree** branch can be explicitly converted with **Convert to mind
 
 ## 4. Turn ideas into writing
 
+To plan the next chapter, drop a sheet and a Research card onto the Notebook. Add a free note, connect it to the card, then select the idea and choose **Notebook: turn ideas into manuscript sheets…**. Pick a destination folder and find the new sheet in the Binder. The [literary workflow](AUTHOR-WORKFLOW.md) continues from here with Cards, Outline, and Continuous.
+
 Under **Notebook tools → Convert / Send**, use:
 
 - **Notebook: turn ideas into manuscript sheets…** to choose notes and their destination;

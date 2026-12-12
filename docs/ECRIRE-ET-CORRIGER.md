@@ -69,6 +69,8 @@ Pour réviser avec des retours externes, poursuivez avec [Révision DOCX](HOW-TO
 
 ## Journal et suivi de l’écriture
 
+Ouvrez **Statistiques** pour trouver une répétition rapprochée ou repérer un chapitre de longueur inhabituelle. Le rythme peut être renseigné pour relire l’équilibre entre scènes. Consignez ensuite une décision dans le Journal et comparez la réécriture après la séance. Ces mesures sont natives. Le correcteur et l’analyse linguistique française utilisent [Feuillets Grammalecte](COMPAGNONS-ET-INTEGRATIONS.md) sur ordinateur.
+
 L’onglet **Journal** permet de retrouver les journées d’écriture et le suivi associé au projet. Les statistiques quotidiennes sont séparées par projet : changer de manuscrit ne doit pas attribuer la même production aux deux projets. Dans les réglages, **Suffixe des fichiers du journal** peut produire par exemple `2026-09-15-log.md` ; les entrées existantes ne sont pas renommées. Le carnet compilé du journal suit la langue lors de sa création, sans imposer de renommer les fichiers historiques.
 
 ## Historique des réécritures et caractères invisibles

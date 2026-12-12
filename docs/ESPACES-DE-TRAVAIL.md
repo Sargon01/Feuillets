@@ -46,6 +46,8 @@ Continu, l’Aperçu et l’export peuvent conserver leur propre choix de porté
 
 ## Réglages locaux et héritage
 
+**Exemple.** Un projet fournit un format de date long et une bibliographie commune. Un dossier d’article hérite de ces valeurs, puis adopte un format court ou un autre fichier BibTeX selon ses besoins. Rouvrez ce dossier et contrôlez l’origine du réglage affiché. Déclarez le dossier comme ouvrage seulement s’il doit aussi avoir un périmètre éditorial propre. [Parcours thèse](PARCOURS-THESE.md) · [Du texte court à la série](DU-TEXTE-COURT-A-LA-SERIE.md)
+
 Pour les réglages pris en charge localement, la valeur effective suit cette chaîne :
 
 ```text

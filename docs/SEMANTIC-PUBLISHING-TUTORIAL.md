@@ -80,6 +80,10 @@ Expected result:
 
 You have created another publication without copying the manuscript.
 
+### Create an answer key from the same lesson
+
+Create an **Answer key** variant. Keep the **solution** role visible and disable answer spaces for this output. Preview the Student and Answer key variants at the same scope. The first leaves room to respond and the second includes solutions. Edit the lesson once and export each variant separately. Adjust answer-space layouts from the Markdown editor if the default space is too short.
+
 ## 4. Create an “Activities” extraction
 
 Open **Edition → Composition → Manuscript → Content extractions**.
@@ -149,6 +153,8 @@ Use the complete toolbar path **Scope → Content → Format → Export**. Inspe
 
 ## 11. Open Presentation
 
+After checking the 16:9 slides, mark a passage as a note for the presenter and open the presentation plan. Check the note in the plan and project the slide to check what participants will see. For printed notes, export a [handout](PRESENTATION-EN.md#print-slides-and-handouts) with two, four, or six slides per A4 page. To print two A5 copies of the worksheet on one A4 sheet, use the separate [composition imposition](COMPOSITION-AND-EXPORT.md#two-a5-pages-on-a4).
+
 Switch to Presentation rendering. The file’s `---` separates slides and Feuillets composes the content in 16:9.
 
 The note:
@@ -161,6 +167,8 @@ The note:
 is not projected.
 
 ## 12. What you have produced
+
+The same lesson now supplies a worksheet, answer key, extracts or collections for revision, slides, and a handout. Reopen the two worksheet outputs to check that each includes only the intended solutions and answer spaces.
 
 You used one source to produce:
 

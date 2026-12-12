@@ -55,6 +55,8 @@ Le mapping appartient au projet actif. Il ne doit pas être appliqué aux fichie
 
 ## Format d’affichage des dates
 
+Pour un dossier de comptes rendus qui utilise déjà `date_reunion`, associez cette clé à la propriété logique **Date** dans **Propriétés YAML**. Vérifiez la colonne Date du Plan avant tout tri. Les réglages de présentation s’héritent comme décrit dans [Espaces de travail](ESPACES-DE-TRAVAIL.md).
+
 Dans le **Tableau**, le **Plan** (options de la vue ou clic droit sur l’en-tête **Date**) et la **Chronologie**, vous pouvez choisir le format d’affichage visuel des dates :
 
 - **Long** (par défaut) : `28 août 2026` (ou selon la locale active) ;

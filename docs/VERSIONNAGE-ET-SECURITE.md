@@ -30,7 +30,11 @@ Un instantané marque un état précis d’un feuillet ou du projet avant une r�
 
 Le flux recommandé pour une réécriture importante est simple : **prendre un instantané → réécrire normalement → Comparer une version → restaurer seulement les passages nécessaires**. L’instantané n’empêche pas l’écriture et ne remplace pas le fichier courant : il fournit un état de référence auquel revenir localement si la nouvelle direction ne convient pas.
 
-## Comparateur 2.5
+<a name="comparateur-25"></a>
+
+## Comparateur
+
+Comparez un instantané ou une intervention précédente au texte actuel. Ouvrez les deux états avant de reprendre un passage. Les transferts de projet et les paquets de relecture ont des usages distincts. [Projet portable](PROJET-PORTABLE-FEUIL.md) · [Historique](REWRITE-HISTORY.md#historique-automatique-des-réécritures)
 
 Le comparateur est désormais une vraie surface à deux vues Markdown.
 

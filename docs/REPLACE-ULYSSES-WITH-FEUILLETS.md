@@ -1,4 +1,8 @@
-# Replace Ulysses with Feuillets
+# Work with material from Ulysses
+
+<a name="replace-ulysses-with-feuillets"></a>
+
+An Ulysses style can supply supported [composition template settings](COMPOSITION-AND-EXPORT.md). Text files previously exported as Markdown remain usable as Markdown.
 
 > [Français](Remplacer-Ulysses-par-Feuillets.md) · **English** · [Documentation index](README.md)
 

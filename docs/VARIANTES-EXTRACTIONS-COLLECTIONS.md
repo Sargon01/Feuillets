@@ -47,6 +47,8 @@ Une variante peut également conserver ou masquer les espaces de réponse associ
 
 ### Quand utiliser une variante ?
 
+Sur la même leçon, une variante **Élève** exclut `solution` et garde les zones de réponse. Une variante **Corrigé** réintègre les solutions en laissant ce rôle visible et masque les zones de réponse. Comparez les deux rendus à portée égale. Utilisez l’éditeur Markdown natif pour ajuster les zones. [Tutoriel](TUTORIEL-PUBLICATION-SEMANTIQUE.md#3-créer-une-variante-élève)
+
 Lorsque vous voulez **le même document**, mais avec certains types de contenu masqués.
 
 Exemples :

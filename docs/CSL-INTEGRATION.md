@@ -110,3 +110,7 @@ when no inherited global bibliography failure is present. Mixed groups remain
 atomic. Users should update Feuillets first and the companion second, without
 replacing their `.bib` or `.csl` files. See the companion's tested compatibility
 matrix in `docs/compatibility.md`.
+
+## Reference pair for the 4.1.0 documentation
+
+Feuillets 4.1.0 includes the host’s recoverable-diagnostics change. Feuillets CSL 0.1.5 uses citation API v2. These are source-level checks for the reference pair. The existing CI guidance above still applies when changing the engine or host. The [companion compatibility matrix](https://github.com/Sargon01/Feuillets-CSL/blob/main/docs/compatibility.md) records the historical host combinations separately.

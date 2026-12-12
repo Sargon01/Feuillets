@@ -20,6 +20,8 @@ Ouvrez **Relecture**, puis **Révision DOCX**. La commande Obsidian dédiée con
 
 ## 4. Analyser le retour
 
+Déposez le DOCX renvoyé dans le coffre sur mobile, puis choisissez-le dans la liste de Révision DOCX. Comparez les motifs des niveaux **Sûr**, **À vérifier** et **Ambigu** avant toute décision. Après application sélective, vérifiez le texte Markdown et l’état des décisions. La régénération donne un DOCX révisé à contrôler dans Word. [Compatibilité et limites](COMPATIBILITE-ET-LIMITES.md)
+
 Choisissez le `.docx` reçu et lancez l’analyse. Feuillets rassemble modifications, déplacements, commentaires et cas à vérifier.
 
 ## 5. Décider

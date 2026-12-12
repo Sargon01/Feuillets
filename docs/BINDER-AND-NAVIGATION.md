@@ -111,6 +111,10 @@ A dedicated context menu action (or drag and drop) lets you easily move drafts i
 
 See [From a short text to a series](FROM-SHORT-TEXT-TO-SERIES.md).
 
+## Open an existing folder
+
+In **Manage projects…**, open an existing folder and choose to use it as it is. Feuillets uses that scope without moving or renaming its files. Initialization can add auxiliary folders. In the Binder, expand a file to check its headings, then open two sheets in [Continuous](CONTINUOUS-MODE.md). [Start with your own writing](DISCOVER.md#start-with-your-own-writing)
+
 ## Progress indicators and numbering
 
 The Binder display menu offers label stripes, a status dot and progress bars. More detailed metadata remains available in Cards and Outline: a historical settings key does not mean an indicator still appears on every Binder row.

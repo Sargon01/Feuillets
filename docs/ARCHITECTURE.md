@@ -320,3 +320,11 @@ Les tableaux DOCX utilisent les blocs natifs `Table` de `docx-blocks.ts`. L’OD
 ## Automatic rewrite history
 
 `services/rewrite-history.ts` groups independent sheet interventions; `rewrite-history-store.ts` owns versioned project identities, event checkpoints and deduplicated Markdown states under canonical RewriteHistory. `rewrite-history-controller.ts` connects project lifecycle and known external baselines. `utils/cm-rewrite-history.ts` captures native pre-transaction content; ScriveningsSession supplies actual changed segments before deferred saves. Journal reconciles grouped history in place. Sheet shares its intervention rows and pagination and queries the writing file with `list(file)`. `ui/rewrite-history-groups.ts` groups metadata by project/sheet identity and orders relevant Binder branches via `getOrderedChildren`; group expansion uses `settings.collapsed`, builds details lazily and paginates within each sheet without reading retained Markdown; Proofreading keeps its existing snapshot entry; retained pairs reuse the existing comparator with both sides locked. `.feuil` excludes only this new subtree. See [durability, identity and recovery boundaries](REWRITE-HISTORY.md).
+
+## Compagnons et contrats
+
+- **Citations.** Feuillets choisit bibliographies, style et portée et transmet des appels structurés à l’API de citations. [Contrat CSL](https://github.com/Sargon01/Feuillets-CSL/blob/main/docs/engine-contract.md) · [API de citations](../src/api/citation-engine.ts)
+- **Analyse linguistique.** Le registre de fournisseurs ouvre la correction locale avec Grammalecte. [API d’analyse](../src/api/text-analysis.ts) · [Documentation Grammalecte](https://github.com/Sargon01/Feuillets-Grammalecte)
+- **Courrier.** Le compositeur et les documents autonomes restent dans Feuillets. Le pont appelle les opérations de soumission et de suivi de Courrier. [Pont Courrier](../src/services/courrier-integration.ts) · [API Courrier](https://github.com/Sargon01/Courrier/blob/0.2.2/src/api.ts)
+
+[Compagnons et intégrations](COMPAGNONS-ET-INTEGRATIONS.md) · [Compatibilité et limites](COMPATIBILITE-ET-LIMITES.md)

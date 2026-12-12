@@ -6,7 +6,20 @@
 
 Feuillets separates the comfortable editor appearance from the composition of the document meant to be read, printed or sent.
 
+## Compose an existing document
+
+Start with a revised file, a cover or illustration, and a draft title page. If the project contains several works, open the work you intend to export and check the scope displayed by **Edition**.
+
+1. Choose a file, folder, selection, work, or project as applicable to the export.
+2. In **Composition**, include the title page, front matter, tables, bibliography, and appendices you need.
+3. Choose a template in **Layout** and check body and title fonts. Import supported settings from Word or Ulysses if appropriate.
+4. Use **Preview** to adjust the title page and inspect the page breaks, drop caps, and image-caption placement.
+5. Check references, footnotes, cover cropping, and any numbering that depends on the selected scope.
+6. Export and open the file in its destination reader. For a transfer of the whole working project and its supported assets, use [`.feuil`](PORTABLE-FEUIL-PROJECT.md). [Format matrix](COMPATIBILITY-AND-LIMITS.md#composition-outputs)
+
 ## Editorial folder and submissions
+
+For a first submission, follow the [guided workflow](EDITORIAL-SUBMISSIONS.md) from manuscript to tracking.
 
 In the Binder, open **Editorial folder** using the folder and cog icon. Open a note in the central editor. **Composition** and **Layout** on the right apply to that note. Each note has its own settings, separate from the manuscript.
 
@@ -151,6 +164,10 @@ Before export starts, Feuillets saves any pending Continuous edits, then exports
 The manuscript file name is no longer a normal visible Edition control. Feuillets resolves a name from context/preset while preserving historical `compileFileName` values for compatibility.
 
 Output writing also handles case collisions on macOS, so an existing `Manuscrit.md` can be updated even if an old setting requests `manuscrit.md`.
+
+## Two A5 pages on A4
+
+In **Layout**, choose an **A5** template. In the page format and orientation settings, choose **2 × A5 on A4 — successive pages** for consecutive pages or **2 × A5 on A4 — same page ×2** for two copies. Check the system dialog and resulting PDF. [Slides and handouts](PRESENTATION-EN.md#print-slides-and-handouts) use a separate Presentation setting.
 
 ## Preview and formats
 

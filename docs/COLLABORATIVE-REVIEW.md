@@ -8,6 +8,10 @@ Transport uses a `.feuillets` file explicitly created and exchanged by users.
 
 ## Author: create the review
 
+**Sharing.** A `.feuillets` file is a readable ZIP archive. SHA-256 fingerprints verify the integrity of the baseline texts. The format does not encrypt the content or authenticate the sender. Choose a transfer channel appropriate for your text. Use [`.feuil`](PORTABLE-FEUIL-PROJECT.md) to move a whole project.
+
+Try one passage first. Send a sample sheet, ask for a change and a comment thread, then open the return. Check an accepted change and one you leave pending. Extend the review to a folder when needed.
+
 In **Proofreading → Collaborative review**:
 
 1. choose **New review**;

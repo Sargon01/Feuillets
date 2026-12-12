@@ -95,6 +95,12 @@ Speaker notes:
 - are not projected;
 - are not a Feuillets semantic role.
 
+## Print slides and handouts
+
+Open **Presentation: export PDF** on desktop. Choose a 16:9 format for projection, A4 landscape for slides on paper, or a handout with **two, four, or six slides per A4 page**. Choose the presentation plan to print the full plan or only annotated slides with your presentation notes. Check that the document you share contains only the material intended for that audience.
+
+Open the resulting PDF and check the number of slides per page, margins, and note-taking space. Check paper and scaling in the system dialog. On mobile, Presentation can open independently of the WebView’s ability to print. [Compatibility and limits](COMPATIBILITY-AND-LIMITS.md#platforms)
+
 ## Video
 
 Presentation supports compatible video media, including MP4.

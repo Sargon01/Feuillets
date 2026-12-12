@@ -1,5 +1,12 @@
 # Feuillets — fonctionnalités par usage
 
+L’[index de la documentation](README.md) permet de choisir un parcours. Cet inventaire montre comment les mêmes mécanismes s’articulent.
+
+- **Fichiers, titres et propriétés** relient Classeur, Cartes, Plan et Continu dans un roman, une thèse ou un dossier.
+- **Portée et héritage** donnent aux espaces accès à la Recherche et aux références du projet et permettent une composition par ouvrage.
+- **Dates et correspondances lexicales** alimentent Contexte, Apparitions, Chronologie et filtres de réunions. [Chronologie et cohérence](CHRONOLOGIE-ET-COHERENCE.md)
+- **Composition et rôles sémantiques** produisent un manuscrit, plusieurs supports de cours ou un dossier éditorial depuis les sources. [Compatibilité et limites](COMPATIBILITE-ET-LIMITES.md) détaille les sorties et plateformes.
+
 > **Français** · [English](FEATURES.md) · [Index](README.md)
 
 ## Projets professionnels et réunions
@@ -326,23 +333,19 @@ Option locale regroupant les réécritures indépendamment par feuillet, avec in
 
 ## Historique des réécritures et caractères invisibles
 
-Dans **Réglages → Interface → Apparence**, activez **Historique automatique** (désactivé par défaut), puis écrivez normalement dans Markdown ou Continu. Les changements de chaque feuillet sont regroupés en interventions selon le délai d’inactivité réglable (10 minutes par défaut) ; les états avant et après sont conservés localement. La variation du nombre de mots ne résume pas une reformulation.
-
-Dans **Journal**, ouvrez les groupes repliables classés dans l’ordre du Classeur et affichez les interventions précédentes par pages. Dans **Feuillet**, ouvrez directement l’historique du document courant ; en Continu, il suit le feuillet sous le curseur. Cliquez sur une intervention pour comparer son avant/après, ou sur **Comparer à l’actuel** pour comparer sa fin au texte courant. Les comparaisons sont en lecture seule : vous pouvez sélectionner et copier un passage. Le tampon Markdown non enregistré est utilisé lorsqu’il est disponible ; depuis Continu, la comparaison utilise le dernier état enregistré. Les actualisations préservent la navigation, le focus et le défilement. Désactiver l’option conserve l’historique existant, exclu des exports `.feuil`.
-
-L’historique permet de consulter les étapes successives, sans garantir une sauvegarde ni une restauration automatique. Les **snapshots manuels** créent des points de référence et permettent de restaurer des passages ; les **versions du manuscrit** servent à explorer une autre direction ; les **sauvegardes ZIP** protègent contre la perte de fichiers. Voir le [guide de l’historique](REWRITE-HISTORY.md) pour les limites de récupération.
-
-Dans **Interface → Apparence**, **Afficher les caractères invisibles**, ou la commande **Afficher/masquer les caractères invisibles**, affiche les espaces, tabulations et marques de fin de paragraphe dans Markdown et Continu. Cette option facultative ne modifie ni le texte Markdown ni l’aperçu.
-
-Le menu contextuel propose aussi **Afficher les caractères invisibles** ou **Masquer les caractères invisibles**.
+Consultez [Historique des réécritures](REWRITE-HISTORY.md#historique-automatique-des-réécritures) pour l’activation, la conservation et la comparaison. **Afficher les caractères invisibles** rend visibles les espaces, tabulations et fins de paragraphe dans Markdown et Continu tout en préservant la source.
 
 ## Dossier éditorial et soumissions
+
+Suivez le [parcours de soumission](SOUMISSIONS-EDITORIALES.md) pour préparer les pièces autonomes, les assembler, les transmettre et consigner le suivi avec Courrier.
 
 - composition indépendante et gabarit propre à chaque note éditoriale.
 - configurations réutilisables du compositeur, PDF composite ou séparés et DOCX séparés.
 - avec [Courrier 0.2.0](https://github.com/Sargon01/Courrier/releases/tag/0.2.0) ou ultérieur, préparation avec ou sans lettre, personnalisation par destinataire, suivi et archivage des versions envoyées.
 
 ## Fiabilité des exports
+
+Pour la 4.1.0, vérifiez [couverture pleine page et équations Word](COMPOSITION-ET-EXPORT.md), [renvois Pandoc aux figures et sections](CROSS-REFERENCES.md#renvois-pandoc) et [parité des sorties](COMPATIBILITE-ET-LIMITES.md#sorties-de-composition).
 
 - PDF sur ordinateur avec indication de préparation et fermeture du cycle d’impression liée aux événements du dialogue natif.
 - contrôle de la structure minimale des PDF éditoriaux intégrés ou détectés dans la destination attendue.

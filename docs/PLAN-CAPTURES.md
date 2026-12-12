@@ -186,3 +186,7 @@ Les fichiers existants sont conservés : aucune capture artificielle ni animatio
 Revoir `feuillets-classeur.gif`, `feuillets-continu.gif` et `feuillets-edition-apercu.gif`, ainsi que leurs copies sous `assets/` dans le site : vocabulaire, onglet Carnets, géographie actuelle de Relecture et Édition. Les PNG de Concentration, Aperçu, comparaison, import et vues narratives restent à comparer à l’interface avant de les certifier actuels.
 
 Les nouvelles sections Carnet et Références du site utilisent du texte et des liens de guides tant qu’aucune prise de vue fiable n’est disponible. Les captures de contrôle du site lui-même servent à vérifier sa mise en page ; elles ne remplacent pas ces captures produit.
+
+## Préparation des médias 4.1.0
+
+La prochaine recette commence par quelques scènes. Vérifier la lisibilité et l’édition des sources en Continu, le passage d’une idée du Carnet au manuscrit, puis la comparaison dans l’historique des réécritures. Comparer les variantes FR/EN et les encodages avant d’étendre le catalogue. Le manifeste du chantier identifie notamment CTN-01, NTE-01 et HIS-01. Enregistrer les scènes dans Obsidian avec des projets fictifs ou publiables et utiliser Word réel pour les vérifications qui lui sont propres. Les GIF actuels restent disponibles jusqu’à validation de leurs remplaçants.

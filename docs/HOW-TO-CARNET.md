@@ -193,6 +193,8 @@ Une ancienne branche d’**Arbre d’idées** peut être convertie explicitement
 
 ## 4. Passer des idées au texte
 
+Pour préparer le chapitre suivant, déposez un feuillet et une fiche de Recherche sur le Carnet. Ajoutez une idée en note libre, reliez-la à la fiche, puis sélectionnez-la et lancez **Carnet : passer des idées au manuscrit…**. Choisissez le dossier cible et retrouvez le feuillet créé dans le Classeur. Le [parcours littéraire](PARCOURS-AUTEUR.md) reprend ici avec Cartes, Plan et Continu.
+
 Dans **Outils du Carnet → Convertir / Envoyer**, utilisez :
 
 - **Carnet : passer des idées au manuscrit…** pour choisir les notes à convertir et leur destination ;

@@ -83,4 +83,6 @@ Ces trois mécanismes restent distincts afin qu’une remarque personnelle ne so
 
 ## En résumé
 
+Pour un cours, ajoutez une **note de présentation** à l’annotation d’un passage à commenter oralement. Lors du contrôle de la [Présentation](PRESENTATION.md#notes-du-présentateur), vérifiez qu’elle est disponible dans les notes ou le plan du présentateur et que la diapositive destinée au public affiche le contenu voulu.
+
 > **Sélectionner → Annotation… → retrouver → traiter → supprimer, sans polluer le Markdown.**

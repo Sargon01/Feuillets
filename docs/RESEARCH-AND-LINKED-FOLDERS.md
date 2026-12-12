@@ -38,6 +38,8 @@ This distinction prevents a simple link from turning an existing documentary fol
 
 ## Attachments and file import
 
+To cite an eligible local attachment, start in **References**. If an eligible PDF, DOCX, or EPUB has no Source sheet yet, the picker can offer to create one. Check the title, author, attachment, and page before inserting the citation. [Thesis workflow](THESIS-WORKFLOW.md) · [BibTeX citations and Source sheets](BIBTEX-CITATIONS-AND-PANDOC.md)
+
 Research is not limited to Markdown notes. It supports a wide variety of documentary and visual attachments:
 
 - **Documents**: PDF, Word (`.doc`, `.docx`), OpenDocument (`.odt`), rich text (`.rtf`);

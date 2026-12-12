@@ -1,0 +1,63 @@
+# Compatibility and limits
+
+[Français](COMPATIBILITE-ET-LIMITES.md) · [Documentation](README.md) · Feuillets 4.1.0
+
+## Platforms
+
+Feuillets 4.1.0 requires Obsidian 1.13.0 or later. Mobile availability below follows from the manifests and code paths. That availability does not establish a device test result. The [validation reports](README.md#archives-et-notes-de-version--archives-and-release-notes) identify the environments and scenarios that were actually observed.
+
+| Platform | Workflow and constraints |
+|---|---|
+| macOS | Desktop supports Binder, Continuous, Composition, DOCX Review, Scrivener import, and PDF through printing. Earlier validation records cover specific Obsidian scenarios and some DOCX scenarios in Word for Mac. |
+| Windows | The same desktop workflow is available in the code. Check DOCX rendering in your suite and the Windows print dialog settings. These documents do not report a full Windows validation run. |
+| Linux | The same desktop workflow is available in the code. Check equations, fields, and styles in your chosen DOCX reader, especially for files destined for Word. The print dialog and driver determine print capabilities. |
+| iOS | The code allows Binder, Continuous, Research, Preview, and non-print exports. In **DOCX Review**, select a file already in the vault. Scrivener import, Grammalecte, and PDF printing for the manuscript or Editorial folder are unavailable. Printing from Presentation depends on the WebView. No physical iOS run is documented here. |
+| Android | The same scope is inferred, with Android-specific gestures and file pickers. Menus, Canvas manipulation, external file locations, and Presentation printing still need device checks. No physical Android run is documented here. |
+
+Text reordering in Continuous stays within one sheet. Boundaries protect the source files. Use the native Markdown editor for the **Layout** commands, image paste handling, and key-driven typography options that are specific to that editor. See [Continuous mode](CONTINUOUS-MODE.md) before a global replacement or restoration.
+
+## Composition outputs
+
+| Format | Cover, drop caps, and images | Notes, equations, and page structure |
+|---|---|---|
+| PDF | Full-page cover and drop caps. Pagination can keep a figure with its caption and shrink a large image to fit. Check cropping and complex images in Preview and the PDF. | Pages, footnotes, mirror margins, and template-controlled headers and footers. A very long note can exceed usable page height. The composed contents list does not receive Preview page numbers. Uses desktop system printing. |
+| DOCX | Full-page cover and drop caps are supported. Titles can use template fonts. Figures and captions are converted where the structure and image format allow. Check complex Pandoc image attributes or galleries and image formats that need a fallback. | Native footnotes and editable Word equations when convertible. Unsupported equations retain LaTeX where available. Word calculates pagination. Update its table-of-contents fields. Mirror margins and odd/even headers or footers do not have paginated Preview parity. |
+| EPUB | Reflowable text and supported images or captions. Full-page cover and drop caps are omitted. | Notes in the exported flow, with supported links. Navigation points to the main flow. Page breaks and running furniture depend on the reader. |
+| ODT | Styles, tables, and compatible local images. Full-page cover and drop caps are omitted. | OpenDocument notes. Check layout and navigation in the target reader. Mirror margins, exact Preview pagination, and native Word equations are not guaranteed in ODT. |
+| Markdown | Compiled text with the scope’s selected content and links or retained syntax according to the export mode. | Pagination, cover, and headers depend on whichever renderer opens the file. |
+| Pandoc package | Archive containing Markdown, settings, and resolved bibliographic and media assets. | Your Pandoc installation produces the final document. Check resources and any citation report. |
+
+Physical borderless printing depends on the paper, device, and driver. **Two A5 pages on A4** and [Presentation handouts](PRESENTATION-EN.md) are separate options. Presentation offers two, four, or six slides per page. Check paper size and scaling in the system dialog.
+
+Feuillets protects supported technical syntax during compilation and typography operations. Built-in Pandoc cross-reference compatibility covers `fig:` and `sec:`. Native references also cover eligible tables and appendices. Image, citation, or equation conversion depends on the syntax and output format. A Pandoc citation locator containing a nested Markdown link may stay raw in composition. [Composition and export](COMPOSITION-AND-EXPORT.md) · [Cross-references](CROSS-REFERENCES-EN.md) · [Citations](BIBTEX-CITATIONS-AND-PANDOC.md)
+
+### Markdown and Pandoc images
+
+For a DOCX figure, prefer a local JPEG, PNG, GIF, or BMP. A Markdown image such as `![Map](map.png){#fig:map width=50%}` can retain its attribute block during compilation. Figure identifiers support [cross-references](CROSS-REFERENCES-EN.md#pandoc-cross-references). Preserving the syntax does not guarantee that Word applies every attribute. Open the DOCX to check size, caption, and figure order, especially for multiple images on one line or a caption containing a link. Full-page covers follow a separate conversion pipeline.
+
+## Companions
+
+| Feuillets alone | With the companion enabled |
+|---|---|
+| Source sheets, BibTeX, lightweight author-date rendering, Pandoc package. | **Feuillets CSL 0.1.5** renders CSL styles and bibliographies locally. Bundled locales are `en-US` and `fr-FR`. Citations can remain raw if required resources or the locale are unavailable. |
+| Text statistics, literary analysis, collaborative review, and DOCX Review. | **Feuillets Grammalecte 1.1.2** provides French language checking and linguistic analysis on desktop. |
+| Standalone documents, packet composer, files to send, desktop PDF and DOCX. | **Courrier 0.2.2** provides letters, contacts, and integrated submission tracking, with or without a letter. You send the files yourself. Courrier PDF printing is unavailable on mobile. |
+
+The [companion and integrations guide](COMPANIONS-AND-INTEGRATIONS.md) covers installation, optional Advanced Canvas and Excalidraw use, and bibliographic inputs from external tools.
+
+## Transfer and preservation
+
+| Format | What it carries and when to use it |
+|---|---|
+| [`.feuil`](PORTABLE-FEUIL-PROJECT.md) | Transfer and re-import a project. Includes its tree and supported metadata and assets, including Notebooks, works, explicitly linked Research folders, and accessible cover images. Global settings, automatic rewrite history, backups, and separately stored Courrier settings or contacts need separate handling as applicable. |
+| [`.feuillets`](COLLABORATIVE-REVIEW.md) | Exchange text for asynchronous review and its return. A readable ZIP archive. SHA-256 fingerprints check the integrity of the baseline texts. The format does not encrypt the text or authenticate the sender. |
+| [Backup ZIP](REWRITING-BACKUPS-AND-VERSIONS.md#backups) | Keep a project copy for recovery with the metadata recorded by the backup feature. Check which source files and settings you need for restoration. |
+| [Pandoc package](BIBTEX-CITATIONS-AND-PANDOC.md) | Hand over a compiled manuscript and assets to an external conversion workflow. |
+
+## Interpreting signals and internal features
+
+- **Context** matches sheets and passages by names, aliases, tags, and text. Dated states are compared by year. The [Context guide](HOW-TO-CONTEXT.md) covers active birth, death, explicit anachronism, and `validFrom` alerts. The date engine’s `validTo` handling is not wired to this panel.
+- Internal regex and automatic case-preservation options are not controls in the search bar. The composition index is a reserved slot. Relation blocks support older Notebook files. Enter the [`genealogy`](TIMELINE-AND-CONTINUITY.md#genealogy-markdown-block) processor syntax in a Markdown note. A dedicated command and export parity have not been established.
+- Documentation distinguishes behavior inferred from code, cases present in the test suite, and validation actually performed. Evidence from one environment covers its stated formats and platforms.
+
+[Privacy](../PRIVACY.md) · [Security](../SECURITY.md)

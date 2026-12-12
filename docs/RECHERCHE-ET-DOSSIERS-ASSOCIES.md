@@ -38,6 +38,8 @@ Cette distinction évite qu’une simple association transforme un dossier docum
 
 ## Pièces jointes et import de fichiers
 
+Pour citer une pièce locale admissible, commencez dans **Références**. Si un PDF, DOCX ou EPUB éligible n’a pas encore de fiche Source, le sélecteur peut proposer de la créer. Vérifiez titre, auteur, fichier et page avant d’insérer la citation. [Du corpus au chapitre de thèse](PARCOURS-THESE.md) · [Citations BibTeX et fiches Source](CITATIONS-BIBTEX-ET-PANDOC.md)
+
 L’espace Recherche ne se limite pas aux notes Markdown. Il prend en charge un large éventail de pièces jointes documentaires et visuelles :
 
 - **Documents** : PDF, Word (`.doc`, `.docx`), OpenDocument (`.odt`), texte enrichi (`.rtf`) ;

@@ -43,6 +43,8 @@ Create a “Student” variant that excludes `solution`. The heading, ordinary i
 
 ## Content extraction
 
+From the same lesson, a **Student** variant excludes `solution` and keeps answer spaces. An **Answer key** variant leaves solutions visible and hides answer spaces. Compare both outputs at the same scope. Adjust answer spaces in the native Markdown editor. [Tutorial](SEMANTIC-PUBLISHING-TUTORIAL.md#3-create-a-student-variant)
+
 An extraction keeps **whole structural sections** when they contain at least one trigger role.
 
 The structure comes from Markdown headings.

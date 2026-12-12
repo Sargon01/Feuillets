@@ -1,5 +1,12 @@
 # Feuillets — features by use
 
+Use the [documentation index](README.md) to choose a workflow. This reference shows how the same primitives come together.
+
+- **Files, headings, and properties** connect the Binder, Cards, Outline, and Continuous across a novel, a thesis, or a work folder.
+- **Scope and inheritance** keep project-wide Research and bibliography available to selected workspaces and allow each volume to have its own composition.
+- **Dates and text matches** drive Context, Appearances, Timeline, and meeting filters. Check rules and examples in [Timeline and continuity](TIMELINE-AND-CONTINUITY.md).
+- **Composition and semantic roles** turn one source into a manuscript, course materials, or an editorial packet. [Compatibility and limits](COMPATIBILITY-AND-LIMITS.md) covers each output and platform.
+
 > [Français](FONCTIONNALITES.md) · **English** · [Documentation index](README.md)
 
 ## Professional projects and meetings
@@ -317,23 +324,19 @@ Optional local history groups each sheet’s real rewrites independently, with c
 
 ## Rewrite history and formatting marks
 
-In **Settings → Interface → Appearance**, enable **Automatic history** (off by default), then write normally in Markdown or Continuous mode. Each sheet’s changes are grouped into interventions by a configurable inactivity period (10 minutes by default); before and after states are stored locally. A word-count change does not capture every rewording.
-
-In **Journal**, expand sheet groups in Binder order and page through earlier interventions. In **Sheet**, open the current document’s history directly; in Continuous mode it follows the sheet under the cursor. Select an intervention to compare its before and after states, or **Compare to current** to compare its ending with the current text. Comparisons are read-only and passages can be selected and copied. The unsaved Markdown editor buffer is used when available; Continuous mode compares against the last saved state. Refreshes preserve navigation, focus and scrolling. Turning the option off keeps existing history, which is excluded from `.feuil` exports.
-
-History lets you inspect successive steps; it is neither a guaranteed backup nor automatic restoration. **Manual snapshots** provide reference points and passage restoration; **manuscript versions** explore another editorial direction; **ZIP backups** protect against file loss. See the [history guide](REWRITE-HISTORY.md) for recovery limits.
-
-In **Interface → Appearance**, **Show formatting marks**, or the **Show/hide formatting marks** command, displays spaces, tabs and paragraph-end marks in Markdown and Continuous editors. This optional display changes neither Markdown text nor Preview.
-
-The editor context menu also offers **Show invisible characters** or **Hide invisible characters**.
+See [Rewrite history](REWRITE-HISTORY.md#automatic-rewrite-history) for activation, retention, and comparison. **Show formatting marks** displays spaces, tabs, and paragraph ends in Markdown and Continuous while preserving the source text.
 
 ## Editorial packets and submissions
+
+Follow the [submission workflow](EDITORIAL-SUBMISSIONS.md) for standalone documents, assembly, manual transmission, and tracking with Courrier.
 
 - Independent composition and a separate template for each editorial note.
 - Reusable packet configurations, composite or separate PDFs, and separate DOCX files.
 - With [Courrier 0.2.0](https://github.com/Sargon01/Courrier/releases/tag/0.2.0) or later, prepare a submission with or without a letter, tailor it to the recipient, track it and archive sent versions.
 
 ## Export reliability
+
+For 4.1.0, check [full-page covers and Word equations](COMPOSITION-AND-EXPORT.md), [Pandoc references to figures and sections](CROSS-REFERENCES-EN.md#pandoc-cross-references), and the [format matrix](COMPATIBILITY-AND-LIMITS.md#composition-outputs).
 
 - Desktop PDF with preparation feedback and print-cycle cleanup tied to native dialog events.
 - Basic PDF structure checks for editorial PDFs imported or detected in the expected destination.

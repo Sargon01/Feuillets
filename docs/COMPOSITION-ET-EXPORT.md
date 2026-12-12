@@ -6,7 +6,20 @@
 
 Feuillets sépare l’apparence confortable de l’éditeur de la composition du document destiné à être lu, imprimé ou envoyé.
 
+## Composer un document existant
+
+Partez d’un texte révisé, d’une couverture ou d’une illustration et d’une page de titre. Si le projet contient plusieurs ouvrages, ouvrez celui que vous voulez composer et vérifiez la portée affichée dans **Édition**.
+
+1. Choisissez le feuillet, dossier, la sélection, l’ouvrage ou le projet selon la sortie.
+2. Dans **Composition**, incluez la page de titre, les liminaires, tables, bibliographie et annexes nécessaires.
+3. Choisissez un gabarit dans **Mise en page** et vérifiez les polices du corps et des titres. Importez au besoin les réglages pris en charge d’un modèle Word ou d’un style Ulysses.
+4. Ouvrez l’**Aperçu** pour ajuster la page de titre et contrôler les sauts, lettrines et le placement de l’image avec sa légende.
+5. Vérifiez les renvois, notes, cadrage de couverture et numérotation qui dépendent de la portée choisie.
+6. Exportez et ouvrez le fichier dans son lecteur de destination. Pour transférer l’environnement de travail et les ressources prises en charge, utilisez [`.feuil`](PROJET-PORTABLE-FEUIL.md). [Parité des sorties](COMPATIBILITE-ET-LIMITES.md#sorties-de-composition)
+
 ## Dossier éditorial et soumissions
+
+Pour une première soumission, suivez le [parcours guidé](SOUMISSIONS-EDITORIALES.md) depuis le manuscrit jusqu’au suivi.
 
 Dans le Classeur, ouvrez **Dossier éditorial** avec l’icône de dossier et roue dentée. Ouvrez une note dans l’éditeur central. **Composition** et **Mise en page**, à droite, s’appliquent à cette note. Ses réglages sont indépendants de ceux du manuscrit et des autres notes.
 
@@ -201,6 +214,10 @@ Un espace de travail peut résoudre un fichier `.bib` et, facultativement, un st
 Choisissez **Clés brutes**, **Auteur-date** ou **CSL natif** dans **Citations et bibliographie**. Auteur-date conserve le rendu léger de Feuillets ; CSL natif nécessite le compagnon facultatif [Feuillets CSL](https://github.com/Sargon01/Feuillets-CSL), une bibliographie `.bib` et un style `.csl`. Le CSL natif rend les citations, y compris les styles tenant compte des notes, dans l’Aperçu paginé et PDF/DOCX/EPUB/ODT, et peut inclure une bibliographie CSL lorsque celle-ci est activée dans Composition. Un résultat CSL manquant ou non sûr laisse la syntaxe brute visible. Le panneau Recherche et la bibliographie simple de Feuillets restent disponibles. Le Markdown compilé conserve toujours les citations Pandoc sémantiques.
 
 Choisissez **Paquet Pandoc (.zip)** pour un flux Pandoc/citeproc externe indépendant, notamment pour les styles d’établissement ou de revue. Il reste disponible aux côtés du CSL natif. L’archive contient le `manuscript.md` compilé, `pandoc.yaml`, les seules bibliographies nécessaires à la portée compilée, le CSL applicable et les médias locaux copiés. Feuillets n’exécute jamais Pandoc : traitez l’archive avec votre propre installation ou flux Pandoc. Voir [Citations BibTeX et paquet Pandoc](CITATIONS-BIBTEX-ET-PANDOC.md).
+
+## Deux pages A5 sur A4
+
+Dans **Mise en page**, choisissez un gabarit au format **A5**. Dans les réglages de format et d’orientation de la page, sélectionnez **2 × A5 sur A4 — pages successives** pour placer deux pages A5 consécutives sur une feuille A4, ou **2 × A5 sur A4 — même page ×2** pour deux exemplaires. Contrôlez le dialogue système et le PDF produit. Les [polycopiés de diapositives](PRESENTATION.md#imprimer-les-diapositives-et-le-support) utilisent un réglage distinct.
 
 ## Formats
 

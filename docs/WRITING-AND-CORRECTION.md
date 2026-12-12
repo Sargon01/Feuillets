@@ -69,6 +69,8 @@ For external feedback, continue with [DOCX Review](HOW-TO-DOCX-REVISION.md) or [
 
 ## Journal and writing progress
 
+Open **Statistics** to locate a nearby repetition or an unusually long or short chapter. Enter rhythm information to examine how scenes balance. Record a revision decision in the Journal, then compare the rewrite after the session. These metrics run in Feuillets. French correction and linguistic analysis use [Feuillets Grammalecte](COMPANIONS-AND-INTEGRATIONS.md) on desktop.
+
 The **Journal** tab gives access to writing days and project-related tracking. Daily statistics are separated by project: changing manuscript should not attribute the same production to both. In settings, **Journal file suffix** can produce names such as `2026-09-15-log.md`; existing entries are not renamed. The compiled writing journal follows the language when created without requiring historical files to be renamed.
 
 ## Rewrite history and formatting marks

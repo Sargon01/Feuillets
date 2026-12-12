@@ -72,6 +72,8 @@ Le fichier contient :
 
 Rien n’oblige à utiliser tous ces mécanismes dans un projet normal.
 
+<a name="3-créer-une-variante-élève"></a>
+
 ## 3. Créer une variante « Élève »
 
 Ouvrez :
@@ -91,6 +93,10 @@ Résultat attendu :
 - la solution disparaît.
 
 Vous avez créé une autre publication sans copier le manuscrit.
+
+### Créer un corrigé depuis la même leçon
+
+Créez une variante **Corrigé**. Laissez le rôle **solution** visible et désactivez les espaces de réponse dans cette sortie. Comparez les variantes Élève et Corrigé à portée égale dans l’Aperçu. La fiche laisse de la place pour répondre, le corrigé affiche les solutions. Modifiez la leçon une seule fois et exportez chaque variante séparément. Réglez les zones de réponse dans l’éditeur Markdown si l’espace par défaut est trop court.
 
 ## 4. Créer une extraction « Activités »
 
@@ -195,6 +201,8 @@ L’export Markdown reste un export de la source.
 
 ## 11. Ouvrir la Présentation
 
+Une fois les diapositives 16:9 vérifiées, ajoutez une note de présentation à un passage et ouvrez le plan de présentation. Vérifiez la présence de la note dans le plan puis projetez la diapositive pour contrôler ce que voit le public. Exportez un [support imprimé](PRESENTATION.md#imprimer-les-diapositives-et-le-support) de deux, quatre ou six diapositives sur A4. Pour imprimer deux exemplaires A5 d’une fiche sur une feuille A4, choisissez [l’imposition de composition](COMPOSITION-ET-EXPORT.md#deux-pages-a5-sur-a4).
+
 Passez au rendu Présentation.
 
 Le `---` du fichier sépare les diapositives.
@@ -211,6 +219,8 @@ La note :
 n’est pas projetée.
 
 ## 12. Le modèle mental final
+
+La même leçon fournit maintenant la fiche élève, le corrigé, les extraits ou collections de révision, le diaporama et le polycopié. Rouvrez les deux fiches exportées pour contrôler la présence des solutions et des réglures selon la variante choisie.
 
 Vous avez utilisé une seule source pour produire :
 

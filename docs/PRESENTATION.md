@@ -101,6 +101,12 @@ Les `speaker-notes` :
 
 Elles servent à préparer ce qui doit être dit sans l’afficher au public.
 
+## Imprimer les diapositives et le support
+
+Ouvrez **Présentation : exporter en PDF** sur ordinateur. Choisissez le 16:9 pour la projection, l’A4 paysage pour les diapositives sur papier ou un support à distribuer de **deux, quatre ou six diapositives par page A4**. Pour le présentateur, utilisez le plan complet ou les diapositives annotées avec les notes de présentation. Vérifiez que le fichier distribué contient uniquement le contenu destiné à ce public.
+
+Ouvrez le PDF produit et contrôlez le nombre de diapositives par page, les marges et l’espace de prise de notes. Vérifiez le papier et l’échelle dans le dialogue système. Sur mobile, l’ouverture de Présentation est distincte de la capacité de la WebView à imprimer. [Compatibilité et limites](COMPATIBILITE-ET-LIMITES.md#plateformes)
+
 ## Vidéo
 
 La Présentation prend en charge les médias vidéo compatibles, notamment MP4.

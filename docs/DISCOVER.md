@@ -16,6 +16,17 @@ Research can remain free-form: a Research note is an ordinary Markdown note abou
 
 This lets the author structure, document, write, reread, revise, compose and publish at different scales. **Preview** reads a scope as a composed, paginated document, while **Proofreading**, **Edition** and export support the later steps. The tools remain optional and work around the same files.
 
+## Choose a workflow
+
+| Your situation | First step | Result and guide |
+|---|---|---|
+| **Literary writing.** You are preparing a novel or trilogy. | Open Candide or your own scenes in the Binder. | From Notebook ideas to a revised and composed manuscript. [Write a novel or trilogy](AUTHOR-WORKFLOW.md) |
+| **Academic writing and research.** You are writing a thesis, dissertation, or article. | Link a source folder to the chapter. | A chapter with citations, notes, figures, references, and equations. [Write a thesis chapter](THESIS-WORKFLOW.md) |
+| **Teaching.** You need an exercise, an answer key, and slides. | Write a lesson and mark the questions and solutions. | A student sheet, answer key, extracts, and handout from the same Markdown. [Publish from one source](SEMANTIC-PUBLISHING-TUTORIAL.md) |
+| **Professional and documentary work.** You need to reread meeting records before writing a report. | Open the folder as a Free project and date the minutes. | A chronological selection and a report with a synthesis you write. [Organize a work folder and meetings](MEETING-MANAGEMENT.md) |
+| **Composition and publishing.** Your text is ready for several formats. | Open the document, folder, or work you want to compose. | A deliverable checked in its destination format. [Compose and export](COMPOSITION-AND-EXPORT.md) |
+| **Editorial submissions.** You are preparing a packet for a recipient. | Open the Editorial folder and prepare an excerpt, pitch, or statement of intent. | A packet to send, with integrated tracking if Courrier is enabled. [Prepare a submission](EDITORIAL-SUBMISSIONS.md) |
+
 ## Discover Feuillets in five minutes with Candide
 
 Feuillets already includes a complete demo project based on Voltaire’s **Candide**. It lets you explore the application without preparing a manuscript or touching your own files.
@@ -57,58 +68,11 @@ For the complete workflow in its natural order, see [The author's workflow](AUTH
 
 ## Looking for something specific?
 
-- **I already have a folder of texts.** Use it directly as a Feuillets project: your files do not need to be moved, renamed or converted. See [Binder and navigation](BINDER-AND-NAVIGATION.md).
-
-- **I want to write across several scenes or chapters.** Open a folder or selection in **Continuous**. Feuillets presents them in one genuinely editable document while keeping every sheet in its original Markdown file; this is not just a preview. See [Continuous mode](CONTINUOUS-MODE.md).
-
-- **I want to work on only part of the manuscript.** Feuillets can work at the level of a **sheet**, **folder**, **selection** or the **whole project**. Depending on the action, that scope can be used in Continuous, Preview and export without making a copy of the project.
-
-- **I want several outputs from the same source.** Add only the semantic roles that are useful to you, then create a **variant**, **extraction** or **collection**. Ordinary text remains included by default and the source manuscript is not duplicated. See [Semantic roles](SEMANTIC-ROLES.md) and [Content variants, extractions and collections](CONTENT-VARIANTS-EXTRACTIONS-COLLECTIONS.md).
-
-- **I want to move a paragraph or passage.** In the native Markdown editor or in Continuous, use **right-click → Reorder text**, then drag the paragraph or, when it stays within a single paragraph, the selected fragment to its new position. Press **Escape** to leave the mode.
-
-- **I want to leave myself a note on a sentence.** Select the passage and choose **Annotation…**. The annotation stays attached to the text, also works in Continuous and is never written into the Markdown; use a working note instead when the remark concerns the whole sheet. See [Working annotations](WORKING-ANNOTATIONS.md).
-
-- **I want to write without losing Markdown's flexibility.** The native editor keeps the real Markdown files; width, typography, line spacing, indents, Focus Mode and writing aids adapt the working surface without turning the text into a proprietary format.
-
-- **I have a quick idea or raw draft.** Use **New quick draft**: the sheet stays outside project compilation until you move it into a manuscript folder or chapter via the dedicated move action.
-
-- **My research includes PDFs or office documents.** Research accommodates document attachments directly (PDF, Word, spreadsheets, presentations, EPUB, images) and supports external file imports.
-
-- **My research already lives elsewhere in the vault.** Do not move it: an existing folder can be **linked as Research** while remaining physically where it is. See [Research and linked folders](RESEARCH-AND-LINKED-FOLDERS.md).
-
-- **I want a visual workspace around one folder.** Use **Create Notebook** from the folder menu, then reopen it with **Open Notebook**. This Canvas supports free notes, connections, styles, stacks and **mind maps**. The **project Binder Plan** prepares the complete manuscript in the project Notebook. A linked Research folder can share the same logical Notebook. See [Notebook — from ideas to manuscript](HOW-TO-NOTEBOOK.md).
-
-- **I already use my own YAML properties.** In **Manage projects…**, Feuillets can map its logical fields to properties that already exist in your vault. You do not need to rename your properties or migrate your files. See [Project and YAML properties](PROJECT-AND-YAML-PROPERTIES.md).
-
-- **I want to move a Feuillets project to another vault or computer.** In **Manage projects**, use **Export as `.feuil`**. The archive keeps the project and supported settings, then can be imported into a new folder without converting the manuscript away from Markdown. See [Portable `.feuil` project](PORTABLE-FEUIL-PROJECT.md).
-
-- **I want to attempt a major rewrite without losing my current state.** Take a **snapshot**, rewrite normally, then use **Compare a version**. Feuillets shows additions, deletions, replacements and moves side by side; you can restore one passage from the snapshot without rolling back the whole file. See [Rewriting, backups and versions](REWRITING-BACKUPS-AND-VERSIONS.md).
-
-- **I want to review my text or send it to someone else.** For a personal reminder, use an **Annotation**; for a reviewer using Feuillets, use **Collaborative Review** with a `.feuillets` package; for an editor or proofreader working in Word, use **DOCX Review**. See [Collaborative Review](COLLABORATIVE-REVIEW.md) and [DOCX Review](HOW-TO-DOCX-REVISION.md).
-
-- **I want to export only a few chapters.** Select the sheets or folders you want and use that selection as the scope. There is no need to create a separate project or duplicate the manuscript.
-
-- **I want to export without opening Preview.** You can. Preview is for visually checking the composed document, but it is not required for export; if Continuous still has pending edits, Feuillets saves them to the source files first.
-
-- **I want to understand information in context.** Open the **Context** panel: it examines the passage around the cursor and can bring relevant Research notes closer, including recognized chronology. A Character note can contain dated events; when the character is mentioned in a dated passage, Feuillets can help check the character's state at that date, such as a presence, death or event that has already happened.
-
-- **I want the same Markdown as a presentation.** Separate slides with `---`. Feuillets composes them in 16:9, can use semantic roles without requiring them, and keeps `[!speaker-notes]` out of projection. See [Presentation](PRESENTATION-EN.md).
+Use the [documentation index](README.md) to find a task or technical reference. For platform and export choices, see [Compatibility and limits](COMPATIBILITY-AND-LIMITS.md).
 
 ## Easy-to-miss features
 
-- An existing Obsidian folder can become a Feuillets project without being restructured.
-- The same scope model lets you work with one sheet, a folder, a selection or the whole project.
-- **Reorder text** moves paragraphs or fragments without relying on cut and paste.
-- **Annotations** also work in Continuous while remaining outside Markdown.
-- **Snapshot → rewrite → comparison → passage restore** provides a non-destructive rewriting workflow.
-- An existing documentation folder can be **linked as Research** without being moved.
-- A manuscript folder can have its **own Canvas Notebook**, with free notes, relationships and mind maps; the project Binder Plan remains global.
-- **YAML mapping** lets Feuillets adapt to properties already used in the vault.
-- A complete project can be transported as a **`.feuil`** archive and re-imported into a new folder.
-- **Preview is optional for export**: it is for checking composition, not for enabling export.
-- **Semantic roles are optional**, but can drive variants, extractions and collections from one source.
-- The same Markdown can also feed a 16:9 **Presentation**.
+Try a [Notebook](HOW-TO-NOTEBOOK.md) for ideas, [Context](HOW-TO-CONTEXT.md) for sources near the cursor, or [rewrite history](REWRITE-HISTORY.md) to compare a recent revision. The [features index](FEATURES.md) gives the guide for each mechanism.
 
 ## Understand the Feuillets workspace
 

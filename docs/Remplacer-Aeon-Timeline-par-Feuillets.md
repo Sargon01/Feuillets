@@ -1,4 +1,8 @@
-# Remplacer Aeon Timeline par Feuillets
+# Travailler avec les dates d’un manuscrit
+
+<a name="remplacer-aeon-timeline-par-feuillets"></a>
+
+La [Chronologie et les règles de cohérence](CHRONOLOGIE-ET-COHERENCE.md) exploitent les feuillets et fiches du projet. Contexte utilise les alertes disponibles du [guide Contexte](How-to-Contexte-Feuillets.md#contexte-chronologique), notamment une borne basse `validFrom`. Les calendriers complexes et modèles temporels spécialisés relèvent d’un outil tel qu’Aeon.
 
 > **Français** · [English](REPLACE-AEON-TIMELINE-WITH-FEUILLETS.md) · [Index](README.md)
 

@@ -84,6 +84,10 @@ Dans le menu contextuel du feuillet, choisissez **Créer le Carnet** pour prépa
 
 Le tri et les filtres règlent ce que vous voyez. Les exports gardent l’ordre du Classeur pour les éléments de la portée choisie. [Classeur et navigation](CLASSEUR-ET-NAVIGATION.md) · [Continu](MODE-CONTINU.md)
 
+## Préparer une synthèse de plusieurs réunions
+
+Utilisez trois feuillets dans un projet **Libre**, chacun avec une date et, si nécessaire, une heure. Associez la documentation commune au projet ou celle d’un dossier à son [espace de travail](ESPACES-DE-TRAVAIL.md). Filtrez les deux réunions pertinentes dans le Plan et ouvrez la sélection en Continu dans l’ordre chronologique. Rédigez la synthèse dans un feuillet séparé. Si vos notes portent déjà des blocs `synthese` ou `recommandation`, une [Collection](VARIANTES-EXTRACTIONS-COLLECTIONS.md) peut les réunir pour faciliter la rédaction. Composez le rapport depuis la portée voulue et ouvrez la sortie pour contrôler le titre, les sources et les annexes.
+
 ## Exporter un compte rendu
 
 Dans le menu du feuillet, choisissez **Compiler ce feuillet…**. Vérifiez la portée Feuillet et choisissez **DOCX** ou **PDF**. Sur ordinateur, enregistrez le PDF depuis le dialogue d’impression natif. [Composition et export](COMPOSITION-ET-EXPORT.md)

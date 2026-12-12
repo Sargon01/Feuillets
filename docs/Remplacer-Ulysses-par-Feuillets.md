@@ -1,4 +1,8 @@
-# Remplacer Ulysses par Feuillets
+# Travailler avec un projet issu d’Ulysses
+
+<a name="remplacer-ulysses-par-feuillets"></a>
+
+Un style Ulysses peut fournir des réglages de [gabarit de composition](COMPOSITION-ET-EXPORT.md). Les documents restent ouvrables comme fichiers Markdown si vous les avez exportés dans ce format.
 
 > **Français** · [English](REPLACE-ULYSSES-WITH-FEUILLETS.md) · [Index](README.md)
 
