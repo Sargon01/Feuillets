@@ -152,12 +152,19 @@ declare type OuvrageCompositionConfig = {
 
 declare type OuvrageConfig = {
   version: 1;
+  fullPageCover?: FullPageCover;
   /** Composition propre à CET ouvrage — absente = héritage intégral de la
    *  composition effective du projet global (resolveOuvrageComposition).
    *  Toujours une copie COMPLÈTE une fois posée (materializeOuvrageComposition
    *  puis mise à jour), jamais un delta partiel — voir
    *  services/ouvrage-composition.ts, seul lecteur/écrivain légitime. */
   composition?: OuvrageCompositionConfig;
+};
+
+declare type FullPageCover = {
+  path: string;
+  enabled: boolean;
+  fit: "fill" | "fit";
 };
 
 declare type FolderWorkspacePreset = "free" | "fiction" | "nonfiction";
@@ -226,6 +233,7 @@ declare type PandocCitationPreviewStyle = "off" | "author-date" | "csl";
  * Écrit champ par champ par ui/project-modals.ts — TOUT est optionnel,
  * `{}` est un état normal (voir `S.projectMeta[path] = {}`). */
 declare type ProjectMeta = {
+  fullPageCover?: FullPageCover;
   folderCarnets?: Record<string, import("./carnet/core/folder-carnets.js").FolderCarnetRegistration>;
   sheetCarnets?: import("./carnet/core/sheet-carnets.js").SheetCarnetRegistry;
   /** Préférences locales par dossier, indexées par chemin relatif au manuscrit.

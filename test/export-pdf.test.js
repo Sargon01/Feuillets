@@ -34,6 +34,22 @@ test("two-up : pagination logique A5 puis feuille physique A4 paysage", () => {
   assert.deepEqual(physicalPageGeometryFor(tpl, settings), { size: "A4", orientation: "landscape", widthMm: 297, heightMm: 210 });
 });
 
+test("full-page Letter cover and manuscript use the physical print geometry", () => {
+  const dom = installDom();
+  try {
+    const container = element("div");
+    container.appendChild(element("p", "Manuscript"));
+    const tpl = { ...template, pageSize: "Letter", pageOrientation: "landscape" };
+    const cover = { url: "app://local/cover.png", fit: "fill" };
+    assert.deepEqual(pageBox(paginateManuscript(container, [], {}, tpl).pagesHtml), {
+      widthMm: 279, heightMm: 216,
+    });
+    const result = paginateManuscript(container, [], {}, tpl, "", "", { cover });
+    assert.deepEqual(pageBox(result.pagesHtml), { widthMm: 279.4, heightMm: 215.9 });
+    assert.equal(result.totalPages, 2);
+  } finally { dom.restore(); }
+});
+
 test("two-up : paginateManuscript compose réellement la page logique en A5 avant la feuille", () => {
   const dom = installDom();
   try {
@@ -97,6 +113,7 @@ class FakeElement {
   addClass(name) { this.classes.add(name); }
   setAttribute(name, value) { this._attributes.set(name, String(value)); }
   getAttribute(name) { return this._attributes.get(name) ?? null; }
+  setCssStyles(styles) { Object.assign(this.style, styles); }
   createEl(tag, options = {}) { const child = new FakeElement(tag, options.text || ""); if (options.cls) child.className = options.cls; return this.appendChild(child); }
   createDiv(options = {}) { return this.createEl("div", options); }
   createSpan(options = {}) { return this.createEl("span", options); }
@@ -226,9 +243,29 @@ function element(tag, text, height = 30) { const el = new FakeElement(tag, text)
 
 const template = { fontFamily: "Serif", fontSizePt: 12, lineHeight: 1.5, pageOrientation: "portrait", key: "classique", label: "Classique" };
 
+test("full-page cover adds one unadorned page outside manuscript pagination", () => {
+  const dom = installDom();
+  try {
+    const body = element("div");
+    body.appendChild(element("p", "Manuscript content"));
+    const settings = { pdfHideFirstPageHeader: false, pdfFooterRight: "Page {page} / {pages}" };
+    const ordinary = paginateManuscript(body, [], settings, template, "Manuscript title");
+    const composed = paginateManuscript(body, [], settings, template, "Manuscript title", "", {
+      cover: { url: "app://local/cover.png", fit: "fill" },
+    });
+    assert.equal(composed.totalPages, ordinary.totalPages + 1);
+    const [cover, manuscript] = composed.pagesHtml.split(/(?=<div class="pdf-page page-even")/u);
+    assert.match(cover, /feuillets-full-page-cover.*<img>/u);
+    assert.doesNotMatch(cover, /pdf-page-(content|header|footer)/u);
+    assert.match(manuscript, /Manuscript content/u);
+    assert.match(manuscript, /padding-left: 2\.5cm/u);
+    assert.match(manuscript, /Page 2 \/ 2/u);
+  } finally { dom.restore(); }
+});
+
 test("exportPdf : ne fournit pas la surcharge de césure propre à l’aperçu", async () => {
   const source = await readFile(new URL("../src/services/export-pdf.js", import.meta.url), "utf8");
-  assert.match(source, /paginateManuscript\(containerEl, footnotes, settings, tpl, title, author, \{ packetHeader \}\)/);
+  assert.match(source, /paginateManuscript\(containerEl, footnotes, settings, tpl, title, author, \{ packetHeader, cover \}\)/);
   assert.doesNotMatch(source, /paginateManuscript\(containerEl, footnotes, settings, tpl, title, author, \{[\s\S]*hyphenationOverride/);
 });
 

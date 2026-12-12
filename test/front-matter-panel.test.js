@@ -338,7 +338,7 @@ test("FrontMatterPanel : la page de titre n'apparaît jamais dans la liste (gér
     await Promise.resolve();
 
     const items = container.querySelectorAll(".feuillets-properties-key").map((el) => el.textContent);
-    assert.deepEqual(items, ["Dédicace"]);
+    assert.deepEqual(items, ["Couverture pleine page", "Image de couverture", "Dédicace"]);
   } finally {
     restore();
   }

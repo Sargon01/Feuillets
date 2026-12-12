@@ -67,6 +67,7 @@ import { formatImageTarget, markdownImageLinkpath, stripAngleBrackets } from "./
 export { joinCompiledSegments } from "./compile-segments.js";
 import { editorialComposition, editorialTemplate, resolveEditorialDocument } from "./editorial-document.js";
 import { effectiveComposition } from "./ouvrage-composition.js";
+import { fullPageCoverFor } from "./full-page-cover.js";
 export { effectiveComposition } from "./ouvrage-composition.js";
 import { t } from "../i18n/index.js";
 import {
@@ -109,6 +110,7 @@ type NativeExportSegment = {
 };
 
 type NativeExportContext = {
+  fullPageCover?: FullPageCover;
   template?: ExportTemplateV2;
   markdown: string;
   title: string;
@@ -1837,6 +1839,9 @@ export async function prepareNativeExport(
   };
 
   const separator = editorialDocument ? "\n\n" : composition.separator;
+  const fullPageCover = (scope?.type === "project" || (!scope && !scopePath)) && !contentExtraction && !contentCollection
+    ? fullPageCoverFor(settings, folder, editorialRootForExport)
+    : undefined;
   const ctx: NativeExportContext = {
     markdown: joinCompiledSegments(segments, separator),
     title,
@@ -1849,6 +1854,7 @@ export async function prepareNativeExport(
     citationSettings,
     cslHost,
     projectRoot: editorialRootForExport,
+    ...(fullPageCover?.enabled ? { fullPageCover } : {}),
   };
 
   return { ctx, composition, editorialDocument };

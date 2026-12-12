@@ -1440,6 +1440,15 @@ export const en = {
   "frontMatter.empty": "No front matter page.",
   "frontMatter.includePage": "Include {title}",
   "frontMatter.openFile": "Open {title}",
+  "frontMatter.cover.enabled": "Full-page cover",
+  "frontMatter.cover.image": "Cover image",
+  "frontMatter.cover.choose": "Choose an image",
+  "frontMatter.cover.replace": "Replace",
+  "frontMatter.cover.remove": "Remove image",
+  "frontMatter.cover.unavailable": "Cover image unavailable: {path}",
+  "frontMatter.cover.fit": "Image fit",
+  "frontMatter.cover.fill": "Fill",
+  "frontMatter.cover.contain": "Fit",
 
   // ---------- Summary / Table of contents (contents-panel.js) — subsections of Book composition (Phase 6) ----------
   "contents.summary.sectionTitle": "Summary",

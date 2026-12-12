@@ -6938,6 +6938,11 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
   padding-left: 8px;
 }
 
+.feuillets-full-page-cover-settings {
+  margin-bottom: var(--size-4-3);
+  overflow-wrap: anywhere;
+}
+
 .feuillets-edition-row-control select {
   max-width: 190px;
 }

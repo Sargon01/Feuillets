@@ -368,9 +368,8 @@ test("LOT 5B — Test 3 : Pages liminaires restreintes au dossier Front de NEFES
     assert.equal(panel.pages().length, 1);
     assert.equal(panel.pages()[0].path, dedicaceNefes.path);
 
-    const keys = container.querySelectorAll(".feuillets-properties-key");
-    assert.equal(keys.length, 1);
-    assert.ok(keys[0].textContent.includes("Dédicace NEFES"));
+    const keys = container.querySelectorAll(".feuillets-properties-key").map(key => key.textContent);
+    assert.deepEqual(keys, ["Couverture pleine page", "Image de couverture", "Dédicace NEFES"]);
 
     // Cas d'un ouvrage sans dossier Front : état vide, aucun repli sur WARPI
     const videFolder = new TFolder("WARPI/VIDE");

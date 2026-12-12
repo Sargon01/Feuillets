@@ -91,6 +91,14 @@ Il n’existe qu’une seule entrée **Première page** dans Édition : **Compos
 
 Elle réunit le contenu/inclusion et les exceptions de présentation propres à cette page. Elle utilise le même modèle de gabarit et la même miniature que le reste de la chaîne de mise en page.
 
+## Couverture pleine page
+
+Dans **Édition → Composition → Avant le manuscrit → Pages liminaires**, choisissez une image du coffre. Feuillets active la couverture avec le cadrage **Remplir**, qui conserve les proportions et recadre au centre si nécessaire. **Ajuster** centre l’image entière, avec des bandes blanches si les proportions diffèrent. Vous pouvez désactiver la couverture, remplacer l’image ou la retirer.
+
+La couverture s’applique au projet ou à l’ouvrage complet dans l’Aperçu, le PDF et le DOCX. Elle précède les autres pages liminaires, suit le format et l’orientation du gabarit et compte parmi les pages du document sans folio visible. En PDF deux poses, elle occupe une page logique. Si l’image devient inaccessible, les autres pages restent disponibles. Les exports EPUB et ODT gardent leur composition habituelle. L’impression physique bord à bord dépend de l’imprimante et de ses réglages.
+
+Une archive `.feuil` transporte le réglage et son image lorsque le fichier est accessible. Les sauvegardes ZIP de l’arborescence incluent les images stockées dans le projet selon leur emplacement habituel.
+
 ## Mise en page
 
 Les catégories sont :

@@ -1,6 +1,7 @@
 import { folderPathToRelativeScope, relativeScopeToFolderPath } from "./folder-carnets.js";
 import { TFile, type App } from "obsidian";
 import { getSheetCarnetRegistration } from "./sheet-carnets.js";
+import { coverSettingsOwners, isFullPageCover } from "../../services/full-page-cover.js";
 
 export function remapPath(path: string, oldPath: string, newPath: string): string {
   if (path === oldPath) return newPath;
@@ -90,6 +91,14 @@ export function remapFeuilletsPathReferences(settings: FeuilletsSettings, oldPat
   for (const [key, meta] of Object.entries(oldMeta)) {
     const target = remapPath(key, oldPath, newPath); if (target !== key && (Object.prototype.hasOwnProperty.call(oldMeta, target) || Object.prototype.hasOwnProperty.call(nextMeta, target))) { conflicts.push({ kind: "projectMeta", from: key, to: target }); nextMeta[key] = meta; continue; }
     nextMeta[target] = meta; if (target !== key) changed = true;
+    for (const owner of coverSettingsOwners(meta)) {
+      const cover = owner.fullPageCover;
+      if (!isFullPageCover(cover)) continue;
+      const path = remapPath(cover.path, oldPath, newPath);
+      if (path === cover.path) continue;
+      owner.fullPageCover = { ...cover, path };
+      changed = true;
+    }
     const [links, linksChanged] = remapStringMap(meta.researchFolderLinks, oldPath, newPath, "researchFolderLinks", conflicts); if (linksChanged) { meta.researchFolderLinks = links; changed = true; }
     for (const keyName of ["placeholders", "origins"] as const) { const values = meta.narrativeState?.[keyName]; if (values) for (const valueKey of Object.keys(values)) { const value = values[valueKey]; const next = remapPath(value, oldPath, newPath); if (next !== value) { values[valueKey] = next; changed = true; } } }
     if (remapFolderCarnets(meta, key, target, oldPath, newPath)) changed = true;

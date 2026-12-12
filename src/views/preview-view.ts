@@ -16,6 +16,7 @@ import { VIEW_PREVIEW } from "../constants.js";
 import type { ScriveningsScrollAnchor } from "../utils/cm-scrivenings-scroll.js";
 import { resolveExportTemplate, updateTemplateTitlePage } from "../services/export-templates-custom.js";
 import { paginateManuscript, paginateManuscriptCooperatively } from "../services/export-pdf.js";
+import { fullPageCoverFor, resolveCoverImage } from "../services/full-page-cover.js";
 import { shouldGenerateGenericTitlePage } from "../services/export-template-v2.js";
 import { composeDocumentMedia, renderManuscriptHtml, renderManuscriptHtmlWithFrontPages, FRONT_PAGE_CSS } from "../services/export-render.js";
 import type { ExportRenderSegment } from "../services/export-render.js";
@@ -207,6 +208,7 @@ type PreviewEditorLike = {
 
 /** Contenu prêt à paginer, quel que soit le mode qui l'a produit. */
 type PreviewSource = {
+  fullPageCover?: FullPageCover;
   editorialDocument?: TFile;
   markdown: string;
   segments: PreviewCompileSegment[] | null;
@@ -1246,6 +1248,7 @@ export class PreviewView extends ItemView {
         return null;
       }
       const firstScene = result.segments?.find((s) => s.path)?.path;
+      const editorialRoot = this.app.vault.getAbstractFileByPath(activeScope.projectRoot);
       const source: PreviewSource = {
         markdown: result.manuscript,
         segments: result.segments,
@@ -1255,6 +1258,9 @@ export class PreviewView extends ItemView {
         subtitle: editorialDocument?.path ?? t("preview.subtitle.scope", { scope: activeScope.type }),
         citationScopeFolderPath,
         projectRootPath: activeScope.projectRoot,
+        ...(activeScope.type === "project" && editorialRoot instanceof TFolder
+          ? { fullPageCover: fullPageCoverFor(settings, root, editorialRoot) }
+          : {}),
         crossReferenceTargetScope: targetScope && result.segments.some((segment) =>
           this.usesCrossReferenceContext(segment.sourceContent ?? segment.text)) ? targetScope : undefined,
       };
@@ -1287,6 +1293,7 @@ export class PreviewView extends ItemView {
         subtitle: t("preview.subtitle.completeManuscript"),
         citationScopeFolderPath: null,
         projectRootPath: root.path,
+        fullPageCover: fullPageCoverFor(settings, root),
       };
       return source;
     }
@@ -2069,7 +2076,10 @@ export class PreviewView extends ItemView {
       }
     }
 
+    const cover = source.fullPageCover?.enabled ? await resolveCoverImage(this.app, source.fullPageCover) : undefined;
+    if (generation !== this.refreshGeneration) return;
     const paginationOptions = {
+      cover,
       hyphenationOverride: false,
       marginsOverrideCm: tpl.marginsCm,
     };

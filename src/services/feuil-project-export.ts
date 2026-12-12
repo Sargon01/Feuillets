@@ -1,7 +1,8 @@
 import { isRewriteHistoryPath } from "./rewrite-history-store.js";
 import { TFile, TFolder, normalizePath } from "obsidian";
 import type { App } from "obsidian";
-import { flattenFiles, getManuscriptRoot, getProjectRoot, isFrontMatter, isStructuredManuscriptRoot } from "./folder-structure.js";
+import { flattenFiles, getManuscriptRoot, getProjectRoot, isFrontMatter, isStructuredManuscriptRoot, resourcesFolderPath } from "./folder-structure.js";
+import { coverImageFile, coverSettingsOwners, isFullPageCover } from "./full-page-cover.js";
 import { fmOf } from "./frontmatter.js";
 import { getBackupsRoot } from "./project-backup.js";
 import { validateFeuilProjectManifest } from "./feuil-project-package.js";
@@ -212,6 +213,48 @@ async function collectProjectTree(
   }
 }
 
+async function archiveCovers(
+  app: App,
+  meta: ProjectMeta,
+  manuscript: TFolder,
+  root: TFolder,
+  files: Record<string, Uint8Array>,
+  directories: string[],
+): Promise<void> {
+  const copied = new Map<string, string | undefined>();
+  const occupied = new Set([...Object.keys(files), ...directories].map(path => path.toLowerCase()));
+  const resources = `project/${relativePath(resourcesFolderPath(app, manuscript), root.path)}`;
+  const destination = Object.prototype.hasOwnProperty.call(files, resources) ? "project" : resources;
+  let index = 0;
+  for (const owner of coverSettingsOwners(meta)) {
+    const cover = owner.fullPageCover;
+    if (!isFullPageCover(cover)) {
+      delete owner.fullPageCover;
+      continue;
+    }
+    if (cover.path.startsWith(`${root.path}/`)) {
+      owner.fullPageCover = { ...cover, path: relativePath(cover.path, root.path) };
+      continue;
+    }
+    if (!copied.has(cover.path)) {
+      const file = coverImageFile(app, cover.path);
+      const data = file && await app.vault.readBinary(file).catch(() => undefined);
+      let entry: string | undefined;
+      if (data) {
+        do {
+          entry = `${destination}/cover-${++index}.${file.extension.toLowerCase()}`;
+        } while (occupied.has(entry.toLowerCase()));
+        occupied.add(entry.toLowerCase());
+        files[entry] = new Uint8Array(data);
+      }
+      copied.set(cover.path, entry?.slice("project/".length));
+    }
+    const path = copied.get(cover.path);
+    if (path) owner.fullPageCover = { ...cover, path };
+    else delete owner.fullPageCover;
+  }
+}
+
 async function collectExternalResearchTree(
   app: App,
   folder: TFolder,
@@ -290,11 +333,13 @@ export async function buildFeuilProjectExportPlan(
       linkedResearch: research.linkedResearch,
     },
   };
-  validateFeuilProjectManifest(manifest);
-
   const files: Record<string, Uint8Array> = {};
   const directories: string[] = [];
   await collectProjectTree(app, projectRoot, projectRoot, getBackupsRoot(app, manuscriptRoot), files, directories);
+  if (meta && coverSettingsOwners(meta).some(owner => owner.fullPageCover)) {
+    await archiveCovers(app, manifest.project.meta, manuscriptRoot, projectRoot, files, directories);
+  }
+  validateFeuilProjectManifest(manifest);
   for (const external of research.externalSources) {
     const source = app.vault.getAbstractFileByPath(external.sourcePath);
     if (!source || !(source instanceof TFolder) || source.path === "" || source.path === "/") fail(`Research externe introuvable : ${external.sourcePath}`);

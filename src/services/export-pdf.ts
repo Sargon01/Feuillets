@@ -14,7 +14,8 @@ import { templateToCss, titleRoleCss } from "../utils/export-templates.js";
 import { legacyFieldsFromV2, resolveExportTemplate } from "./export-templates-custom.js";
 import { DROP_CAP_EXCLUDED_CLASS } from "./export-drop-caps.js";
 import { paginateDom, paginateDomCooperatively, type CooperativePaginationOptions, type PaginationGeometry, type PaginationPage, type PaginationReservedBottomAreaProvider } from "./pagination-engine.js";
-import { resolvePageGeometry } from "./page-geometry.js";
+import { resolvePageGeometry, type PageGeometry } from "./page-geometry.js";
+import { resolveCoverImage, type CoverImage } from "./full-page-cover.js";
 import { shouldGenerateGenericTitlePage } from "./export-template-v2.js";
 import { PRESENTATION_MEDIA_TIMEOUT_MS } from "../utils/presentation-media.js";
 import type { ContentVariant } from "./content-variants.js";
@@ -29,6 +30,7 @@ export const PACKET_HEADER_MIN_MARGIN_MM = 14;
 export const PACKET_HEADER_TYPE = "font:8pt/1.2 Georgia,serif;color:#555;text-align:center;overflow-wrap:anywhere";
 
 export type PdfExportInput = {
+  fullPageCover?: FullPageCover;
   packetHeader?: string;
   template?: ExportTemplateV2;
   markdown: string;
@@ -75,8 +77,18 @@ function physicalPageGeometry(tpl: ResolvedExportTemplate, settings: FeuilletsSe
     : resolvePageGeometry({ ...tpl, pageSize: "A4", pageOrientation: "landscape" }, settings);
 }
 
-export function logicalPageGeometryFor(tpl: ResolvedExportTemplate, settings: FeuilletsSettings) {
-  return resolvePageGeometry(logicalTemplateFor(tpl, settings), settings);
+export function logicalPageGeometryFor(
+  tpl: ResolvedExportTemplate,
+  settings: FeuilletsSettings,
+  cover?: PaginationOptions["cover"],
+): PageGeometry {
+  const geometry = resolvePageGeometry(logicalTemplateFor(tpl, settings), settings);
+  if (!cover || geometry.size.trim().toLowerCase() !== "letter") return geometry;
+  // Full-bleed Letter uses the physical sheet for both measurement and
+  // rendering. The legacy 216 mm landscape height overflows the print page.
+  return geometry.orientation === "landscape"
+    ? { ...geometry, widthMm: 279.4, heightMm: 215.9 }
+    : { ...geometry, widthMm: 215.9, heightMm: 279.4 };
 }
 
 export function physicalPageGeometryFor(tpl: ResolvedExportTemplate, settings: FeuilletsSettings) {
@@ -103,12 +115,28 @@ export function imposePagesHtml(logicalPages: string[], mode: PdfOutputLayout, s
 }
 
 export type PaginationOptions = {
+  cover?: Pick<CoverImage, "url" | "fit">;
   packetHeader?: string;
   /** Consumer-level override; Preview can opt out without changing templates. */
   hyphenationOverride?: boolean;
   /** Consumer-level page geometry; Preview uses the active template margins. */
   marginsOverrideCm?: Margins;
 };
+
+function coverPageHtml(cover: NonNullable<PaginationOptions["cover"]>, geometry: PageGeometry): string {
+  const page = createDiv({ cls: "pdf-page page-odd feuillets-full-page-cover" });
+  page.setCssStyles({
+    width: `${geometry.widthMm}mm`, height: `${geometry.heightMm}mm`, padding: "0", boxSizing: "border-box",
+    position: "relative", overflow: "hidden", background: "#ffffff", breakAfter: "page", pageBreakAfter: "always",
+  });
+  const image = page.createEl("img", { attr: { src: cover.url, alt: t("frontMatter.cover.image") } });
+  image.setCssStyles({
+    display: "block", position: "absolute", inset: "0", width: "100%", height: "100%",
+    maxWidth: "none", maxHeight: "none", margin: "0", padding: "0", border: "0", borderRadius: "0",
+    objectFit: cover.fit === "fit" ? "contain" : "cover", objectPosition: "center",
+  });
+  return page.outerHTML;
+}
 
 export function effectiveHyphenation(tpl: ResolvedExportTemplate, options: PaginationOptions = {}): boolean {
   return options.hyphenationOverride ?? !!tpl.hyphenation;
@@ -322,7 +350,7 @@ function prepareManuscriptPagination(
   cooperative = false,
 ): PreparedManuscriptPagination {
   const logicalTpl = logicalTemplateFor(tpl, settings);
-  const pageGeometry = logicalPageGeometryFor(tpl, settings);
+  const pageGeometry = logicalPageGeometryFor(tpl, settings, options.cover);
   const templateMargins = tpl.marginsCm;
   const configuredTop = options.marginsOverrideCm?.top ?? templateMargins?.top ?? settings.pdfMarginTop ?? 2.5;
   const mTop = options.packetHeader ? Math.max(configuredTop, PACKET_HEADER_MIN_MARGIN_MM / 10) : configuredTop;
@@ -390,7 +418,7 @@ export function paginateManuscript(
      change ici : le découpage en pages, les veuves/orphelines, la césure et le
      calcul des blocs (pagination-engine.ts) restent strictement intacts, seule
      l'ENTRÉE géométrique est corrigée. */
-  const geometry = logicalPageGeometryFor(tpl, settings);
+  const geometry = logicalPageGeometryFor(tpl, settings, options.cover);
   const pageWmm = geometry.widthMm;
   const pageHmm = geometry.heightMm;
 
@@ -445,7 +473,8 @@ export function paginateManuscript(
   const footerDistanceCm = tpl.footer?.distanceCm ?? settings.pdfFooterDistanceCm ?? 0.75;
   const footerBodyGapPt = tpl.footer?.bodyGapPt ?? settings.pdfFooterBodyGapPt ?? 3;
 
-  const totalPages = Math.max(1, rawPages.length);
+  const coverPageCount = options.cover ? 1 : 0;
+  const totalPages = Math.max(1, rawPages.length + coverPageCount);
   const replaceBandVars = (value: string, pageNum: number, part: string, chapter: string): string => value
     .replace(/\{title\}/gi, title)
     .replace(/\{author\}/gi, author)
@@ -459,9 +488,9 @@ export function paginateManuscript(
   let currentChapter = "";
   const logicalPagesHtml = rawPages.map((page, idx) => {
     const nodes = page.bodyNodes;
-    const pageNum = idx + 1;
+    const pageNum = idx + 1 + coverPageCount;
     const isEven = pageNum % 2 === 0;
-    const isFirst = pageNum === 1;
+    const isFirst = idx === 0;
 
     const currentLeftM = mirror ? (isEven ? mRight : mLeft) : mLeft;
     const currentRightM = mirror ? (isEven ? mLeft : mRight) : mRight;
@@ -620,6 +649,7 @@ export function paginateManuscript(
     `;
   });
 
+  if (options.cover) logicalPagesHtml.unshift(coverPageHtml(options.cover, geometry));
   const pagesHtml = imposePagesHtml(logicalPagesHtml, outputLayout, packetHeader);
   return { pagesHtml: pagesHtml.join("\n"), totalPages };
 }
@@ -644,7 +674,7 @@ export async function paginateManuscriptCooperatively(
 /** PDF via la boîte de dialogue d'impression du système */
 export async function preparePdfPrintDocument(app: App, settings: FeuilletsSettings, {
   markdown, title, author, sourcePath, segments, contentVariant, separator = "\n\n",
-  citationSettings, cslHost, projectRoot, template, packetHeader,
+  citationSettings, cslHost, projectRoot, template, packetHeader, fullPageCover,
 }: PdfExportInput) {
   const tpl = template
     ? legacyFieldsFromV2(template, "editorialDocument", "")
@@ -694,7 +724,9 @@ export async function preparePdfPrintDocument(app: App, settings: FeuilletsSetti
     }
   }
 
-  const { pagesHtml, totalPages } = paginateManuscript(containerEl, footnotes, settings, tpl, title, author, { packetHeader });
+  const cover = fullPageCover?.enabled ? await resolveCoverImage(app, fullPageCover) : undefined;
+  if (fullPageCover?.enabled && !cover) new Notice(t("frontMatter.cover.unavailable", { path: fullPageCover.path }));
+  const { pagesHtml, totalPages } = paginateManuscript(containerEl, footnotes, settings, tpl, title, author, { packetHeader, cover });
   const css = templateToCss(tpl) + FRONT_PAGE_CSS + DOCUMENT_LAYOUT_EXPORT_CSS + "\n" + titleRoleCss(tpl) + "\n" + CITATION_RENDER_CSS;
   return { pagesHtml, totalPages, css, geometry: physicalPageGeometry(tpl, settings) };
 }

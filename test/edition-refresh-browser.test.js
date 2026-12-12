@@ -861,7 +861,8 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       await f.navigate("frontMatter.sectionTitle");
       f.frontBody = f.container.querySelector(".feuillets-composition-body");
       f.rows = [...f.frontBody.querySelectorAll(".feuillets-edition-row")];
-      f.inputs = [...f.container.querySelectorAll('input[type="checkbox"]')];
+      f.inputs = [...f.frontBody.querySelectorAll('input[type="checkbox"]')]
+        .filter(input => !input.closest(".feuillets-full-page-cover-settings"));
       f.frontInput = f.inputs[3];
       f.frontInput.focus();
       f.container.scrollTop = 110;

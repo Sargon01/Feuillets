@@ -3,6 +3,7 @@ import type { App } from "obsidian";
 import type { FeuilEditorialSettings } from "./feuil-project-package.js";
 import type { FeuilProjectImportPlan, FeuilProjectImportedTree } from "./feuil-project-import-plan.js";
 import { bindPortableSheetCarnets, readPortableSheetCarnets, rebaseImportedSheetCarnetLinks } from "../carnet/core/sheet-carnets.js";
+import { coverSettingsOwners } from "./full-page-cover.js";
 
 export class FeuilProjectImportError extends Error {
   readonly originalError?: unknown;
@@ -171,10 +172,15 @@ export async function materializeFeuilProjectImport(
     researchFolderLinks[binderPath] = targetPath;
   }
   const { sheetCarnets, ...importedMeta } = plan.manifest.project.meta;
+  const projectMeta = structuredClone(importedMeta) as ProjectMeta;
+  for (const owner of coverSettingsOwners(projectMeta)) {
+    const cover = owner.fullPageCover;
+    if (cover) owner.fullPageCover = { ...cover, path: join(projectRootPath, cover.path) };
+  }
   const settingsPatch: FeuilProjectImportSettingsPatch = {
     projectRootPath,
     manuscriptRootPath,
-    projectMeta: { ...importedMeta, researchFolderLinks, level1Role: plan.manifest.project.structure.level1Role },
+    projectMeta: { ...projectMeta, researchFolderLinks, level1Role: plan.manifest.project.structure.level1Role },
     pathSettings: {
       orders: remapOrders(plan.manifest.project.pathSettings.orders, projectRootPath),
       folderPositions: remapNumberRecord(plan.manifest.project.pathSettings.folderPositions, projectRootPath),

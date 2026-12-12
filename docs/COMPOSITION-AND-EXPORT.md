@@ -76,6 +76,14 @@ There is one owner for **First page** in Edition: **Composition → First page**
 
 It combines content/inclusion with first-page presentation exceptions and uses the same template model and miniature as the rest of the layout pipeline.
 
+## Full-page cover
+
+In **Edition → Composition → Before manuscript → Front matter**, choose an image from the vault. Feuillets enables the cover with **Fill**, which preserves proportions and crops from the center when needed. **Fit** centers the whole image and leaves white bands when the proportions differ. You can turn the cover off, replace the image or remove it.
+
+The cover applies to the complete project or book in Preview, PDF and DOCX. It precedes the other front matter, follows the template’s page size and orientation, and counts as a document page with no visible folio. In a two-up PDF it occupies one logical page. If the image becomes unavailable, the remaining pages are still available. EPUB and ODT use their existing composition. Physical edge-to-edge printing depends on the printer and its settings.
+
+A `.feuil` archive carries the setting and its image when the file is accessible. Folder-based ZIP backups include images stored within the project at their original paths.
+
 ## Layout
 
 Categories are:

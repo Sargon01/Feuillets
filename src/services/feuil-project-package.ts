@@ -1,5 +1,6 @@
 import JSZip from "jszip";
 import type { EditorialPacket } from "./editorial-packet.js";
+import { coverSettingsOwners, isFullPageCover } from "./full-page-cover.js";
 
 export const FEUIL_PROJECT_EXTENSION = "feuil";
 export const FEUIL_PROJECT_FORMAT = "feuil";
@@ -220,6 +221,12 @@ export function validateFeuilProjectManifest(value: unknown): FeuilProjectManife
   if (project.composition !== undefined && !validateOuvrageComposition(project.composition)) fail("composition .feuil invalide.");
   if (project.editorial !== undefined && !validateEditorialSettings(project.editorial)) fail("Réglages éditoriaux .feuil invalides.");
   if (!isPlainObject(project.meta)) fail("meta .feuil invalide.");
+  for (const owner of coverSettingsOwners(project.meta)) {
+    const cover = owner.fullPageCover;
+    if (cover !== undefined && (!isFullPageCover(cover) || !validateRelativePath(cover.path))) {
+      fail("Chemin de couverture .feuil invalide.");
+    }
+  }
   if (!validatePathSettings(project.pathSettings)) fail("pathSettings .feuil invalide.");
   if (!validateNarrativeState(project.narrativeState)) fail("narrativeState .feuil invalide.");
   if (!validateLinkedResearch(project.linkedResearch)) fail("linkedResearch .feuil invalide.");

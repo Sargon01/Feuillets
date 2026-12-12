@@ -65,6 +65,32 @@ test("conserve un binaire project octet pour octet", async () => {
   assert.deepEqual(entry(await parsed(current), "project/image.bin").data, new Uint8Array([1, 0, 255, 2]));
 });
 
+test("les couvertures .feuil référencent un fichier portable, sans doublon ni écriture au coffre", async () => {
+  const current = fixture();
+  const bytes = new Uint8Array([0, 255, 7]);
+  const inside = file("Projet/couverture.png", bytes);
+  const outside = file("Galerie/choisie.png", bytes);
+  current.map.get("Projet").children.push(inside);
+  current.map.set(inside.path, inside);
+  current.map.set(outside.path, outside);
+  const meta = current.settings.projectMeta[current.root];
+  meta.fullPageCover = { path: inside.path, enabled: true, fit: "fit" };
+  const cover = { path: outside.path, enabled: false, fit: "fill" };
+  meta.folderWorkspaces = {
+    Un: { ouvrage: { version: 1, fullPageCover: cover } },
+    Deux: { ouvrage: { version: 1, fullPageCover: cover } },
+  };
+  const result = await parsed(current);
+  const saved = result.manifest.project.meta;
+  assert.deepEqual(saved.fullPageCover, { ...meta.fullPageCover, path: "couverture.png" });
+  const archived = saved.folderWorkspaces.Un.ouvrage.fullPageCover;
+  assert.deepEqual(saved.folderWorkspaces.Deux.ouvrage.fullPageCover, archived);
+  assert.notEqual(archived.path, outside.path);
+  assert.deepEqual(entry(result, `project/${archived.path}`).data, bytes);
+  assert.equal(result.entries.filter(item => item.path.endsWith(".png")).length, 2);
+  assert.equal(meta.folderWorkspaces.Un.ouvrage.fullPageCover.path, outside.path);
+});
+
 test("conserve un dossier project vide", async () => {
   assert.ok((await parsed()).directories.includes("project/Manuscrit/Vide"));
 });

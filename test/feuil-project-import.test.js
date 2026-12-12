@@ -60,6 +60,19 @@ test("matérialise un projet adopté", async () => {
 test("matérialise un projet structured avec Manuscrit", async () => { const state = vaultFixture(); await materializeFeuilProjectImport(state.app, plan(), "Imports/Roman"); assert.ok(state.entries.has("Imports/Roman/Manuscrit")); });
 test("conserve le Markdown octet pour octet", async () => { const state = vaultFixture(); const bytes = new Uint8Array([0, 255, 4]); await materializeFeuilProjectImport(state.app, plan({ project: tree({ "Manuscrit/a.md": bytes }, ["Manuscrit"]) }), "Imports/Roman"); assert.deepEqual(state.entries.get("Imports/Roman/Manuscrit/a.md").bytes, bytes); });
 test("conserve un binaire octet pour octet", async () => { const state = vaultFixture(); const bytes = new Uint8Array([9, 0, 255]); await materializeFeuilProjectImport(state.app, plan({ project: tree({ "image.bin": bytes }, ["Manuscrit"]) }), "Imports/Roman"); assert.deepEqual(state.entries.get("Imports/Roman/image.bin").bytes, bytes); });
+test("rebase la couverture d’un projet et de ses ouvrages à l’import .feuil", async () => {
+  const state = vaultFixture();
+  const input = plan({ project: tree({ "Ressources/cover.png": new Uint8Array([1, 2]) }, ["Manuscrit"]) });
+  const cover = { enabled: true, fit: "fit", path: "Ressources/cover.png" };
+  input.manifest.project.meta.fullPageCover = cover;
+  input.manifest.project.meta.folderWorkspaces = { Ouvrage: { ouvrage: { version: 1, fullPageCover: cover } } };
+  const result = await materializeFeuilProjectImport(state.app, input, "Imports/Roman");
+  const meta = result.settingsPatch.projectMeta;
+  assert.deepEqual(meta.fullPageCover, { ...cover, path: "Imports/Roman/Ressources/cover.png" });
+  assert.deepEqual(meta.folderWorkspaces.Ouvrage.ouvrage.fullPageCover, meta.fullPageCover);
+  assert.ok(state.entries.has(meta.fullPageCover.path));
+  assert.equal(cover.path, "Ressources/cover.png");
+});
 test("conserve un dossier project vide", async () => { const state = vaultFixture(); await materializeFeuilProjectImport(state.app, plan(), "Imports/Roman"); assert.ok(state.entries.has("Imports/Roman/Manuscrit/Vide")); });
 test("accepte un projet vide", async () => { const state = vaultFixture(); await materializeFeuilProjectImport(state.app, plan({ adopted: true, project: tree() }), "Imports/Vide"); assert.ok(state.entries.has("Imports/Vide")); });
 test("refuse une destination existante sans écriture", async () => { const state = vaultFixture(); await state.app.vault.createFolder("Imports/Pris"); const before = state.writes.length; await assert.rejects(() => materializeFeuilProjectImport(state.app, plan(), "Imports/Pris"), FeuilProjectImportError); assert.equal(state.writes.length, before); });

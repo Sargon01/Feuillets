@@ -1440,6 +1440,15 @@ export const fr = {
   "frontMatter.empty": "Aucune page liminaire.",
   "frontMatter.includePage": "Inclure {title}",
   "frontMatter.openFile": "Ouvrir {title}",
+  "frontMatter.cover.enabled": "Couverture pleine page",
+  "frontMatter.cover.image": "Image de couverture",
+  "frontMatter.cover.choose": "Choisir une image",
+  "frontMatter.cover.replace": "Remplacer",
+  "frontMatter.cover.remove": "Retirer l’image",
+  "frontMatter.cover.unavailable": "Image de couverture inaccessible : {path}",
+  "frontMatter.cover.fit": "Cadrage",
+  "frontMatter.cover.fill": "Remplir",
+  "frontMatter.cover.contain": "Ajuster",
 
   // ---------- Sommaire / Table des matières (contents-panel.js) — sous-sections de Composition de l'ouvrage (Phase 6) ----------
   "contents.summary.sectionTitle": "Sommaire",

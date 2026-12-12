@@ -46,6 +46,8 @@ import {
 import { inlineChildren, blockToParagraphs, headingPageBreakBefore, measureWordBodyLineTwips, type DocxBlock } from "./docx-blocks.js";
 import { resolvePageGeometry } from "./page-geometry.js";
 import { docxFrontImageLayout, docxImageLayout, docxPageDimensions } from "./docx-page-layout.js";
+import { docxCoverSection } from "./docx-cover.js";
+import { resolveCoverImage, wordCoverMedia } from "./full-page-cover.js";
 import { containsDocxMath, keepDocxMathAttribute, prepareDocxMath } from "./docx-math.js";
 import { t } from "../i18n/index.js";
 import { applyDocxListNumbers } from "./docx-list-numbering.js";
@@ -134,6 +136,7 @@ export function citationParagraphStyle(template: Pick<ExportTemplateV2, "blockqu
 }
 
 type ExportInput = {
+  fullPageCover?: FullPageCover;
   template?: ExportTemplateV2;
   markdown: string;
   title: string;
@@ -197,7 +200,7 @@ type ExportDocxSettings = FeuilletsSettings & {
    services/docx-review-import.js. */
 
 /** Génère un fichier Word (.docx) avec gestion des en-têtes/pieds et numérotation des pages */
-export async function exportDocx(app: App, settings: FeuilletsSettings, { markdown, title, author, literalHeader, sourcePath, segments, contentVariant, separator = "\n\n", citationSettings, cslHost, projectRoot, template: explicitTemplate }: ExportInput): Promise<Buffer> {
+export async function exportDocx(app: App, settings: FeuilletsSettings, { markdown, title, author, literalHeader, sourcePath, segments, contentVariant, separator = "\n\n", citationSettings, cslHost, projectRoot, template: explicitTemplate, fullPageCover }: ExportInput): Promise<Buffer> {
   /* Ces champs sont fournis par DEFAULT_SETTINGS ; FeuilletsSettings les
      garde ouverts pendant la migration progressive pour les autres services. */
   const docxSettings = settings as ExportDocxSettings;
@@ -340,6 +343,14 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
      finalisées ; `bodyParagraphs` ne garde que le contenu du manuscrit
      normal (avant ET après les pages Front, le cas échéant). */
   const frontSections: ISectionOptions[] = [];
+  if (fullPageCover?.enabled) {
+    const cover = await resolveCoverImage(app, fullPageCover);
+    if (cover) {
+      const media = await wordCoverMedia(app, cover).catch(() => undefined);
+      if (media) frontSections.push(docxCoverSection(cover, page, media));
+    }
+    if (!frontSections.length) new Notice(t("frontMatter.cover.unavailable", { path: fullPageCover.path }));
+  }
   let currentFrontBuffer: DocxBlock[] | null = null;
   /* Une page de titre à rôles positionne ses éléments par des marges venues du
      modèle (marginTopPt/marginBottomPt), mesurées depuis le HAUT de la page —
