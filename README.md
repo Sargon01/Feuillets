@@ -4,7 +4,9 @@
 
 **Website: https://sargon01.github.io/feuillets-site/**
 
-> Documentation for **Feuillets 4.0.0**. [Release notes](CHANGELOG.md#400--2026-12-01)
+> Documentation for **Feuillets 4.1.0**. [Release notes](CHANGELOG.md#410)
+
+Compose a [full-page cover](docs/COMPOSITION-AND-EXPORT.md#full-page-cover), export [editable equations to Word](docs/COMPOSITION-AND-EXPORT.md#equations-in-word), and use [Pandoc references to figures and sections](docs/CROSS-REFERENCES-EN.md#pandoc-cross-references).
 
 ## Write, organize and publish your projects in Obsidian.
 

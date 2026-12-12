@@ -80,9 +80,17 @@ It combines content/inclusion with first-page presentation exceptions and uses t
 
 In **Edition → Composition → Before manuscript → Front matter**, choose an image from the vault. Feuillets enables the cover with **Fill**, which preserves proportions and crops from the center when needed. **Fit** centers the whole image and leaves white bands when the proportions differ. You can turn the cover off, replace the image or remove it.
 
-The cover applies to the complete project or book in Preview, PDF and DOCX. It precedes the other front matter, follows the template’s page size and orientation, and counts as a document page with no visible folio. In a two-up PDF it occupies one logical page. If the image becomes unavailable, the remaining pages are still available. EPUB and ODT use their existing composition. Physical edge-to-edge printing depends on the printer and its settings.
+The cover applies to the complete project or book in Preview, PDF and DOCX. It precedes the other front matter, follows the template’s page size and orientation, and counts as a document page with no visible folio. In a two-up PDF it occupies one logical page. If the image becomes unavailable, the remaining pages are still available. EPUB and ODT omit this full-page cover. Physical edge-to-edge printing requires a paper size and borderless mode supported by the printer and its driver.
 
 A `.feuil` archive carries the setting and its image when the file is accessible. Folder-based ZIP backups include images stored within the project at their original paths.
+
+## Illustration layout
+
+In Preview and PDF, oversized illustrations can be scaled down proportionally to fit with their captions. If the illustration and caption fit on an empty page, Feuillets moves them at their original size. DOCX adjusts illustrations to the template geometry and preserves formatted captions and supported local images in footnotes.
+
+## Equations in Word
+
+Inline (`$…$`) and display (`$$…$$`) Markdown formulas export as editable Word equations when conversion is supported, including in footnotes. If conversion fails, the DOCX keeps the LaTeX formula as text when its source is available or shows an explicit placeholder.
 
 ## Layout
 

@@ -95,9 +95,17 @@ Elle réunit le contenu/inclusion et les exceptions de présentation propres à 
 
 Dans **Édition → Composition → Avant le manuscrit → Pages liminaires**, choisissez une image du coffre. Feuillets active la couverture avec le cadrage **Remplir**, qui conserve les proportions et recadre au centre si nécessaire. **Ajuster** centre l’image entière, avec des bandes blanches si les proportions diffèrent. Vous pouvez désactiver la couverture, remplacer l’image ou la retirer.
 
-La couverture s’applique au projet ou à l’ouvrage complet dans l’Aperçu, le PDF et le DOCX. Elle précède les autres pages liminaires, suit le format et l’orientation du gabarit et compte parmi les pages du document sans folio visible. En PDF deux poses, elle occupe une page logique. Si l’image devient inaccessible, les autres pages restent disponibles. Les exports EPUB et ODT gardent leur composition habituelle. L’impression physique bord à bord dépend de l’imprimante et de ses réglages.
+La couverture s’applique au projet ou à l’ouvrage complet dans l’Aperçu, le PDF et le DOCX. Elle précède les autres pages liminaires, suit le format et l’orientation du gabarit et compte parmi les pages du document sans folio visible. En PDF deux poses, elle occupe une page logique. Si l’image devient inaccessible, les autres pages restent disponibles. Les exports EPUB et ODT omettent cette couverture pleine page. L’impression physique bord à bord exige un format et un mode sans bordure pris en charge par l’imprimante et son pilote.
 
 Une archive `.feuil` transporte le réglage et son image lorsque le fichier est accessible. Les sauvegardes ZIP de l’arborescence incluent les images stockées dans le projet selon leur emplacement habituel.
+
+## Placement des illustrations
+
+En Aperçu et en PDF, une illustration trop grande peut être réduite proportionnellement pour tenir avec sa légende. Si l’ensemble tient sur une page vide, Feuillets le déplace en conservant la taille de l’image. Le DOCX adapte les illustrations à la géométrie du gabarit et conserve les légendes mises en forme ainsi que les images locales prises en charge dans les notes de bas de page.
+
+## Équations dans Word
+
+Les formules Markdown en ligne (`$…$`) et en bloc (`$$…$$`) sont exportées comme équations Word modifiables lorsqu’elles sont convertibles, y compris dans les notes de bas de page. Si la conversion échoue, le DOCX conserve la formule LaTeX sous forme de texte quand sa source est disponible, ou affiche un marqueur explicite.
 
 ## Mise en page
 

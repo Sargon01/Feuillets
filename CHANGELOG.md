@@ -2,6 +2,26 @@
 
 Toutes les évolutions notables du plugin sont consignées ici.
 
+## 4.1.0
+
+### Feuillets 4.1.0 — Composition éditoriale et écriture universitaire
+
+- **Composez une couverture à partir d’une image du coffre.** Choisissez un cadrage plein format ou affichez l’image entière dans l’Aperçu, le PDF et le DOCX d’un projet ou d’un ouvrage. L’export `.feuil` transporte l’image lorsqu’elle est accessible.
+- **Exportez vos équations vers Word.** Les formules compatibles restent modifiables dans le corps du document et les notes. Les illustrations dans les notes, les hyperliens externes et la mise en page des figures sont mieux préservés.
+- **Reliez vos figures et vos sections.** Les renvois Pandoc s’affichent dans l’aperçu en direct et Continu, puis se résolvent selon le périmètre composé. Les citations bibliographiques sur plusieurs lignes, dans les notes Pandoc et dans les légendes bénéficient d’un rendu plus fiable.
+- **Composez des pages plus régulières.** Les grandes images peuvent être réduites pour tenir avec leur légende. La correction typographique préserve la syntaxe du manuscrit, notamment les formules, les liens et les citations.
+
+La couverture pleine page est omise des exports EPUB et ODT. L’impression physique sans bordure dépend du papier, de l’imprimante et de son pilote. Une équation non convertible reste en LaTeX lorsqu’elle est disponible sous cette forme. Obsidian 1.13.0 ou ultérieur est requis.
+
+### Feuillets 4.1.0 — Editorial layout and academic writing
+
+- **Design a cover with a vault image.** Fill the page or show the entire image in Preview, PDF and DOCX for a complete project or book. A `.feuil` export carries the image when it is accessible.
+- **Export equations to Word.** Supported formulas stay editable in the body and footnotes. DOCX also better preserves footnote illustrations, external hyperlinks and figure layout.
+- **Refer to your figures and sections.** Pandoc cross-references render in Live Preview and Continuous and resolve against the composed document. Bibliographic citations spanning several lines or appearing in Pandoc notes and captions render more reliably.
+- **Keep illustrations and captions together.** Oversized images can shrink to fit with their captions. Typography commands preserve manuscript syntax, including formulas, links and citations.
+
+EPUB and ODT omit the full-page cover. Physical borderless printing depends on the paper, printer and driver. If a formula cannot be converted, Word receives the LaTeX source when available. Obsidian 1.13.0 or later is required.
+
 ## 4.0.0 — 2026-12-01
 
 ### Projets professionnels et gestion des réunions

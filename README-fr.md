@@ -4,7 +4,9 @@
 
 **Site officiel : https://sargon01.github.io/feuillets-site/**
 
-> Documentation de **Feuillets 4.0.0**. [Notes de version](CHANGELOG.md#400--2026-12-01)
+> Documentation de **Feuillets 4.1.0**. [Notes de version](CHANGELOG.md#410)
+
+Composez une [couverture pleine page](docs/COMPOSITION-ET-EXPORT.md#couverture-pleine-page), exportez des [équations modifiables dans Word](docs/COMPOSITION-ET-EXPORT.md#équations-dans-word) et intégrez les [renvois Pandoc aux figures et aux sections](docs/CROSS-REFERENCES.md#renvois-pandoc).
 
 ## Écrivez, organisez et publiez vos projets dans Obsidian.
 

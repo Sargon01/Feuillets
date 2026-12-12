@@ -12,6 +12,8 @@ Ces préférences ne remplacent pas le gabarit de publication. Voir [Interface d
 
 ## Typographie française et paragraphes
 
+Les commandes typographiques manuelles préservent les syntaxes techniques, dont le code, les formules, les destinations des liens, les attributs des images et les citations, tout en corrigeant la prose alentour.
+
 Les aides de typographie française de l’éditeur et l’option de typographie française à l’export ont des rôles distincts : vérifiez les deux réglages selon que vous souhaitez modifier la saisie ou le document produit. Le Markdown reste la source ; les transformations de composition ne doivent pas être confondues avec une réécriture générale des fichiers.
 
 Pour une exception locale de publication, utilisez **Disposition** sur un paragraphe ordinaire : alignement, alinéa et espacement avant/après. Chaque propriété peut revenir à la valeur du gabarit sans supprimer les autres exceptions. Ces réglages sont conservés hors du texte Markdown, avec un ancrage au passage. Ils ne constituent pas un traitement arbitraire de tous les blocs : code, tableaux et autres structures gardent leurs règles propres.

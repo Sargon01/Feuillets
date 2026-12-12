@@ -50,6 +50,8 @@ Le paquet conserve aussi les Canvas des Carnets de feuillet et leurs association
 
 ### Ouvrages imbriqués et composition
 
+Une image de couverture accessible voyage avec l’archive .feuil, même si elle provient d’un autre dossier du coffre. À l’import, son chemin est rattaché au projet importé.
+
 Les ouvrages imbriqués dans le projet (tels qu’un tome ou un livre distinct) et leurs réglages locaux sont fidèlement restaurés lors de l’import. La composition effective du projet est transportée dans l’archive. Ainsi, un ouvrage héritier (sans composition locale personnalisée) conserve son statut d’héritage après l’import et hérite directement de la composition exportée du projet d’origine, sans dépendre des réglages généraux de l’installation destinataire.
 
 ### Dossiers Recherche liés hors du projet

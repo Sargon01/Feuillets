@@ -114,6 +114,8 @@ This presentation bibliography does not turn compiled Markdown into CSL-formatte
 
 ## Markdown export
 
+Citations can span lines and appear in inline Pandoc notes or formatted figure captions. Native CSL resolves captions in document order, including when generating the list of illustrations. Compiled Markdown keeps bibliographic citekeys.
+
 **Compiled Markdown keeps the Pandoc citation syntax**, such as `[@smith2024]`, in every rendering mode. Native CSL is presentation/export rendering, not destructive replacement of manuscript Markdown. Other native outputs can contain rendered CSL citations and bibliographies.
 
 ## CSL locales and limitations

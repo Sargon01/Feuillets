@@ -73,6 +73,10 @@ After an external change to a source that is not dirty in Continuous, stale deco
 
 If saving a relationship fails, inserted human-readable text is kept and a notification reports the failure. An existing selection is not replaced. The relationship is usable only after a successful save; run the command again on the passage. Concurrent insertion overlapping a recorded relationship is rejected with an overlap notification.
 
+## Pandoc cross-references
+
+A captioned figure can carry `{#fig:map}` and a Markdown heading can carry `{#sec:methods}` or `\label{sec:methods}`. Use `@fig:map` and `@sec:methods` in text, optionally with parentheses or brackets. Live Preview and Continuous resolve these references in context. Paginated Preview and exports use the targets included in the composition. Missing or ambiguous targets leave the source syntax visible. Pandoc cross-references can coexist with Feuillets links and bibliographic citations.
+
 ## Preview, composition and exports
 
 | Surface | Result |

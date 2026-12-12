@@ -50,6 +50,8 @@ The package also carries sheet Notebook Canvases and their associations. On impo
 
 ### Nested works and composition
 
+An accessible cover image travels with the .feuil archive, including when it comes from elsewhere in the vault. On import, its path is rebased to the imported project.
+
 Nested works within the project (such as a separate volume or book) and their local settings are faithfully restored during import. The effective project composition is transported in the archive. Thus, an inheriting work (without custom local composition) retains its inheritance after import and inherits directly from the exported project composition of the source project, without depending on the destination installation's general settings.
 
 ### Linked Research outside the project

@@ -114,6 +114,8 @@ Cette bibliographie de présentation ne transforme pas le Markdown compilé en t
 
 ## Export Markdown
 
+Les citations peuvent s’étendre sur plusieurs lignes ou figurer dans des notes Pandoc en ligne et des légendes mises en forme. Le CSL natif traite les légendes dans l’ordre du document, y compris pour la table des illustrations. Le Markdown compilé conserve les clés bibliographiques.
+
 **Le Markdown compilé conserve la syntaxe de citation Pandoc**, comme `[@smith2024]`, quel que soit le mode de rendu. Le CSL natif est un rendu de présentation et d’export, pas un remplacement destructif du Markdown du manuscrit. Les autres sorties natives peuvent contenir des citations et bibliographies rendues selon CSL.
 
 ## Locales CSL et limites

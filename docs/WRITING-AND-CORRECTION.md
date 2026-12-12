@@ -12,6 +12,8 @@ These preferences do not replace the publishing template. See [Writing interface
 
 ## French typography and paragraphs
 
+Manual typography commands preserve technical syntax such as code, formulas, link destinations, image attributes and citations while correcting the surrounding prose.
+
 Editor helpers for French typography and the French typography export option serve different purposes: check both settings according to whether you want typing changes or changes in the produced document. Markdown remains the source; composition transformations are not a general rewrite of your files.
 
 For a local publication exception, use **Layout** on an ordinary paragraph: alignment, first-line indent and spacing before/after. Each property can return to the template value without removing other exceptions. Settings are stored outside source Markdown, anchored to the passage. They do not apply arbitrarily to every block: code, tables and other structures retain their own rules.

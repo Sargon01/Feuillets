@@ -73,6 +73,10 @@ Après une modification externe d’un source non modifié dans Continu, les dé
 
 Si l’enregistrement d’une relation échoue, le texte humain inséré est conservé et une notification signale l’échec. Une sélection déjà présente n’est pas remplacée. La relation n’est utilisable qu’après un enregistrement réussi ; il est possible de relancer la commande sur le passage. Une insertion concurrente qui chevauche une relation déjà enregistrée est refusée avec la notification de chevauchement.
 
+## Renvois Pandoc
+
+Une figure légendée peut porter `{#fig:carte}` et un titre Markdown `{#sec:methode}` ou `\label{sec:methode}`. Utilisez `@fig:carte` et `@sec:methode` dans le texte, avec parenthèses ou crochets si nécessaire. L’aperçu en direct et Continu résolvent ces renvois dans leur contexte. L’Aperçu paginé et les exports utilisent les cibles effectivement incluses. Une cible absente ou ambiguë laisse la syntaxe source visible. Les renvois Pandoc coexistent avec les relations créées dans Feuillets et avec les citations bibliographiques.
+
 ## Aperçu, composition et exports
 
 | Surface | Résultat |

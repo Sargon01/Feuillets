@@ -4,7 +4,7 @@ Feuillets aide à écrire, organiser et publier des projets dans Obsidian. Les f
 
 Feuillets helps you write, organize and publish projects in Obsidian. Markdown files remain the source for manuscripts, work folders and meeting minutes.
 
-> Documentation de **Feuillets 4.0.0** · Documentation for **Feuillets 4.0.0**. [Notes de version / Release notes](../CHANGELOG.md#400--2026-12-01)
+> Documentation de **Feuillets 4.1.0** · Documentation for **Feuillets 4.1.0**. [Notes de version / Release notes](../CHANGELOG.md#410)
 
 ## Commencer / Start here
 
