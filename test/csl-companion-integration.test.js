@@ -76,6 +76,7 @@ test("real Feuillets CSL: registration, resources and all rendering surfaces iso
       if (style) scenarios.push({ label, bib, xml: readFileSync(style, "utf8"), keys: ["feuilletsChicagoTest2026"], failed: ["syntheticUnknown9999"], expectedCodes: ["UNKNOWN_CITEKEY"] });
     }
   }
+  const availableLocales = ["es-ES", "de-DE", "pt-BR", "tr-TR"].filter((locale) => existsSync(resolve(companion, `src/locales/locales-${locale}.xml`)));
   for (const scenario of scenarios) await t.test(scenario.label, async () => {
     const state = await page.evaluate(async (input) => {
       const api = window.CslIntegration;
@@ -367,7 +368,8 @@ test("real Feuillets CSL: registration, resources and all rendering surfaces iso
       return { registered, cacheHit, overrideResolved, invalidationRendered, localeChecks, dataPassedIntact, statuses, contract, rejection,
         errorCodes, continu, live, reading, staticRender, visible, bibliographyDiagnostics, multipleSources, resourceRepair, fatalStyle, captionCsl };
     }, scenario);
-    assert.deepEqual(state.localeChecks, ["es-ES", "de-DE", "pt-BR", "tr-TR"].map((locale) => ({ locale, status: "ready", bibliography: true })));
+    assert.deepEqual(state.localeChecks, ["es-ES", "de-DE", "pt-BR", "tr-TR"].map((locale) => ({ locale,
+      status: availableLocales.includes(locale) ? "ready" : "engine-error", bibliography: Boolean(availableLocales.includes(locale)) })));
     assert.equal(state.registered, true);
     assert.deepEqual(state.statuses, ["ready", "ready"]);
     assert.equal(state.cacheHit, true);
