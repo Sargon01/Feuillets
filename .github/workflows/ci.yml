@@ -14,7 +14,7 @@ jobs:
       run:
         working-directory: feuillets
     env:
-      FEUILLETS_CSL_REF: ${{ vars.FEUILLETS_CSL_REF }}
+      FEUILLETS_CSL_REF: ba0f77b3afc95e9fba70549a35a8be60641f7539
       FEUILLETS_CSL_SOURCE: ${{ github.workspace }}/feuillets-csl
       FEUILLETS_CSL_REQUIRED: '1'
 
@@ -27,7 +27,7 @@ jobs:
       - name: Require an explicit companion revision
         run: |
           if [[ ! "$FEUILLETS_CSL_REF" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "Set repository variable FEUILLETS_CSL_REF to a reviewed, remotely available commit SHA." >&2
+            echo "FEUILLETS_CSL_REF must be a reviewed, remotely available commit SHA." >&2
             exit 1
           fi
 

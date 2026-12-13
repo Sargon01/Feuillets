@@ -2,6 +2,22 @@
 
 Toutes les évolutions notables du plugin sont consignées ici.
 
+## 4.2.0
+
+### Français
+
+- Interface disponible en français, anglais, espagnol, allemand, portugais brésilien et turc, avec détection automatique de la langue.
+- Saisie et affichage des dates naturelles et historiques dans les six langues.
+- Six locales bibliographiques, indépendantes de la langue de l’interface. Les nouvelles locales espagnole, allemande, portugaise du Brésil et turque nécessitent [Feuillets CSL 0.2.0](https://github.com/Sargon01/Feuillets-CSL/releases/tag/0.2.0).
+- Bundle optimisé par mutualisation des clés de traduction.
+
+### English
+
+- Interface available in French, English, Spanish, German, Brazilian Portuguese, and Turkish, with automatic language detection.
+- Natural and historical dates can be entered and displayed in all six languages.
+- Six bibliography locales, independent of the interface language. The new Spanish, German, Brazilian Portuguese, and Turkish locales require [Feuillets CSL 0.2.0](https://github.com/Sargon01/Feuillets-CSL/releases/tag/0.2.0).
+- Optimized bundle through shared translation keys.
+
 ## 4.1.1
 
 ### Français

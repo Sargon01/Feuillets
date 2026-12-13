@@ -8,7 +8,7 @@ Feuillets réunit l’écriture, la structuration, la documentation, la révisio
 
 Accédez à l’[installation](#installation), au [démarrage avec Candide](docs/DECOUVRIR.md#découvrir-feuillets-en-cinq-minutes-avec-candide) ou aux [guides](docs/README.md).
 
-**Feuillets 4.1.1** corrige un chevauchement avec les notes de bas de page dans l’Aperçu et les exports PDF. La documentation française et anglaise est organisée autour de six parcours utilisateurs. [Notes de version](CHANGELOG.md#411) · [Composition et export](docs/COMPOSITION-ET-EXPORT.md) · [Références croisées](docs/CROSS-REFERENCES.md)
+**Feuillets 4.2.0** propose six langues d’interface — français, anglais, espagnol, allemand, portugais brésilien et turc — avec détection automatique et dates naturelles et historiques dans chacune. Six locales bibliographiques sont sélectionnables indépendamment de la langue de l’interface ; les quatre nouvelles nécessitent [Feuillets CSL 0.2.0](https://github.com/Sargon01/Feuillets-CSL/releases/tag/0.2.0). La mutualisation des clés de traduction optimise le bundle. [Notes de version](CHANGELOG.md#420) · [Composition et export](docs/COMPOSITION-ET-EXPORT.md) · [Références croisées](docs/CROSS-REFERENCES.md)
 
 ## Choisir un parcours
 
@@ -54,7 +54,7 @@ Consultez les [conditions d’installation et intégrations](docs/COMPAGNONS-ET-
 
 ## Installation
 
-Feuillets 4.1.1 requiert **Obsidian 1.13.0 ou ultérieur**.
+Feuillets 4.2.0 requiert **Obsidian 1.13.0 ou ultérieur**.
 
 ### Modules complémentaires
 
@@ -62,7 +62,7 @@ Ouvrez **Réglages → Modules complémentaires → Parcourir**, cherchez **Feui
 
 ### Installation manuelle
 
-Téléchargez `main.js`, `manifest.json` et `styles.css` depuis la [release 4.1.1](https://github.com/Sargon01/Feuillets/releases/tag/4.1.1). Placez les trois fichiers dans `.obsidian/plugins/feuillets/` dans le coffre, rechargez Obsidian et activez Feuillets dans les modules complémentaires.
+Téléchargez `main.js`, `manifest.json` et `styles.css` depuis la [release 4.2.0](https://github.com/Sargon01/Feuillets/releases/tag/4.2.0). Placez les trois fichiers dans `.obsidian/plugins/feuillets/` dans le coffre, rechargez Obsidian et activez Feuillets dans les modules complémentaires.
 
 ## Documentation
 
