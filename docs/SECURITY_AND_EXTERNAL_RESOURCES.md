@@ -26,6 +26,15 @@ L’association :
 
 Le panneau Recherche affiche ces dossiers externes en navigation seule. Ouvrir un fichier dans un nouvel onglet ou côte à côte n’en change pas la propriété ni la portée.
 
+## Ressources documentaires externes (hors du coffre)
+
+Sur ordinateur, le panneau Recherche peut également référencer des dossiers et documents situés hors du coffre Obsidian via les API Web standard (File System Access API et handles stockés localement dans IndexedDB), sans Node.js ni API privée Electron :
+
+- l’accès repose sur une sélection ou un dépôt explicite de l’utilisateur ;
+- le parcours est strictement en lecture seule et à la demande (aucune lecture du contenu des fichiers, aucun envoi réseau, aucune modification des originaux) ;
+- les chemins et handles restent stockés localement sur l’appareil, et toute racine mémorisée peut être oubliée définitivement (suppression du chemin local et du handle IndexedDB) sans jamais supprimer les fichiers originaux ni les fiches Sources Markdown ;
+- l’ouverture d’un document transmet son URL locale `file:///` à Obsidian et au système d’exploitation.
+
 ## Import Scrivener
 
 L’import `.scriv` nécessite un accès au système de fichiers sur desktop parce qu’un projet Scrivener est un paquet/répertoire externe au vault. Cette opération est explicitement déclenchée par l’utilisateur et limitée à la source choisie.

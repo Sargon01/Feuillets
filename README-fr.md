@@ -8,7 +8,7 @@ Feuillets réunit l’écriture, la structuration, la documentation, la révisio
 
 Accédez à l’[installation](#installation), au [démarrage avec Candide](docs/DECOUVRIR.md#découvrir-feuillets-en-cinq-minutes-avec-candide) ou aux [guides](docs/README.md).
 
-**Feuillets 4.2.0** propose six langues d’interface — français, anglais, espagnol, allemand, portugais brésilien et turc — avec détection automatique et dates naturelles et historiques dans chacune. Six locales bibliographiques sont sélectionnables indépendamment de la langue de l’interface ; les quatre nouvelles nécessitent [Feuillets CSL 0.2.0](https://github.com/Sargon01/Feuillets-CSL/releases/tag/0.2.0). La mutualisation des clés de traduction optimise le bundle. [Notes de version](CHANGELOG.md#420) · [Composition et export](docs/COMPOSITION-ET-EXPORT.md) · [Références croisées](docs/CROSS-REFERENCES.md)
+**Feuillets 4.3.0** ouvre la Recherche aux ressources documentaires externes sur ordinateur — dossiers, documents, racines réutilisables, glisser-déposer et fiches Sources Markdown — pour **centraliser les usages sans centraliser les données**, avec harmonisation contextuelle dans les projets Libres, rubriques repliables et hiérarchie visuelle affinée. [Notes de version](CHANGELOG.md#430) · [Recherche et dossiers associés](docs/RECHERCHE-ET-DOSSIERS-ASSOCIES.md) · [Compatibilité et limites](docs/COMPATIBILITE-ET-LIMITES.md)
 
 ## Choisir un parcours
 
@@ -38,6 +38,16 @@ Accédez à l’[installation](#installation), au [démarrage avec Candide](docs
 - **Adapter la portée.** Un tome peut avoir sa propre composition et un [espace de travail](docs/ESPACES-DE-TRAVAIL.md) peut hériter de réglages et de ressources du projet. Les ouvrages et les espaces s’appliquent aux dossiers existants.
 - **Décliner un document.** Des rôles sémantiques facultatifs dans le Markdown permettent de masquer les solutions pour la fiche élève, de les inclure dans le corrigé et de recueillir les définitions pour les révisions. La [Présentation](docs/PRESENTATION.md) utilise la même leçon pour la projection et le polycopié.
 
+### Ressources documentaires externes
+
+Feuillets n’est pas une GED : il vise à **centraliser les usages sans centraliser les données**. Sur Obsidian ordinateur, ouvrez **Recherche → Dossiers** et utilisez le menu des dossiers pour associer un dossier ou un document externe au projet, à l’espace de travail ou au feuillet actif, ou passez par le menu Recherche du Classeur pour un élément précis. Vous pouvez également glisser-déposer des dossiers ou des fichiers depuis le gestionnaire de fichiers du système dans **Dossiers**. Enregistrer un dossier externe comme **racine documentaire réutilisable** permet de le parcourir depuis le menu des dossiers et d’associer ses sous-dossiers ou documents sans ressaisir de chemin ; un élément déposé appartenant à une racine connue est résolu automatiquement.
+
+Vous gardez la maîtrise des accès. Feuillets demande une autorisation de lecture et ne liste un dossier que lorsque vous le dépliez. Il ne lit jamais le contenu des documents pendant le parcours, ne les transmet pas et ne modifie pas les originaux. Ouvrir un document confie son URL locale à Obsidian et au système d’exploitation (ce qui peut déclencher le téléchargement d’un fichier stocké uniquement en ligne). **Détacher** retire uniquement l’association contextuelle ; **oublier définitivement une racine** supprime le chemin et le handle mémorisés sur cet appareil (avec confirmation préalable si des associations existent encore), sans jamais supprimer les originaux ni les fiches Markdown.
+
+Les **fiches Sources** sont des fichiers Markdown ordinaires enregistrés dans le dossier Recherche contextuel selon le modèle Sources du projet, avec une propriété `external_documents` et un lien standard `file:///`. Depuis le menu du document, vous pouvez ouvrir les fiches associées, en créer une nouvelle ou ajouter le document à la fiche ouverte ou la plus récente. Dans les projets Libres, la Recherche harmonise l’affichage à la racine pour éviter les doublons tout en conservant les associations dans les espaces isolés ; **Recherche du projet**, **Recherche de l’espace** et **Recherches liées** sont repliables et dotées d’une hiérarchie visuelle progressive.
+
+**Limites connues :** les API Web n’exposent pas le chemin absolu d’un nouvel emplacement externe, ce qui peut demander une saisie unique du chemin pour une racine inconnue. L’autorisation de lecture peut devoir être renouvelée après redémarrage d’Obsidian (depuis le menu de la ressource, qui permet aussi de corriger un chemin ou de relocaliser une racine déplacée). Les liens Markdown `file:///` pointent vers un chemin absolu local et peuvent nécessiter une mise à jour si le fichier est déplacé. L’exploration des ressources externes est disponible sur ordinateur uniquement ; sur mobile, les fiches Sources Markdown restent accessibles et les commandes d’exploration externe sont masquées. Voir [Recherche et dossiers associés](docs/RECHERCHE-ET-DOSSIERS-ASSOCIES.md#ressources-documentaires-externes-hors-du-coffre).
+
 ## Sorties, échanges et compagnons
 
 Exportez en **Markdown, PDF, DOCX, EPUB, ODT** ou en [paquet Pandoc](docs/CITATIONS-BIBTEX-ET-PANDOC.md#utiliser-un-paquet-pandoc) pour une chaîne externe. Le PDF utilise l’impression système sur ordinateur. Vérifiez la [compatibilité](docs/COMPATIBILITE-ET-LIMITES.md) pour les couvertures, les lettrines, les équations, le rendu des notes et les restrictions mobiles.
@@ -54,7 +64,7 @@ Consultez les [conditions d’installation et intégrations](docs/COMPAGNONS-ET-
 
 ## Installation
 
-Feuillets 4.2.0 requiert **Obsidian 1.13.0 ou ultérieur**.
+Feuillets 4.3.0 requiert **Obsidian 1.13.0 ou ultérieur**.
 
 ### Modules complémentaires
 
@@ -62,7 +72,7 @@ Ouvrez **Réglages → Modules complémentaires → Parcourir**, cherchez **Feui
 
 ### Installation manuelle
 
-Téléchargez `main.js`, `manifest.json` et `styles.css` depuis la [release 4.2.0](https://github.com/Sargon01/Feuillets/releases/tag/4.2.0). Placez les trois fichiers dans `.obsidian/plugins/feuillets/` dans le coffre, rechargez Obsidian et activez Feuillets dans les modules complémentaires.
+Téléchargez `main.js`, `manifest.json` et `styles.css` depuis la [release 4.3.0](https://github.com/Sargon01/Feuillets/releases/tag/4.3.0). Placez les trois fichiers dans `.obsidian/plugins/feuillets/` dans le coffre, rechargez Obsidian et activez Feuillets dans les modules complémentaires.
 
 ## Documentation
 

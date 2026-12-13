@@ -1,18 +1,29 @@
 # Compatibilité et limites
 
-[English](COMPATIBILITY-AND-LIMITS.md) · [Documentation](README.md) · Feuillets 4.1.1
+[English](COMPATIBILITY-AND-LIMITS.md) · [Documentation](README.md) · Feuillets 4.3.0
 
 ## Plateformes
 
-Feuillets 4.1.1 requiert Obsidian 1.13.0 ou ultérieur. Les fonctions marquées « accessibles » sur mobile sont déduites des manifestes et des chemins du code. Leur disponibilité ne constitue pas un résultat de recette sur appareil. Les rapports de [validation](README.md#archives-et-notes-de-version--archives-and-release-notes) nomment les environnements et scénarios effectivement observés.
+Feuillets 4.3.0 requiert Obsidian 1.13.0 ou ultérieur. Les fonctions marquées « accessibles » sur mobile sont déduites des manifestes et des chemins du code. Leur disponibilité ne constitue pas un résultat de recette sur appareil. Les rapports de [validation](README.md#archives-et-notes-de-version--archives-and-release-notes) nomment les environnements et scénarios effectivement observés.
 
 | Plateforme | Flux et contraintes |
 |---|---|
 | macOS | Le flux ordinateur donne accès au Classeur, Continu, Composition, révision DOCX, import Scrivener et PDF par impression. Des recettes antérieures documentent des scénarios ciblés sous Obsidian, et sous Word pour Mac pour certains DOCX. |
 | Windows | Même flux prévu sur ordinateur. Contrôlez le rendu DOCX dans votre suite et les réglages du dialogue d’impression Windows. Cet ensemble documentaire ne rapporte pas une recette complète sur Windows. |
 | Linux | Même flux prévu sur ordinateur. Pour le DOCX, vérifiez dans le lecteur choisi les équations, champs et styles, en particulier si le document est destiné à Word. Le dialogue et le pilote déterminent les possibilités d’impression. |
-| iOS | Classeur, Continu, Recherche, Aperçu et exports non imprimés sont accessibles d’après le code. En **Révision DOCX**, sélectionnez un fichier déjà dans le coffre. L’import Scrivener, le correcteur Grammalecte et l’impression PDF du manuscrit ou du Dossier éditorial sont indisponibles. L’impression depuis Présentation dépend de la WebView. Aucune recette physique iOS documentée ici. |
-| Android | Même périmètre déduit, avec les sélecteurs de fichiers et gestes propres à Android. Les menus, la manipulation Canvas, l’import depuis un emplacement externe et l’impression de Présentation restent à vérifier sur appareil. Aucune recette physique Android documentée ici. |
+| iOS | Classeur, Continu, Recherche, Aperçu et exports non imprimés sont accessibles d’après le code. En **Révision DOCX**, sélectionnez un fichier déjà dans le coffre. L’exploration des ressources externes hors du coffre (commandes masquées ; les fiches Sources Markdown restent accessibles), l’import Scrivener, le correcteur Grammalecte et l’impression PDF du manuscrit ou du Dossier éditorial sont indisponibles. L’impression depuis Présentation dépend de la WebView. Aucune recette physique iOS documentée ici. |
+| Android | Même périmètre déduit, avec les sélecteurs de fichiers et gestes propres à Android. Les menus, la manipulation Canvas, l’import depuis un emplacement externe et l’impression de Présentation restent à vérifier sur appareil. L’exploration des ressources externes hors du coffre est indisponible (les fiches Sources Markdown restent accessibles). Aucune recette physique Android documentée ici. |
+
+### Ressources documentaires externes
+
+L’exploration des dossiers et documents externes (hors du coffre) est disponible sur **Obsidian ordinateur uniquement** via les API Web standard (sans Node.js ni API privée Electron). Elle obéit aux limites suivantes :
+
+- **Première saisie du chemin** : pour une racine inconnue, les API Web ne fournissent pas le chemin absolu d’une sélection ou d’un glisser-déposer ; une saisie unique peut être demandée. Une fois la racine mémorisée, ses sous-dossiers et documents sont résolus automatiquement.
+- **Renouvellement des autorisations** : l’accès en lecture accordé à un dossier externe peut devoir être réautorisé après un redémarrage d’Obsidian.
+- **Liens absolus** : les chemins locaux et les liens `file:///` inscrits dans les fiches Sources sont absolus et propres à l’appareil ; un déplacement du fichier peut nécessiter leur mise à jour.
+- **Mobile** : les commandes d’exploration externe sont masquées sur mobile, tandis que les fiches Sources Markdown présentes dans le coffre restent consultables et éditables normalement.
+
+Voir [Recherche et dossiers associés](RECHERCHE-ET-DOSSIERS-ASSOCIES.md#ressources-documentaires-externes-hors-du-coffre).
 
 La réorganisation de texte dans Continu reste interne au même feuillet. Ses frontières protègent les fichiers sources. Utilisez l’éditeur Markdown natif pour les commandes de **Disposition**, le traitement du collage d’image et les options typographiques qui s’appuient sur les touches. Consultez le [guide Continu](MODE-CONTINU.md) avant un remplacement global ou une restauration.
 

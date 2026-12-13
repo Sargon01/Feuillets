@@ -2,6 +2,34 @@
 
 Toutes les évolutions notables du plugin sont consignées ici.
 
+## 4.3.0
+
+### Français
+
+Feuillets 4.3.0 étend le panneau Recherche aux ressources documentaires externes afin de **centraliser les usages sans centraliser les données** : vos dossiers et documents restent à leur emplacement sur votre ordinateur, sans copie ni prise de contrôle, tout en devenant accessibles dans le contexte de vos projets, espaces et feuillets.
+
+- **Ressources documentaires externes (ordinateur)** : associez des dossiers ou des documents situés hors du coffre Obsidian à un projet, un espace de travail ou un feuillet depuis **Recherche → Dossiers** ou le menu Recherche du Classeur. L’exploration s’effectue en lecture seule et à la demande : Feuillets ne lit pas le contenu des fichiers lors du parcours, ne les déplace pas et ne les modifie pas.
+- **Racines documentaires réutilisables** : enregistrez un dossier externe comme racine réutilisable pour le parcourir depuis le menu des dossiers et associer directement ses sous-dossiers ou documents sans ressaisir le chemin.
+- **Glisser-déposer** : déposez un dossier ou un document depuis le gestionnaire de fichiers du système dans **Recherche → Dossiers** pour l’associer au contexte actif. Lorsque la ressource appartient à une racine déjà mémorisée, son chemin relatif est résolu automatiquement.
+- **Fiches Sources associées aux documents externes** : créez ou enrichissez des fiches Sources Markdown ordinaires dans le dossier Recherche contextuel (propriété `external_documents` et lien standard `file:///`), rouvrez les fiches existantes depuis le menu du document ou ajoutez un document à la fiche active ou la plus récente.
+- **Réautorisation, détachement et oubli des racines** : renouvelez l’autorisation d’accès après un redémarrage d’Obsidian, corrigez un chemin ou relocalisez une racine déplacée. Le détachement retire uniquement le lien contextuel ; l’action d’**oubli définitif** supprime le chemin mémorisé et le handle local (avec confirmation préalable si des associations subsistent), sans jamais toucher aux originaux ni aux fiches Markdown.
+- **Harmonisation contextuelle de Recherche dans les projets Libres** : suppression des redondances visuelles à la racine lorsqu’un dossier est à la fois présent dans la Recherche du projet et associé ailleurs, tout en préservant les associations et leur visibilité dans les espaces isolés.
+- **Repli des grandes rubriques et hiérarchie visuelle** : **Recherche du projet**, **Recherche de l’espace** et **Recherches liées** sont intégralement repliables par clic sur leur en-tête, avec icônes harmonisées, mémorisation indépendante par projet, espace et portée, et indentation progressive avec guides verticaux.
+- **Limites connues** : les API Web ne fournissent pas le chemin absolu d’une nouvelle sélection externe, ce qui peut nécessiter une saisie manuelle unique pour une racine inconnue ; l’autorisation d’accès à un dossier externe peut devoir être renouvelée après redémarrage ; les liens `file:///` inscrits dans les fiches Sources pointent vers un chemin absolu local ; l’exploration des ressources externes est réservée à la version ordinateur (sur mobile, les fiches Sources Markdown restent accessibles et les commandes d’exploration externe sont masquées).
+
+### English
+
+Feuillets 4.3.0 extends the Research panel to external documentary resources so you can **centralize workflows without centralizing data**: your folders and documents stay where they live on your computer, untouched and uncopied, while becoming accessible in the context of your projects, workspaces, and sheets.
+
+- **External documentary resources (desktop)**: link folders or individual documents located outside the Obsidian vault to a project, workspace, or sheet from **Research → Folders** or the Binder’s Research menu. Browsing is read-only and on demand: Feuillets never reads file contents while browsing, never moves or alters originals.
+- **Reusable documentary roots**: register an external folder as a reusable root to browse it from the folder menu and link its subfolders or documents directly without re-entering paths.
+- **Drag and drop**: drop a folder or document from your system file manager into **Research → Folders** to link it to the active context. When the item belongs to a known root, its relative path is resolved automatically.
+- **Source sheets linked to external documents**: create or update ordinary Markdown Source sheets in the contextual Research folder (`external_documents` property and standard `file:///` link), open matching notes from the document menu, or append a document to the open or most recently used Source sheet.
+- **Reauthorization, detaching, and forgetting roots**: renew folder access after restarting Obsidian, fix a path, or relocate a moved root. Detaching removes only the contextual link; **permanently forgetting** a root removes the saved path and local handle (with confirmation if links still exist), without ever touching original files or Markdown notes.
+- **Contextual harmonization of Research in Free projects**: eliminates duplicate root display when a folder appears both in Project Research and via linked associations, while preserving every association and its visibility inside isolated workspaces.
+- **Collapsible major sections and visual hierarchy**: **Project Research**, **Workspace Research**, and **Linked Research** can all be collapsed and expanded by clicking their entire header, with harmonized icons, independent state persistence per project, workspace, and scope, and progressive indentation with vertical guides.
+- **Known limitations**: Web APIs do not expose the absolute path of a newly selected external location, so an unknown root may require one-time manual path entry; folder read permission may need renewal after restarting Obsidian; `file:///` links written in Source sheets point to local absolute paths; external resource browsing is desktop-only (on mobile, Markdown Source sheets remain available while external browsing commands are hidden).
+
 ## 4.2.0
 
 ### Français

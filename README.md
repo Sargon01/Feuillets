@@ -8,7 +8,7 @@ Feuillets brings writing, structure, research, revision, and editorial productio
 
 Go to [installation](#installation), [try Candide](docs/DISCOVER.md#discover-feuillets-in-five-minutes-with-candide), or browse the [guides](docs/README.md).
 
-**Feuillets 4.2.0** offers six interface languages—French, English, Spanish, German, Brazilian Portuguese, and Turkish—with automatic detection and natural and historical dates in all six. Six bibliography locales can be selected independently of the interface; the four new locales require [Feuillets CSL 0.2.0](https://github.com/Sargon01/Feuillets-CSL/releases/tag/0.2.0). Shared translation keys optimize the bundle. [Release notes](CHANGELOG.md#420) · [Composition and export](docs/COMPOSITION-AND-EXPORT.md) · [Internal cross-references](docs/CROSS-REFERENCES-EN.md)
+**Feuillets 4.3.0** extends Research to external documentary resources on desktop—folders, documents, reusable roots, drag-and-drop, and Markdown Source sheets—to **centralize workflows without centralizing data**, alongside contextual Research harmonization in Free projects, collapsible major sections, and a clearer tree hierarchy. [Release notes](CHANGELOG.md#430) · [Research and linked folders](docs/RESEARCH-AND-LINKED-FOLDERS.md) · [Compatibility and limits](docs/COMPATIBILITY-AND-LIMITS.md)
 
 ## Choose a workflow
 
@@ -38,15 +38,15 @@ Go to [installation](#installation), [try Candide](docs/DISCOVER.md#discover-feu
 - **Change the scope.** A volume can have its own composition, and a [workspace](docs/WORKSPACES.md) can inherit settings and resources from the project. Works and workspaces apply to existing folders.
 - **Produce several outputs.** Optional semantic roles let you hide solutions on a student worksheet, include them in an answer key, and collect definitions for revision. [Presentation](docs/PRESENTATION-EN.md) uses the lesson for slides and handouts.
 
-### External documents
+### External documentary resources
 
-On Obsidian desktop, open **Research → Folders** and use the folder menu to link a folder or a single document to the current project, workspace, or sheet. The Binder’s Research menu also links resources to a specific Binder item. You can also drop files or folders from the system file manager into **Folders**. An external folder can serve as a reusable library. Once it is registered, browse it from the folder menu or link one of its subfolders from the tree. Feuillets reuses the saved location and access for entries under that library.
+Feuillets is not a document management system: it **centralizes workflows without centralizing data**. On Obsidian desktop, open **Research → Folders** and use the folder menu to link an external folder or document to the current project, workspace, or sheet, or use the Binder’s Research menu for a specific item. You can also drag and drop folders or files from your system file manager into **Folders**. Registering an external folder as a **reusable documentary root** lets you browse it from the folder menu and link its subfolders or documents without re-entering paths; dropped items under a known root resolve automatically.
 
-You choose what Feuillets can access. It requests read permission and lists entries only when you expand a folder. Feuillets never reads document contents during browsing, downloads or transmits them, or alters the originals. Opening a document hands its local URL to Obsidian and the operating system. Your system may download an online-only file at that point. Detaching an association leaves the original and its Markdown notes in place.
+You stay in control of access. Feuillets requests read permission and lists entries only when you expand a folder. It never reads document contents while browsing, never uploads them, and never alters originals. Opening a document hands its local URL to Obsidian and your operating system (which may trigger an on-demand download for cloud-only files). **Detaching** removes only the contextual link; **forgetting a root** removes the locally saved path and browser handle (after confirming if links still exist), without ever deleting original files or Markdown notes.
 
-A newly registered location may need its absolute path once. The browser lets Feuillets check the selected name and resolve descendants of an existing library. It does not expose a new selection’s absolute path. Use the resource menu to correct a path, relocate a moved library, or renew access after restarting Obsidian. Paths and file-system access are stored on this device. Project associations are stored in the vault’s Feuillets settings.
+**Source sheets** are ordinary Markdown files stored in the contextual Research folder using the project’s Sources template, with an `external_documents` property and a standard `file:///` link. From the document menu, you can open matching notes, create a new Source sheet, or append the document to the open or most recently used Source sheet. In Free projects, contextual Research avoids duplicate root entries while keeping associations intact inside isolated workspaces; **Project Research**, **Workspace Research**, and **Linked Research** are all collapsible with progressive tree indentation.
 
-Source notes are ordinary Markdown files in the vault’s contextual research folder. They use the project’s Sources template and contain both an `external_documents` property and a standard `file:///` link. The document menu can open any matching note, create another one, or add the document to the open or most recently used source note in that project. Markdown links point to the original absolute path and may need updating if the file moves. On mobile, source notes remain available, and external browsing commands are hidden.
+**Known limits:** Web APIs do not expose the absolute path of a newly chosen external folder or file, so an unknown root may require entering its absolute path once. Read access may need to be renewed after restarting Obsidian (via the resource menu, which also lets you fix a path or relocate a moved root). Markdown `file:///` links reference local absolute paths and may need updating if a file moves. External resource browsing is available on desktop only; on mobile, Markdown Source sheets remain accessible and external browsing commands are hidden. See [Research and linked folders](docs/RESEARCH-AND-LINKED-FOLDERS.md#external-documentary-resources-outside-the-vault).
 
 ## Outputs, exchange, and companions
 
@@ -64,7 +64,7 @@ See [installation and integrations](docs/COMPANIONS-AND-INTEGRATIONS.md). You ca
 
 ## Installation
 
-Feuillets 4.2.0 requires **Obsidian 1.13.0 or later**.
+Feuillets 4.3.0 requires **Obsidian 1.13.0 or later**.
 
 ### Community plugins
 
@@ -72,7 +72,7 @@ Open **Settings → Community plugins → Browse**, search for **Feuillets**, th
 
 ### Manual installation
 
-Download `main.js`, `manifest.json`, and `styles.css` from the [4.2.0 release](https://github.com/Sargon01/Feuillets/releases/tag/4.2.0). Place the three files in `.obsidian/plugins/feuillets/` in your vault, reload Obsidian, and enable Feuillets under Community plugins.
+Download `main.js`, `manifest.json`, and `styles.css` from the [4.3.0 release](https://github.com/Sargon01/Feuillets/releases/tag/4.3.0). Place the three files in `.obsidian/plugins/feuillets/` in your vault, reload Obsidian, and enable Feuillets under Community plugins.
 
 ## Documentation
 

@@ -49,7 +49,7 @@ Research is not limited to Markdown notes. It supports a wide variety of documen
 
 The quick add menu (`+`) and row actions let you import external files directly into a Research folder or create subfolders. You can also manually reorder Research folders and items to structure your sources as you see fit.
 
-## Project and Workspace
+## Project, Workspace, and Free projects
 
 Without an isolated workspace, Research keeps its **Project** behavior and shows the project’s shared documentation.
 
@@ -61,7 +61,56 @@ When a folder is isolated, the **Workspace** scope can be consulted separately f
 
 Research from a sibling folder is never supplied to the current workspace. Inheritance follows ancestors and does not cross branches. Project and Workspace remain separate layers: two categories with the same name are not physically merged.
 
+In **Free projects**, Research harmonizes the root display: when a folder already appears under **Project Research**, it is not duplicated under **Linked Research**. The underlying associations remain intact and stay visible whenever you isolate a workspace. Two distinct folders that merely share the same name are never conflated.
+
+The major sections—**Project Research**, **Workspace Research** (when it has a header), and **Linked Research**—can all be collapsed and expanded by clicking their entire header. Collapse state is persisted independently per project, workspace, and scope. Progressive indentation with vertical guides distinguishes major sections, top-level folders, subfolders, documents, and Markdown sheets consistently across internal and external folders.
+
 See [One project, multiple workspaces](WORKSPACES.md).
+
+## External documentary resources (outside the vault)
+
+Feuillets is not a document management system: its philosophy is to **centralize workflows without centralizing data**. Your archive folders, PDF corpora, course materials, or working documents remain where they live on your computer—never copied into the vault and never taken over by the plugin—while becoming directly accessible in the context of your projects, workspaces, and sheets.
+
+### Linking an external folder or document
+
+On Obsidian desktop, you can link a folder or single document located outside the vault:
+
+- from **Research → Folders**, via the folder menu, to link it to the active project, workspace, or sheet;
+- from the **Binder’s Research menu**, to link a resource to a specific folder or sheet;
+- by **drag and drop** from your system file manager (Finder, File Explorer…) directly into **Research → Folders**.
+
+### Reusable documentary roots and drag and drop
+
+An external folder can be registered as a **reusable documentary root**. Once stored on this device:
+
+- you can browse it from the folder menu and link any of its subfolders or documents without re-entering paths;
+- when dropping an item from your file manager, Feuillets automatically resolves its relative path whenever it belongs to an already known root;
+- tree browsing is on demand and read-only: Feuillets never reads file contents while browsing, never downloads or transmits them, and never modifies originals.
+
+Opening a document hands its local URL to Obsidian and the operating system (which may cause your system to download a cloud-only file on demand).
+
+### Source sheets linked to external documents
+
+To take notes on, summarize, or cite an external document, the document menu works with ordinary Markdown **Source sheets** in the project’s contextual Research folder:
+
+- open Source sheets already associated with the document;
+- create a new Source sheet from the project’s Sources template;
+- append the document to the open or most recently used Source sheet in that project.
+
+Each Source sheet remains a plain Markdown file containing the `external_documents` YAML property and a standard `file:///` link to the original.
+
+### Reauthorization, detaching, and permanently forgetting roots
+
+- **Renew access after restart**: permissions granted through the Web File System Access API may need renewal after restarting Obsidian. Use the resource menu to renew access in one click, fix a path, or relocate a moved root.
+- **Detach**: removes only the link between the external resource and the current context (project, workspace, or sheet). Original files and Markdown notes remain untouched.
+- **Permanently forget a root**: available from existing menus (including for a root that is no longer linked to any context), this removes the locally saved path and IndexedDB handle on this device. If the root still has active associations, Feuillets informs you and asks for confirmation before removing them. Original files and Markdown Source sheets are never deleted.
+
+### Known limitations of external resources
+
+- **Initial path entry for an unknown root**: for security reasons, Web APIs available inside Obsidian do not expose the absolute path of a newly selected or dropped external folder or file. For an unknown root, Feuillets may prompt once for its absolute path; once that root is remembered, its subfolders and documents resolve automatically.
+- **Permission renewal**: read permission on an external folder may need to be renewed after restarting Obsidian.
+- **Absolute links**: local paths and `file:///` links written into Source sheets are absolute and device-specific; if a file moves, the Markdown link may need updating.
+- **Desktop only**: external resource browsing relies on desktop Web APIs. On mobile, Markdown Source sheets remain available while external browsing commands are hidden.
 
 ## Workspaces in split view
 

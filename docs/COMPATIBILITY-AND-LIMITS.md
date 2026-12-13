@@ -1,18 +1,29 @@
 # Compatibility and limits
 
-[Français](COMPATIBILITE-ET-LIMITES.md) · [Documentation](README.md) · Feuillets 4.1.1
+[Français](COMPATIBILITE-ET-LIMITES.md) · [Documentation](README.md) · Feuillets 4.3.0
 
 ## Platforms
 
-Feuillets 4.1.1 requires Obsidian 1.13.0 or later. Mobile availability below follows from the manifests and code paths. That availability does not establish a device test result. The [validation reports](README.md#archives-et-notes-de-version--archives-and-release-notes) identify the environments and scenarios that were actually observed.
+Feuillets 4.3.0 requires Obsidian 1.13.0 or later. Mobile availability below follows from the manifests and code paths. That availability does not establish a device test result. The [validation reports](README.md#archives-et-notes-de-version--archives-and-release-notes) identify the environments and scenarios that were actually observed.
 
 | Platform | Workflow and constraints |
 |---|---|
 | macOS | Desktop supports Binder, Continuous, Composition, DOCX Review, Scrivener import, and PDF through printing. Earlier validation records cover specific Obsidian scenarios and some DOCX scenarios in Word for Mac. |
 | Windows | The same desktop workflow is available in the code. Check DOCX rendering in your suite and the Windows print dialog settings. These documents do not report a full Windows validation run. |
 | Linux | The same desktop workflow is available in the code. Check equations, fields, and styles in your chosen DOCX reader, especially for files destined for Word. The print dialog and driver determine print capabilities. |
-| iOS | The code allows Binder, Continuous, Research, Preview, and non-print exports. In **DOCX Review**, select a file already in the vault. Scrivener import, Grammalecte, and PDF printing for the manuscript or Editorial folder are unavailable. Printing from Presentation depends on the WebView. No physical iOS run is documented here. |
-| Android | The same scope is inferred, with Android-specific gestures and file pickers. Menus, Canvas manipulation, external file locations, and Presentation printing still need device checks. No physical Android run is documented here. |
+| iOS | The code allows Binder, Continuous, Research, Preview, and non-print exports. In **DOCX Review**, select a file already in the vault. External resource browsing outside the vault (commands hidden; Markdown Source sheets remain accessible), Scrivener import, Grammalecte, and PDF printing for the manuscript or Editorial folder are unavailable. Printing from Presentation depends on the WebView. No physical iOS run is documented here. |
+| Android | The same scope is inferred, with Android-specific gestures and file pickers. Menus, Canvas manipulation, external file locations, and Presentation printing still need device checks. External resource browsing outside the vault is unavailable (Markdown Source sheets remain accessible). No physical Android run is documented here. |
+
+### External documentary resources
+
+Browsing external folders and documents (outside the vault) is available on **Obsidian desktop only**, using standard Web APIs (no Node.js and no private Electron APIs). It is subject to the following limits:
+
+- **Initial path entry**: for an unknown root, Web APIs do not expose the absolute path of a newly selected or dropped folder or file; one-time manual path entry may be required. Once the root is stored, its subfolders and documents resolve automatically.
+- **Permission renewal**: read access granted to an external folder may need to be reauthorized after restarting Obsidian.
+- **Absolute links**: local paths and `file:///` links written in Source sheets are absolute and device-specific; moving a file may require updating the link.
+- **Mobile**: external browsing commands are hidden on mobile, while Markdown Source sheets inside the vault remain fully readable and editable.
+
+See [Research and linked folders](RESEARCH-AND-LINKED-FOLDERS.md#external-documentary-resources-outside-the-vault).
 
 Text reordering in Continuous stays within one sheet. Boundaries protect the source files. Use the native Markdown editor for the **Layout** commands, image paste handling, and key-driven typography options that are specific to that editor. See [Continuous mode](CONTINUOUS-MODE.md) before a global replacement or restoration.
 
