@@ -427,6 +427,7 @@ export const de = {
   "shared.research.citationReturnInherited": "Zu geerbten Einstellungen zurückkehren",
   "shared.research.citationBibliographyMissing": "Kein Literaturverzeichnis konfiguriert",
   "shared.research.citationStyleMissing": "CSL-Stil fehlt",
+  "shared.research.citationLocale": "Sprache für Zitate und Literaturverzeichnis",
   "shared.research.citationRendering": "Darstellung",
   "shared.research.citationBibliography": "Literaturverzeichnis",
   "shared.research.citationCslStyle": "CSL-Stil",

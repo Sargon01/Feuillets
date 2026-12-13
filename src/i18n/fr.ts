@@ -446,6 +446,7 @@ export const fr = {
   "shared.research.citationReturnInherited": "Revenir aux réglages hérités",
   "shared.research.citationBibliographyMissing": "Aucune bibliographie configurée",
   "shared.research.citationStyleMissing": "Style CSL manquant",
+  "shared.research.citationLocale": "Langue des citations et de la bibliographie",
   "shared.research.citationRendering": "Rendu",
   "shared.research.citationBibliography": "Bibliographie",
   "shared.research.citationCslStyle": "Style CSL",

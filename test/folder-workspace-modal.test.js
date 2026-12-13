@@ -302,7 +302,7 @@ test("workspace modal: rendering causes zero settings mutation and does not alte
   assert.ok(modal.contentEl.querySelector(".feuillets-reference-setting-select"));
   assert.ok(!modal.contentEl.textContent.includes(fr["modal.folderWorkspace.bibliography"]));
   assert.ok(!modal.contentEl.textContent.includes(fr["modal.folderWorkspace.csl"]));
-  assert.equal(modal.contentEl.querySelectorAll(".feuillets-reference-setting-select").length, 3);
+  assert.equal(modal.contentEl.querySelectorAll(".feuillets-reference-setting-select").length, 4);
   assert.ok(modal.contentEl.textContent.includes(fr["shared.research.citationBibliography"]));
   assert.ok(modal.contentEl.textContent.includes(fr["shared.research.citationCslStyle"]));
 
@@ -519,6 +519,22 @@ test("folder reset removes only an override-only entry and retains its declared 
     await modal.resetLocalConfig(f.project.path, "Article-A");
     assert.deepEqual(f.settings.projectMeta[f.project.path].folderWorkspaces, { "Article-A/Section-1": { version: 1, workspaceRoot: true } });
   } finally { restore(); }
+});
+
+test("bibliography language selection persists and inherits by workspace", async () => {
+  const f = buildWorkspaceCitationFixture();
+  const project = openReferenceModal(f.app, f.plugin, f.project);
+  for (const locale of ["es-ES", "de-DE", "pt-BR", "tr-TR"]) {
+    await changeCitation(project, "citationLocale", locale);
+    assert.equal(JSON.parse(JSON.stringify(f.settings)).projectMeta[f.project.path].citationLocale, locale);
+  }
+  const workspace = openReferenceModal(f.app, f.plugin, f.articleA);
+  assert.equal(citationSelect(workspace, "citationLocale").getAttribute("data-effective-value"), "tr-TR");
+  await changeCitation(workspace, "citationLocale", "es-ES");
+  assert.equal(f.settings.projectMeta[f.project.path].folderWorkspaces["Article-A"].citationLocale, "es-ES");
+  await changeCitation(workspace, "citationLocale", "__inherit__");
+  assert.equal(citationSelect(workspace, "citationLocale").getAttribute("data-effective-value"), "tr-TR");
+  project.onClose(); workspace.onClose();
 });
 
 test("folder identity-only configuration inherits its parent's preset and goal in the actual modal", () => {

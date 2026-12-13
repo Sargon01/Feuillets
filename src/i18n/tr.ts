@@ -427,6 +427,7 @@ export const tr = {
   "shared.research.citationReturnInherited": "Devralınan ayarlara dön",
   "shared.research.citationBibliographyMissing": "Kaynakça yapılandırılmamış",
   "shared.research.citationStyleMissing": "CSL biçemi eksik",
+  "shared.research.citationLocale": "Atıf ve kaynakça dili",
   "shared.research.citationRendering": "İşleme",
   "shared.research.citationBibliography": "Kaynakça",
   "shared.research.citationCslStyle": "CSL biçemi",

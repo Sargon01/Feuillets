@@ -428,6 +428,7 @@ export const es = {
   "shared.research.citationReturnInherited": "Volver a los ajustes heredados",
   "shared.research.citationBibliographyMissing": "No hay bibliografía configurada",
   "shared.research.citationStyleMissing": "Falta el estilo CSL",
+  "shared.research.citationLocale": "Idioma de citas y bibliografía",
   "shared.research.citationRendering": "Renderizado",
   "shared.research.citationBibliography": "Bibliografía",
   "shared.research.citationCslStyle": "Estilo CSL",

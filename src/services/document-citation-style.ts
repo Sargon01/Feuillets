@@ -24,3 +24,13 @@ export function resolveDocumentCitationStyle(
 ): PandocCitationPreviewStyle {
   return resolveDocumentCitationStyleSetting(settings, projectRootPath, scopeFolderPath).value || "off";
 }
+
+/** Resolves the bibliography language independently of the interface. */
+export function resolveDocumentCitationLocale(settings: FeuilletsSettings, projectRootPath: string, scopeFolderPath = projectRootPath): string | undefined {
+  const projectPath = normalizePath(projectRootPath);
+  const activePath = normalizePath(settings.projectFolder || "");
+  const ownerPath = projectPath === activePath || projectPath.startsWith(`${activePath}/`) ? activePath : projectPath;
+  const meta = settings.projectMeta?.[ownerPath];
+  const fallback = settings.projectMeta?.[projectPath]?.citationLocale ?? meta?.citationLocale;
+  return resolveFolderWorkspaceValue(meta, ownerPath, normalizePath(scopeFolderPath), "citationLocale", fallback).value;
+}

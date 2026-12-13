@@ -206,6 +206,7 @@ declare type FolderWorkspaceConfig = {
   pandocCitationPreviewStyle?: PandocCitationPreviewStyle;
   citekeyBibliographyPath?: string;
   citekeyCslPath?: string;
+  citationLocale?: string;
 };
 
 /** Champs frontmatter dont la clé YAML réelle peut être remappée par projet
@@ -263,6 +264,7 @@ declare type ProjectMeta = {
   pandocBibliographyPath?: string;
   citekeyBibliographyPath?: string;
   citekeyCslPath?: string;
+  citationLocale?: string;
   /** Filtres Recherche sauvegardés — ui/entity-modals.ts ManageSavedFiltersModal. */
   savedResearchFilters?: SavedResearchFilter[];
   sheetFilters?: ProjectSheetFilters;

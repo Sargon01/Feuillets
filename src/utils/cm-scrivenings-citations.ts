@@ -1,3 +1,4 @@
+import { resolveDocumentCitationLocale } from "../services/document-citation-style.js";
 import { editorCrossReferenceClaims, editorCrossReferencePending } from "./cm-cross-reference-plan.js";
 import type { PandocCitationClaim } from "../services/cross-reference-pandoc.js";
 import { editorImageCaptionOwns, publishCaptionCitations, type CaptionCitation } from "./cm-image-embed-dom.js";
@@ -519,7 +520,7 @@ export function createScriveningsCitationExtension(
               cslDoc,
               res.styleFile,
               res.bibliographyFiles,
-              { includeBibliography: false }
+              { includeBibliography: false, locale: resolveDocumentCitationLocale(settings, projectRoot.path, liveDoc.segments[0]?.file.parent?.path) }
             );
           } catch {
             if (isCurrent()) this.failClosed();

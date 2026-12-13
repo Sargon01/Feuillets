@@ -427,6 +427,7 @@ export const ptBR = {
   "shared.research.citationReturnInherited": "Voltar às configurações herdadas",
   "shared.research.citationBibliographyMissing": "Nenhuma bibliografia configurada",
   "shared.research.citationStyleMissing": "Estilo CSL ausente",
+  "shared.research.citationLocale": "Idioma das citações e referências",
   "shared.research.citationRendering": "Renderização",
   "shared.research.citationBibliography": "Bibliografia",
   "shared.research.citationCslStyle": "Estilo CSL",

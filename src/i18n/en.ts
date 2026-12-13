@@ -449,6 +449,7 @@ export const en = {
   "shared.research.citationReturnInherited": "Return to inherited settings",
   "shared.research.citationBibliographyMissing": "No bibliography configured",
   "shared.research.citationStyleMissing": "CSL style missing",
+  "shared.research.citationLocale": "Citation and bibliography language",
   "shared.research.citationRendering": "Rendering",
   "shared.research.citationBibliography": "Bibliography",
   "shared.research.citationCslStyle": "CSL style",

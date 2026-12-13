@@ -1021,7 +1021,7 @@ test("search and Cite buttons fit a narrow sidebar and support keyboard use in l
       });
       assert.equal(layout.width, 240);
       assert.equal(layout.scroll, layout.width);
-      assert.equal(layout.controls.length, 3);
+      assert.equal(layout.controls.length, 4);
       for (const control of layout.controls) {
         assert.ok(control.right <= 240 && control.height <= 26);
         assert.ok(control.label);

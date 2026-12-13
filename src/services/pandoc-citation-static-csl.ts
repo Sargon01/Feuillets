@@ -1,3 +1,4 @@
+import { resolveDocumentCitationLocale } from "./document-citation-style.js";
 /**
  * Static CSL Citation Rendering Service.
  *
@@ -515,7 +516,7 @@ export async function applyNativeCslToStaticRender(
       preparedDoc,
       resourcesResolution.styleFile,
       resourcesResolution.bibliographyFiles,
-      { includeBibliography: Boolean(anchor) }
+      { includeBibliography: Boolean(anchor), locale: resolveDocumentCitationLocale(settings, projectRoot.path, compositeSources.find((source) => source.citing)?.file?.parent?.path) }
     );
 
     if (snapshot.status !== "ready") {

@@ -159,11 +159,13 @@ function createMockProjectSetup(extraFiles = []) {
   return { app, settings, projectRoot: project, bibFile, cslFile };
 }
 
-test("resolveCslLocale: closed mapping for fr, fr-FR, en, and en-US", () => {
+test("resolveCslLocale: legacy and explicit bibliography locales", () => {
   assert.equal(resolveCslLocale("fr"), "fr-FR");
   assert.equal(resolveCslLocale("fr-FR"), "fr-FR");
   assert.equal(resolveCslLocale("en"), "en-US");
   assert.equal(resolveCslLocale("en-US"), "en-US");
+
+  for (const locale of ["es-ES", "de-DE", "pt-BR", "tr-TR"]) assert.equal(resolveCslLocale(locale), locale);
 
   // Other variants or languages must return undefined
   assert.equal(resolveCslLocale("fr-CA"), undefined);
@@ -173,6 +175,23 @@ test("resolveCslLocale: closed mapping for fr, fr-FR, en, and en-US", () => {
   assert.equal(resolveCslLocale(""), undefined);
   assert.equal(resolveCslLocale(null), undefined);
   assert.equal(resolveCslLocale(undefined), undefined);
+});
+
+test("bibliography locale is persisted independently and sent on each change", async (t) => {
+  const setup = createMockProjectSetup();
+  const requests = [];
+  const registry = new CitationEngineRegistry();
+  registry.register(createMockProvider({ renderDocument: async (request) => { requests.push(request); return partialCslResult(request); } }));
+  const host = new CslCitationHost({ ...setup, citationRegistry: registry });
+  t.after(() => host.dispose());
+  for (const locale of ["es-ES", "de-DE", "pt-BR", "tr-TR"]) {
+    setup.settings.projectMeta.PROJECT.citationLocale = locale;
+    setup.settings.projectMeta = JSON.parse(JSON.stringify(setup.settings.projectMeta));
+    const result = await host.renderDocument("locale", "[@smith2024]", setup.projectRoot, null);
+    assert.equal(result.status, "ready");
+    assert.equal(requests.at(-1).locale, locale);
+  }
+  assert.equal(requests.length, 4);
 });
 
 test("renderDocument: returns provider-unavailable when provider is not registered", async () => {

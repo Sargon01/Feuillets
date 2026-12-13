@@ -1,7 +1,7 @@
 import { type App, Modal, TFile, TFolder } from "obsidian";
 import { t } from "../i18n/index.js";
 import { resolveReferenceContextRoot, type ReferenceCitationContext } from "../services/research-reference-search.js";
-import { resolveDocumentCitationStyleSetting } from "../services/document-citation-style.js";
+import { resolveDocumentCitationStyleSetting, resolveDocumentCitationLocale } from "../services/document-citation-style.js";
 import type { CslCitationHost } from "../services/csl-citation-host.js";
 import {
   ensureExactFolderWorkspaceConfig, folderPathToWorkspaceScope,
@@ -9,7 +9,7 @@ import {
 } from "../services/folder-workspaces.js";
 import { listWorkspaceCitationCandidates, resolveWorkspaceCitationResources, type ResolvedWorkspaceCitationResource } from "../services/workspace-citations.js";
 
-type CitationSetting = "pandocCitationPreviewStyle" | "citekeyBibliographyPath" | "citekeyCslPath";
+type CitationSetting = "pandocCitationPreviewStyle" | "citekeyBibliographyPath" | "citekeyCslPath" | "citationLocale";
 type CitationSettingsPlugin = {
   cslCitationHost?: Pick<CslCitationHost, "getProvider"> | null;
   settings: FeuilletsSettings;
@@ -18,7 +18,7 @@ type CitationSettingsPlugin = {
   refreshCitationRendering?(): void;
   renderAllViews(force?: boolean): void;
 };
-const FIELDS: readonly CitationSetting[] = ["pandocCitationPreviewStyle", "citekeyBibliographyPath", "citekeyCslPath"];
+const FIELDS: readonly CitationSetting[] = ["pandocCitationPreviewStyle", "citekeyBibliographyPath", "citekeyCslPath", "citationLocale"];
 const INHERIT = "__inherit__";
 const EFFECTIVE = "__effective__";
 const openControls = new WeakMap<CitationSettingsPlugin, Set<ReferenceCitationSettingsControls>>();
@@ -220,6 +220,9 @@ export class ReferenceCitationSettingsControls {
       const inherited = workspace && local?.[field] === undefined;
       addSelect(field, label, options, effective, effectiveLabel, inherited, resourceDescription(resource, projectRoot, !workspace || local?.[field] !== undefined));
     }
+    const locales: [string, string][] = [["fr-FR", "Français"], ["en-US", "English"], ["es-ES", "Español"], ["de-DE", "Deutsch"], ["pt-BR", "Português (Brasil)"], ["tr-TR", "Türkçe"]];
+    const locale = resolveDocumentCitationLocale(this.plugin.settings, projectRoot.path, scopeRoot.path) ?? "";
+    addSelect("citationLocale", t("shared.research.citationLocale"), locales, locale, locales.find(([value]) => value === locale)?.[1] ?? t("shared.research.citationAutomatic"), workspace && local?.citationLocale === undefined, "");
     this.noticeEl ??= contentEl.createDiv({ cls: "feuillets-reference-companion-notice" });
     renderCslCompanionNotice(this.noticeEl, this.plugin, mode.value || "off");
     if (workspace) {
@@ -243,7 +246,8 @@ export class ReferenceCitationSettingsControls {
     const relativeScope = scopeRoot.path !== projectRoot.path ? folderPathToWorkspaceScope(projectRoot.path, scopeRoot.path) : null;
     if (field === null && !relativeScope) return;
     if (field === "pandocCitationPreviewStyle" && value !== INHERIT && value !== "off" && value !== "author-date" && value !== "csl") return;
-    if (field && field !== "pandocCitationPreviewStyle" && value !== INHERIT && value !== "") {
+    if (field === "citationLocale" && value !== INHERIT && !["fr-FR", "en-US", "es-ES", "de-DE", "pt-BR", "tr-TR"].includes(value)) return;
+    if (field && field !== "pandocCitationPreviewStyle" && field !== "citationLocale" && value !== INHERIT && value !== "") {
       const current = resolveWorkspaceCitationResources(this.app, this.plugin.settings, projectRoot, scopeRoot);
       const extension = field === "citekeyBibliographyPath" ? "bib" : "csl";
       if (!listWorkspaceCitationCandidates(this.app, current.selectionResearchFolder, extension).some((candidate) => candidate.relativePath === value)) return;

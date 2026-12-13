@@ -27,17 +27,12 @@ import type {
   ScriveningsCslDocument,
   ScriveningsCslOccurrence,
 } from "./scrivenings-csl-document.js";
+import { resolveDocumentCitationLocale } from "./document-citation-style.js";
 import { getLocale } from "../i18n/index.js";
 
 export const DEFAULT_CSL_PROVIDER_ID = "feuillets-csl";
 
-/**
- * Maps Feuillets application locale string to supported CSL runtime locale (en-US, fr-FR).
- * Closed mapping:
- * - "fr", "fr-FR" -> "fr-FR"
- * - "en", "en-US" -> "en-US"
- * - Any other value (e.g. "fr-CA", "en-GB", "de", unsupported/empty) -> undefined.
- */
+/** Maps legacy interface locales and explicitly selected CSL locales to provider codes. */
 export function resolveCslLocale(
   appLocale: string | undefined | null
 ): string | undefined {
@@ -45,6 +40,7 @@ export function resolveCslLocale(
   const trimmed = appLocale.trim();
   if (trimmed === "fr" || trimmed === "fr-FR") return "fr-FR";
   if (trimmed === "en" || trimmed === "en-US") return "en-US";
+  if (["es-ES", "de-DE", "pt-BR", "tr-TR"].includes(trimmed)) return trimmed;
   return undefined;
 }
 
@@ -493,7 +489,9 @@ export class CslCitationHost {
     const session = this.getOrCreateSession(documentId, provider, [bibPath, cslPath]);
     if (!session) return this.inactiveSessionSnapshot();
 
-    const effectiveLocale = resolveCslLocale(options.locale ?? getLocale());
+    const locale = options.locale ?? resolveDocumentCitationLocale(this.getSettings(), projectRoot.path, targetScope instanceof TFile ? targetScope.parent?.path : targetScope?.path);
+    options = { ...options, locale: locale ?? getLocale() };
+    const effectiveLocale = resolveCslLocale(options.locale);
     const includeBibliography = options.includeBibliography ?? false;
     const parsedDocument = options.parsedDocument ?? buildNoteAwarePandocCitationDocument(markdown).document;
     const projection = options.parsedDocument ? JSON.stringify(parsedDocument.clusters) : "";

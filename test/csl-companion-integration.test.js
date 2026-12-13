@@ -17,7 +17,7 @@ test("real Feuillets CSL: registration, resources and all rendering surfaces iso
   assert.ok(existsSync(resolve(companion, "main.ts")), "The required Feuillets CSL source is missing");
   assert.ok(existsSync(chromium.executablePath()), "Chromium is required for the CSL integration check; run npx playwright install chromium");
   const bundle = await build({
-    stdin: { contents: `export { default as CompanionPlugin } from ${JSON.stringify(resolve(companion, "main.ts"))};
+    stdin: { contents: `export { default as CompanionPlugin } from ${JSON.stringify(resolve(companion, process.env.FEUILLETS_CSL_ENTRY || "main.ts"))};
       export { CslCitationHost } from "./services/csl-citation-host.ts";
       export { CitationEngineRegistry, createCitationApi, validateCitationClusterResults } from "./api/citation-engine.ts";
       export { buildScriveningsDocument, boundaryOffsets } from "./services/scrivenings-document.ts";
@@ -149,6 +149,14 @@ test("real Feuillets CSL: registration, resources and all rendering surfaces iso
       host.invalidateResource(alternateBib.path);
       await host.renderDocument("resource-proof", markdown, root, file);
       const invalidationRendered = requests.length === 3;
+
+      const localeChecks = [];
+      for (const locale of ["es-ES", "de-DE", "pt-BR", "tr-TR"]) {
+        settings.projectMeta.Book.citationLocale = locale;
+        const rendered = await host.renderDocument(`locale-${locale}`, markdown, root, file, { includeBibliography: true });
+        localeChecks.push({ locale: requests.at(-1).locale, status: rendered.status, bibliography: Boolean(rendered.result?.bibliography) });
+      }
+      delete settings.projectMeta.Book.citationLocale;
 
       const doc = api.buildScriveningsDocument([{ file, content: markdown }]);
       const boundaries = api.boundaryOffsets(doc);
@@ -356,9 +364,10 @@ test("real Feuillets CSL: registration, resources and all rendering surfaces iso
           rejectedByContract: !api.validateCitationClusterResults(requests.at(-1).clusters, fatalResult).valid };
       }
       host.dispose(); plugin.onunload(); timers.forEach(clearInterval);
-      return { registered, cacheHit, overrideResolved, invalidationRendered, dataPassedIntact, statuses, contract, rejection,
+      return { registered, cacheHit, overrideResolved, invalidationRendered, localeChecks, dataPassedIntact, statuses, contract, rejection,
         errorCodes, continu, live, reading, staticRender, visible, bibliographyDiagnostics, multipleSources, resourceRepair, fatalStyle, captionCsl };
     }, scenario);
+    assert.deepEqual(state.localeChecks, ["es-ES", "de-DE", "pt-BR", "tr-TR"].map((locale) => ({ locale, status: "ready", bibliography: true })));
     assert.equal(state.registered, true);
     assert.deepEqual(state.statuses, ["ready", "ready"]);
     assert.equal(state.cacheHit, true);
