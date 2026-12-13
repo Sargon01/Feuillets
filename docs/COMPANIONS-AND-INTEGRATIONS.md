@@ -1,6 +1,6 @@
 # Companions and integrations
 
-[Français](COMPAGNONS-ET-INTEGRATIONS.md) · [Documentation](README.md) · Feuillets 4.1.0
+[Français](COMPAGNONS-ET-INTEGRATIONS.md) · [Documentation](README.md) · Feuillets 4.1.1
 
 You can write, structure, review, and compose a project with Feuillets alone. Enable a companion in the vault when its part of the workflow is needed.
 

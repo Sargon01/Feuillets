@@ -336,7 +336,7 @@ Follow the [submission workflow](EDITORIAL-SUBMISSIONS.md) for standalone docume
 
 ## Export reliability
 
-For 4.1.0, check [full-page covers and Word equations](COMPOSITION-AND-EXPORT.md), [Pandoc references to figures and sections](CROSS-REFERENCES-EN.md#pandoc-cross-references), and the [format matrix](COMPATIBILITY-AND-LIMITS.md#composition-outputs).
+For 4.1.1, check [full-page covers and Word equations](COMPOSITION-AND-EXPORT.md), [Pandoc references to figures and sections](CROSS-REFERENCES-EN.md#pandoc-cross-references), and the [format matrix](COMPATIBILITY-AND-LIMITS.md#composition-outputs).
 
 - Desktop PDF with preparation feedback and print-cycle cleanup tied to native dialog events.
 - Basic PDF structure checks for editorial PDFs imported or detected in the expected destination.

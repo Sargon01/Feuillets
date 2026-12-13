@@ -345,7 +345,7 @@ Suivez le [parcours de soumission](SOUMISSIONS-EDITORIALES.md) pour préparer le
 
 ## Fiabilité des exports
 
-Pour la 4.1.0, vérifiez [couverture pleine page et équations Word](COMPOSITION-ET-EXPORT.md), [renvois Pandoc aux figures et sections](CROSS-REFERENCES.md#renvois-pandoc) et [parité des sorties](COMPATIBILITE-ET-LIMITES.md#sorties-de-composition).
+Pour la 4.1.1, vérifiez [couverture pleine page et équations Word](COMPOSITION-ET-EXPORT.md), [renvois Pandoc aux figures et sections](CROSS-REFERENCES.md#renvois-pandoc) et [parité des sorties](COMPATIBILITE-ET-LIMITES.md#sorties-de-composition).
 
 - PDF sur ordinateur avec indication de préparation et fermeture du cycle d’impression liée aux événements du dialogue natif.
 - contrôle de la structure minimale des PDF éditoriaux intégrés ou détectés dans la destination attendue.

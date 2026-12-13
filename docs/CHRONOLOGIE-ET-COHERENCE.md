@@ -1,6 +1,6 @@
 # Chronologie et cohérence d’un projet
 
-[English](TIMELINE-AND-CONTINUITY.md) · [Documentation](README.md) · Feuillets 4.1.0
+[English](TIMELINE-AND-CONTINUITY.md) · [Documentation](README.md) · Feuillets 4.1.1
 
 Le **Plan**, le **Chemin de fer** et la **Chronologie** consultent les mêmes feuillets que le **Classeur**. Les propriétés renseignées alimentent des vues différentes. Vous interprétez les résultats à partir du texte et des documents de Recherche.
 

@@ -1,6 +1,6 @@
 # Timeline and continuity in a project
 
-[Français](CHRONOLOGIE-ET-COHERENCE.md) · [Documentation](README.md) · Feuillets 4.1.0
+[Français](CHRONOLOGIE-ET-COHERENCE.md) · [Documentation](README.md) · Feuillets 4.1.1
 
 **Outline**, **Story arcs**, and **Timeline** read the same sheets as the **Binder**. The properties you enter feed different views. Interpret their results alongside the manuscript and Research files.
 

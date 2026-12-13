@@ -91,6 +91,9 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Check footnote typography in Chromium
+        run: node scripts/pagination-footnote-typography-test.mjs
+
       - name: Require real companion integration
         run: npm run test:csl-integration
 
@@ -102,6 +105,7 @@ jobs:
           test -f main.js
           test -f styles.css
           test -f manifest.json
+          test "$(wc -c < main.js)" -lt 4000000
 
       - name: Attest release assets
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
@@ -115,7 +119,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" main.js styles.css manifest.json \
-            --verify-tag \
-            --title "Feuillets $GITHUB_REF_NAME" \
-            --generate-notes
+          TAG="${GITHUB_REF_NAME#v}"
+          NOTES="$(mktemp)"
+          awk -v heading="## $TAG" '
+            $0 == heading { section = 1; next }
+            section && /^## / { exit }
+            section { print }
+          ' CHANGELOG.md > "$NOTES"
+          if grep -q '[^[:space:]]' "$NOTES"; then
+            gh release create "$GITHUB_REF_NAME" main.js styles.css manifest.json \
+              --verify-tag --title "$TAG" --notes-file "$NOTES"
+          else
+            gh release create "$GITHUB_REF_NAME" main.js styles.css manifest.json \
+              --verify-tag --title "$TAG" --generate-notes
+          fi

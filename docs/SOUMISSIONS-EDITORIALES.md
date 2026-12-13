@@ -1,6 +1,6 @@
 # Préparer une soumission éditoriale
 
-[English](EDITORIAL-SUBMISSIONS.md) · [Documentation](README.md) · Feuillets 4.1.0
+[English](EDITORIAL-SUBMISSIONS.md) · [Documentation](README.md) · Feuillets 4.1.1
 
 Partez d’un manuscrit révisé et des consignes d’un destinataire. Préparez un extrait ou le texte intégral, un pitch ou synopsis et une note d’intention. Feuillets suffit pour préparer les pièces. Activez [Courrier 0.2.2](COMPAGNONS-ET-INTEGRATIONS.md) pour le suivi intégré, avec ou sans lettre.
 

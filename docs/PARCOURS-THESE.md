@@ -1,6 +1,6 @@
 # Du corpus au chapitre de thèse
 
-[English](THESIS-WORKFLOW.md) · [Documentation](README.md) · Feuillets 4.1.0
+[English](THESIS-WORKFLOW.md) · [Documentation](README.md) · Feuillets 4.1.1
 
 Préparez un chapitre avec une citation vérifiable, une figure légendée, un renvoi et une équation. Le même flux convient à un mémoire ou à un article.
 

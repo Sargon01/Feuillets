@@ -1,6 +1,6 @@
 # Prepare an editorial submission
 
-[Français](SOUMISSIONS-EDITORIALES.md) · [Documentation](README.md) · Feuillets 4.1.0
+[Français](SOUMISSIONS-EDITORIALES.md) · [Documentation](README.md) · Feuillets 4.1.1
 
 Start with a revised manuscript and the recipient’s requirements. Prepare the full text or an excerpt, a pitch or synopsis, and a statement of intent. Feuillets can prepare the files on its own. Enable [Courrier 0.2.2](COMPANIONS-AND-INTEGRATIONS.md) for integrated tracking, with or without a letter.
 

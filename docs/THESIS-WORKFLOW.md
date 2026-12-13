@@ -1,6 +1,6 @@
 # From research material to a thesis chapter
 
-[Français](PARCOURS-THESE.md) · [Documentation](README.md) · Feuillets 4.1.0
+[Français](PARCOURS-THESE.md) · [Documentation](README.md) · Feuillets 4.1.1
 
 Prepare a chapter with a traceable citation, a captioned figure, a cross-reference, and an equation. The same workflow works for a dissertation or journal article.
 

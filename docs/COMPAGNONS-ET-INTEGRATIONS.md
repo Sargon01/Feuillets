@@ -1,6 +1,6 @@
 # Compagnons et intégrations
 
-[English](COMPANIONS-AND-INTEGRATIONS.md) · [Documentation](README.md) · Feuillets 4.1.0
+[English](COMPANIONS-AND-INTEGRATIONS.md) · [Documentation](README.md) · Feuillets 4.1.1
 
 Vous pouvez écrire, structurer, réviser et composer un projet avec Feuillets seul. Activez un compagnon dans le coffre lorsque vous avez besoin de sa fonction.
 

@@ -8,7 +8,7 @@ Feuillets brings writing, structure, research, revision, and editorial productio
 
 Go to [installation](#installation), [try Candide](docs/DISCOVER.md#discover-feuillets-in-five-minutes-with-candide), or browse the [guides](docs/README.md).
 
-**Feuillets 4.1.0** adds full-page covers, editable Word equations for supported formulas, and Pandoc cross-references to figures and sections. Composition can resize a large illustration to keep it with its caption. [Release notes](CHANGELOG.md#410) · [Composition and export](docs/COMPOSITION-AND-EXPORT.md) · [Internal cross-references](docs/CROSS-REFERENCES-EN.md)
+**Feuillets 4.1.1** fixes a footnote overlap in Preview and PDF exports. The French and English documentation is organized around six user workflows. [Release notes](CHANGELOG.md#411) · [Composition and export](docs/COMPOSITION-AND-EXPORT.md) · [Internal cross-references](docs/CROSS-REFERENCES-EN.md)
 
 ## Choose a workflow
 
@@ -54,7 +54,7 @@ See [installation and integrations](docs/COMPANIONS-AND-INTEGRATIONS.md). You ca
 
 ## Installation
 
-Feuillets 4.1.0 requires **Obsidian 1.13.0 or later**.
+Feuillets 4.1.1 requires **Obsidian 1.13.0 or later**.
 
 ### Community plugins
 
@@ -62,7 +62,7 @@ Open **Settings → Community plugins → Browse**, search for **Feuillets**, th
 
 ### Manual installation
 
-Download `main.js`, `manifest.json`, and `styles.css` from the [4.1.0 release](https://github.com/Sargon01/Feuillets/releases/tag/4.1.0). Place the three files in `.obsidian/plugins/feuillets/` in your vault, reload Obsidian, and enable Feuillets under Community plugins.
+Download `main.js`, `manifest.json`, and `styles.css` from the [4.1.1 release](https://github.com/Sargon01/Feuillets/releases/tag/4.1.1). Place the three files in `.obsidian/plugins/feuillets/` in your vault, reload Obsidian, and enable Feuillets under Community plugins.
 
 ## Documentation
 

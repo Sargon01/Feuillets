@@ -2,6 +2,18 @@
 
 Toutes les évolutions notables du plugin sont consignées ici.
 
+## 4.1.1
+
+### Français
+
+- Correction d'un défaut de pagination pouvant provoquer un chevauchement entre le corps du texte et les notes de bas de page dans l'Aperçu et les exports PDF.
+- Restructuration et enrichissement de la documentation française et anglaise, désormais organisée autour de six parcours utilisateurs.
+
+### English
+
+- Fixed a pagination issue that could cause body text to overlap footnotes in Preview and PDF exports.
+- Reorganized and expanded the French and English documentation around six user workflows.
+
 ## 4.1.0
 
 ### Feuillets 4.1.0 — Composition éditoriale et écriture universitaire
