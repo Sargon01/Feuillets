@@ -559,15 +559,16 @@ function overflowsWithReservedBottomArea(
 
   // Measure the bottom area in a temporary container
   const tempContainer = createDiv();
+  // Use CSS property names for Obsidian's setCssProps, as in styleComposition.
   applyCss(tempContainer, {
     width: `${geometry.widthPx}px`,
-    boxSizing: "border-box",
-    fontFamily: geometry.fontFamily,
-    fontSize: `${geometry.fontSizePt}pt`,
-    lineHeight: String(geometry.lineHeight),
-    textAlign: geometry.textAlign || "initial",
+    "box-sizing": "border-box",
+    "font-family": geometry.fontFamily,
+    "font-size": `${geometry.fontSizePt}pt`,
+    "line-height": String(geometry.lineHeight),
+    "text-align": geometry.textAlign || "initial",
     hyphens: geometry.hyphens ? "auto" : "none",
-    columnCount: "1",
+    "column-count": "1",
     visibility: "hidden",
   });
   root.appendChild(tempContainer);
