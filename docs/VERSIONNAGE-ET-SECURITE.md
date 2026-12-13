@@ -57,6 +57,8 @@ Vous pouvez :
 - fermer la petite carte d’action ;
 - activer ou désactiver le **défilement synchronisé**.
 
+![Le comparateur met en évidence un passage déplacé entre deux états du feuillet.](media/4.1.1/fr/comparison.png)
+
 ### Mode Versions
 
 Le mode **Versions** retire les décorations de différences afin de lire les deux états comme deux textes ordinaires. Le changement de mode ne modifie aucun fichier.

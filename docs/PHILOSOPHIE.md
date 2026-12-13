@@ -162,7 +162,7 @@ C’est pourquoi instantanés, comparaison, sauvegardes, versions et annotations
 
 Le mode **Continu** répond au même besoin sous un autre angle : pouvoir réviser plusieurs feuillets comme un seul passage long, tout en conservant chaque fichier source séparé.
 
-![Comparaison de versions](feuillets-comparaison.png)
+![Le comparateur met en évidence un passage déplacé entre deux états du feuillet.](media/4.1.1/fr/comparison.png)
 
 ---
 

@@ -97,9 +97,13 @@ The cover applies to the complete project or book in Preview, PDF and DOCX. It p
 
 A `.feuil` archive carries the setting and its image when the file is accessible. Folder-based ZIP backups include images stored within the project at their original paths.
 
+![The second volume’s cover occupies a full page in Preview.](media/4.1.1/en/full-page-cover-poster.png)
+
 ## Illustration layout
 
 In Preview and PDF, oversized illustrations can be scaled down proportionally to fit with their captions. If the illustration and caption fit on an empty page, Feuillets moves them at their original size. DOCX adjusts illustrations to the template geometry and preserves formatted captions and supported local images in footnotes.
+
+![Paginated Preview keeps the survey map and its caption on the same page.](media/4.1.1/en/figure-caption.png)
 
 ## Equations in Word
 
@@ -182,6 +186,8 @@ In paginated Preview and PDF, Feuillets assigns each note definition to the page
 Repeated calls remain visible in the text without reserving the definition again. In multi-column composition, the body keeps its columns while the footnote area spans the full width below them. Source Markdown and its `[^1]` markers are not rewritten.
 
 A single footnote taller than the usable height of one page is not yet split across pages. This limitation does not affect ordinary or multi-paragraph notes that fit within the available area of a page.
+
+[See the footnotes in the Composition demonstration](https://sargon01.github.io/feuillets-site/#demo-composition)
 
 ### BibTeX citations and Pandoc package
 

@@ -205,6 +205,10 @@ Les dialogues permettent de vérifier les titres, le choix et l’ordre avant cr
 
 **Exemple :** empilez ponctuellement cinq idées pour les lire dans un ordre provisoire ; reliez les pistes qui dépendent les unes des autres ; créez une mindmap pour une branche ; convertissez les idées retenues en feuillets ; ouvrez enfin le Plan Binder global pour préparer la structure réelle. Déplacer librement les autres cartes reste sans effet sur l’ordre du manuscrit.
 
+![Le Carnet montre des notes de scène aux côtés des fiches de recherche.](media/4.1.1/fr/notebook-poster.png)
+
+[Voir la démonstration du Carnet](https://sargon01.github.io/feuillets-site/fr/#demo-notebook)
+
 ## Carnet et manuscrit restent distincts
 
 Le Carnet sert à réfléchir, organiser et visualiser. Le Markdown reste la source du texte.

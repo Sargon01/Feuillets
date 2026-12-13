@@ -69,6 +69,8 @@ Les alertes signalent un personnage pas encore né ou déjà mort, une propriét
 
 Utilisez [Apparitions et Chronologie](CHRONOLOGIE-ET-COHERENCE.md) pour retrouver le passage ou vérifier sa cohérence à l’échelle de plusieurs chapitres.
 
+![Le panneau Contexte montre Iris encore apprentie à la date de la scène.](media/4.1.1/fr/dated-context.png)
+
 ## Ouvrir une fiche sans perdre le texte
 
 Les résultats de Contexte peuvent être prévisualisés ou ouverts selon leur type. Dans le panneau Recherche, y compris pour un **dossier externe associé**, une fiche Markdown peut aussi être ouverte dans un nouvel onglet ou **côte à côte**.

@@ -68,6 +68,8 @@ L’ouvrage déclaré conserve les mêmes dossiers physiques et fichiers Markdow
 
 Voir [Du texte court à la série](DU-TEXTE-COURT-A-LA-SERIE.md).
 
+![Le Classeur et l’Aperçu situent le chapitre dans le tome II des Cartes du silence.](media/4.1.1/fr/work-scope.png)
+
 ## Recherche Projet et Recherche Espace
 
 Le modèle conceptuel est le suivant :

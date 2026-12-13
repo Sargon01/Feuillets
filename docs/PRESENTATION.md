@@ -107,6 +107,8 @@ Ouvrez **Présentation : exporter en PDF** sur ordinateur. Choisissez le 16:9 po
 
 Ouvrez le PDF produit et contrôlez le nombre de diapositives par page, les marges et l’espace de prise de notes. Vérifiez le papier et l’échelle dans le dialogue système. Sur mobile, l’ouverture de Présentation est distincte de la capacité de la WebView à imprimer. [Compatibilité et limites](COMPATIBILITE-ET-LIMITES.md#plateformes)
 
+![Deux diapositives imprimées avec des lignes pour prendre des notes.](media/4.1.1/fr/presentation-handout.png)
+
 ## Vidéo
 
 La Présentation prend en charge les médias vidéo compatibles, notamment MP4.

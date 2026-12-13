@@ -8,7 +8,7 @@
 
 You use Aeon Timeline to track events, characters, ages, story threads and the difference between chronological and narrative order. Feuillets covers a large part of that work **when it is directly tied to a manuscript**, but it does not try to replace Aeon's full specialized temporal model.
 
-![Cards, Outline, Story arcs and Timeline](feuillets-mosaique-narrative.png)
+![Timeline shows scenes and research milestones in date order.](media/4.1.1/en/timeline-poster.png)
 
 Aeon starts from chronology and entities. Feuillets starts from the text: Timeline, Story arcs, Research and Context are projections of the same Markdown project.
 

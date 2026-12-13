@@ -69,6 +69,8 @@ A declared work keeps the same physical folders and Markdown files, but its proj
 
 See [From a short text to a series](FROM-SHORT-TEXT-TO-SERIES.md).
 
+![The Binder and Preview place the chapter in the second volume of Les Cartes du silence.](media/4.1.1/en/work-scope.png)
+
 ## Project Research and Workspace Research
 
 The conceptual model is:

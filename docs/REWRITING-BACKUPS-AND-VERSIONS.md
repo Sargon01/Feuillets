@@ -48,6 +48,8 @@ Additions/deletions with no visible counterpart use a `[…]` marker. Moves rece
 
 You can move to previous/next difference, double-click a diff passage to recenter both views, restore a passage from a snapshot, close the action card, and enable/disable **linked scrolling**.
 
+![The comparison highlights a passage moved between two states of the sheet.](media/4.1.1/en/comparison.png)
+
 ### Versions mode
 
 **Versions** removes diff decorations so both states can be read as ordinary text. Switching mode never changes files.

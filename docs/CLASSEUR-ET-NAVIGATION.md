@@ -103,6 +103,8 @@ Ces trois surfaces répondent à des besoins différents :
 
 Le Classeur reste la structure réelle. Le Plan et Continu sont d’autres manières de travailler avec les mêmes fichiers.
 
+![Les chapitres de Candide dans le Plan, avec leur synopsis et leur date.](media/4.1.1/fr/outline.png)
+
 ## Brouillons rapides
 
 **Nouveau brouillon rapide** ouvre immédiatement un fichier Markdown éditable sous `_Feuillets/Drafts` (ou `_Feuillets/Brouillons` selon la structure du projet). La première ligne non vide du corps fournit automatiquement son nom de fichier. Le brouillon reste hors de la compilation du projet tant qu’il n’a pas été intégré au manuscrit ; il peut néanmoins être prévisualisé ou exporté seul.

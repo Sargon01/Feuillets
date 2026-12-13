@@ -180,7 +180,7 @@ Feuillets separates several safety layers:
 
 The goal is the same as in Scrivener: rewrite without being afraid of losing an earlier state.
 
-![Compare versions](feuillets-comparaison.png)
+![The comparison highlights a passage moved between two states of the sheet.](media/4.1.1/en/comparison.png)
 
 ---
 

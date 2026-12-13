@@ -12,6 +12,8 @@ Partez d’un manuscrit révisé et des consignes d’un destinataire. Préparez
 
 À ce stade, vous avez des fichiers vérifiables que vous pouvez transmettre directement. Avec Feuillets seul, vous tenez la lettre, les contacts, l’envoi et son suivi dans votre propre organisation.
 
+![Le Dossier éditorial affiche le pitch dans l’aperçu du dossier.](media/4.1.1/fr/editorial-packet.png)
+
 ## Préparer une soumission avec Courrier
 
 1. Depuis le compositeur, choisissez **Préparer une soumission**. Renseignez le destinataire puis choisissez un modèle de lettre, une lettre Courrier existante ou le parcours sans lettre. Le réemploi d’une lettre produit une copie indépendante à personnaliser.

@@ -8,7 +8,7 @@ La [Chronologie et les règles de cohérence](CHRONOLOGIE-ET-COHERENCE.md) explo
 
 Vous utilisez Aeon Timeline pour suivre les événements, personnages, âges, fils narratifs et l’écart entre ordre chronologique et ordre du récit. Feuillets couvre une grande partie de ce travail **lorsqu’il est directement lié à un manuscrit**, mais ne cherche pas à remplacer tout le modèle temporel spécialisé d’Aeon.
 
-![Cartes, Plan, Chemin de fer et Chronologie](feuillets-mosaique-narrative.png)
+![La Chronologie affiche les scènes et les jalons documentaires dans l’ordre des dates.](media/4.1.1/fr/timeline-poster.png)
 
 Aeon part de la chronologie et des entités. Feuillets part du texte : la Chronologie, le Chemin de fer, la Recherche et le Contexte sont des projections du même projet Markdown.
 

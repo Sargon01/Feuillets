@@ -205,6 +205,10 @@ The dialogs let you check titles, selection and order before creation. Conversio
 
 **Example:** stack five ideas once to read them in a provisional order; connect dependent ideas; build a mind map for one branch; convert the selected ideas to sheets; then open the project Binder Plan to prepare the actual structure. Freely moving the other cards still does not change manuscript order.
 
+![The Notebook shows scene notes alongside research cards.](media/4.1.1/en/notebook-poster.png)
+
+[Watch the Notebook demonstration](https://sargon01.github.io/feuillets-site/#demo-notebook)
+
 ## Notebook and manuscript stay separate
 
 The Notebook is for thinking, organizing and visualizing. Markdown remains the source of the text.

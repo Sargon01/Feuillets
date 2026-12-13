@@ -67,6 +67,8 @@ The active checks flag characters before birth or after death, an explicit `anac
 
 Use [Appearances and Timeline](TIMELINE-AND-CONTINUITY.md) to find occurrences or verify context across the whole chapter.
 
+![The Context panel shows Iris as an apprentice on the date of the scene.](media/4.1.1/en/dated-context.png)
+
 ## Open a note without losing the manuscript
 
 Context entries can be previewed or opened depending on their type. In Research, a Markdown file from an **external linked folder** can also be opened in a new tab or **side by side**.

@@ -28,9 +28,9 @@ Accédez à l’[installation](#installation), au [démarrage avec Candide](docs
 3. **Réviser.** Suivez les répétitions ou l’équilibre des chapitres, prenez un instantané ou activez l’[historique des réécritures](docs/REWRITE-HISTORY.md#historique-automatique-des-réécritures). Comparez deux états avant de reprendre un passage. Partagez un [paquet de relecture](docs/RELECTURE-COLLABORATIVE.md) ou traitez un [retour DOCX](docs/HOW-TO-REVISION-DOCX.md) dans Word et Feuillets.
 4. **Composer.** Choisissez la portée, le contenu, le gabarit et le format. L’Aperçu permet de vérifier pages de titre, légendes, notes et renvois. L’export compose une sortie depuis les sources existantes. [Composition et export](docs/COMPOSITION-ET-EXPORT.md)
 
-![Candide dans le Classeur et l’éditeur](docs/feuillets-ecriture-apercu.png)
+![Le premier chapitre de Candide dans le Classeur, l’éditeur Markdown et l’Aperçu paginé.](docs/media/4.1.1/fr/candide.png)
 
-Les démonstrations existantes montrent Candide, avec le texte français et des commandes qui varient selon la langue de la prise. [Classeur](docs/feuillets-classeur.gif) · [Continu](docs/feuillets-continu.gif) · [Aperçu et Édition](docs/feuillets-edition-apercu.gif)
+**Démonstrations** · [Organiser le Classeur (GIF)](docs/media/4.1.1/fr/binder.gif) · [Éditer deux chapitres en Continu](https://sargon01.github.io/feuillets-site/fr/#demo-continuous) · [Composer un document paginé](https://sargon01.github.io/feuillets-site/fr/#demo-composition)
 
 ## Travailler avec les mêmes sources
 

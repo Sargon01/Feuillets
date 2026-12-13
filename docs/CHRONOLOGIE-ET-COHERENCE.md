@@ -10,6 +10,8 @@ Le **Plan**, le **Chemin de fer** et la **Chronologie** consultent les mêmes fe
 2. Comparez une date précise, une date partielle telle que `1895` et une date approximative telle que `vers 1895`. Consultez l’affichage et l’ordre dans votre projet. La précision dépend de la valeur saisie. Dans un dossier professionnel, utilisez une date et une heure lorsque plusieurs réunions ont lieu le même jour. Le tri d’affichage de Continu laisse l’ordre du Classeur en place. [Gestion des réunions](GESTION-DES-REUNIONS.md)
 3. Les propriétés de date remappées restent utilisables. Un fichier `Chronologie.md` ou `Chronology.md` reconnu dans Recherche peut fournir des jalons selon la structure attendue par l’importateur. Si vous utilisez la commande d’extraction et d’éclatement, vérifiez d’abord les blocs proposés. [Projet et propriétés YAML](PROJET-ET-PROPRIETES-YAML.md)
 
+![La Chronologie affiche les scènes et les jalons documentaires dans l’ordre des dates.](media/4.1.1/fr/timeline-poster.png)
+
 ## Suivre des noms, des états et des fils
 
 - Dans une fiche de Recherche, renseignez le nom et les alias. En écrivant une scène datée, placez le curseur près d’un alias pour consulter le panneau **Contexte**. Un état au format `**1890** : Première traversée` peut remonter selon l’année de la scène. Les alertes actives portent sur la naissance et le décès des personnages et sur l’anachronisme explicite ou la mention avant une date de disponibilité. [Utiliser Contexte](How-to-Contexte-Feuillets.md)

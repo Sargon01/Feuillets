@@ -16,6 +16,8 @@ Research can remain free-form: a Research note is an ordinary Markdown note abou
 
 This lets the author structure, document, write, reread, revise, compose and publish at different scales. **Preview** reads a scope as a composed, paginated document, while **Proofreading**, **Edition** and export support the later steps. The tools remain optional and work around the same files.
 
+![Candide’s first chapter in the Binder, Markdown editor, and paginated Preview.](media/4.1.1/en/candide.png)
+
 ## Choose a workflow
 
 | Your situation | First step | Result and guide |

@@ -16,6 +16,8 @@ Le **Contexte** rapproche localement le passage autour du curseur de la Recherch
 
 Ainsi, l’auteur peut structurer, documenter, écrire, relire, réviser, composer et publier à différentes échelles. L’**Aperçu** sert à lire une portée comme un document composé et paginé, tandis que la **Révision**, l’**Édition** et l’export répondent aux étapes suivantes. Les outils restent facultatifs et travaillent autour des mêmes fichiers.
 
+![Le premier chapitre de Candide dans le Classeur, l’éditeur Markdown et l’Aperçu paginé.](media/4.1.1/fr/candide.png)
+
 ## Choisir un parcours
 
 | Votre situation | Premier geste | Résultat et guide |

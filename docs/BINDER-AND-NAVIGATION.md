@@ -103,6 +103,8 @@ These surfaces solve different needs:
 
 The Binder remains the real structure. Outline and Continuous are other ways of working with the same files.
 
+![Candide’s chapters in Outline, with their synopses and dates.](media/4.1.1/en/outline.png)
+
 ## Quick drafts
 
 **New quick draft** opens an immediately editable Markdown file under `_Feuillets/Drafts` (or `_Feuillets/Brouillons` depending on project structure). The first non-empty body line supplies its automatic filename. Drafts stay outside whole-project compilation until they are promoted into the manuscript, while a draft can still be previewed or exported on its own.

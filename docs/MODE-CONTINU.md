@@ -10,6 +10,10 @@ Vous ouvrez un fichier, un dossier, une sélection ou une portée depuis le Clas
 
 Chaque feuillet reste pourtant un vrai fichier Markdown séparé. Les séparations sont visibles mais protégées ; Feuillets redistribue les modifications dans leurs fichiers source.
 
+![Deux chapitres de Candide ouverts dans un même éditeur Continu.](media/4.1.1/fr/continuous-poster.png)
+
+[Éditer deux chapitres en Continu](https://sargon01.github.io/feuillets-site/fr/#demo-continuous)
+
 ## Ce que Continu évite
 
 - aucun fichier composite technique dans le coffre ;

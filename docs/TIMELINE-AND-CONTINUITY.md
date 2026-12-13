@@ -10,6 +10,8 @@
 2. Compare an exact date, a partial date such as `1895`, and an approximate date such as `circa 1895`. Check how they are displayed and ordered in your project. Precision depends on the value entered. In a professional folder, enter dates and times for meetings on the same day. Continuous can sort the display while keeping Binder order. [Meeting management](MEETING-MANAGEMENT.md)
 3. Remapped date properties still work. A recognized `Chronologie.md` or `Chronology.md` file in Research can supply milestones when it follows the importer’s expected structure. If you run the extraction and split command, check the proposed blocks before proceeding. [Project and YAML properties](PROJECT-AND-YAML-PROPERTIES.md)
 
+![Timeline shows scenes and research milestones in date order.](media/4.1.1/en/timeline-poster.png)
+
 ## Follow names, dated states, and threads
 
 - In a Research sheet, enter the name and aliases. In a dated scene, position the cursor near an alias to check **Context**. A state written as `**1890** : First crossing` can surface according to the scene year. Active alerts cover character birth and death and an explicit anachronism or a mention before an availability date. [Use Context](HOW-TO-CONTEXT.md)

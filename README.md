@@ -28,9 +28,9 @@ Go to [installation](#installation), [try Candide](docs/DISCOVER.md#discover-feu
 3. **Revise.** Inspect repetitions or chapter balance, take a snapshot, or enable [automatic rewrite history](docs/REWRITE-HISTORY.md#automatic-rewrite-history). Compare two states before restoring a passage. Exchange a [collaborative review package](docs/COLLABORATIVE-REVIEW.md) or process a [DOCX return](docs/HOW-TO-DOCX-REVISION.md) in Word and Feuillets.
 4. **Compose.** Choose the scope, content, template, and format. Use Preview to check title pages, captions, notes, and references. Export produces an output from the existing sources. [Composition and export](docs/COMPOSITION-AND-EXPORT.md)
 
-![Candide in the Binder and editor](docs/feuillets-ecriture-apercu.png)
+![Candide’s first chapter in the Binder, Markdown editor, and paginated Preview.](docs/media/4.1.1/en/candide.png)
 
-The existing demonstrations use Candide’s French text and interface labels from the recorded language. [Binder](docs/feuillets-classeur.gif) · [Continuous](docs/feuillets-continu.gif) · [Preview and Edition](docs/feuillets-edition-apercu.gif)
+**Demonstrations** · [Organize the Binder (GIF)](docs/media/4.1.1/en/binder.gif) · [Edit two chapters in Continuous](https://sargon01.github.io/feuillets-site/#demo-continuous) · [Compose a paginated document](https://sargon01.github.io/feuillets-site/#demo-composition)
 
 ## Work from the same sources
 

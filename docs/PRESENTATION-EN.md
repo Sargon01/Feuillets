@@ -101,6 +101,8 @@ Open **Presentation: export PDF** on desktop. Choose a 16:9 format for projectio
 
 Open the resulting PDF and check the number of slides per page, margins, and note-taking space. Check paper and scaling in the system dialog. On mobile, Presentation can open independently of the WebView’s ability to print. [Compatibility and limits](COMPATIBILITY-AND-LIMITS.md#platforms)
 
+![Two printed slides with ruled space for notes.](media/4.1.1/en/presentation-handout.png)
+
 ## Video
 
 Presentation supports compatible video media, including MP4.

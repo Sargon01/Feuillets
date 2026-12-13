@@ -12,6 +12,8 @@ Start with a revised manuscript and the recipient’s requirements. Prepare the 
 
 You now have files to check and send. With Feuillets alone, you handle letters, contacts, sending, and tracking separately.
 
+![The Editorial packet window shows the pitch in the packet preview.](media/4.1.1/en/editorial-packet.png)
+
 ## Prepare a submission with Courrier
 
 1. In the composer, choose **Prepare a submission**. Enter the recipient, then choose a letter template, an existing Courrier letter, or the route without a letter. Reusing a letter gives you an independent copy to personalize.

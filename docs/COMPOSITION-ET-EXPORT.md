@@ -112,9 +112,13 @@ La couverture s’applique au projet ou à l’ouvrage complet dans l’Aperçu,
 
 Une archive `.feuil` transporte le réglage et son image lorsque le fichier est accessible. Les sauvegardes ZIP de l’arborescence incluent les images stockées dans le projet selon leur emplacement habituel.
 
+![La couverture du tome II occupe une page dans l’Aperçu.](media/4.1.1/fr/full-page-cover-poster.png)
+
 ## Placement des illustrations
 
 En Aperçu et en PDF, une illustration trop grande peut être réduite proportionnellement pour tenir avec sa légende. Si l’ensemble tient sur une page vide, Feuillets le déplace en conservant la taille de l’image. Le DOCX adapte les illustrations à la géométrie du gabarit et conserve les légendes mises en forme ainsi que les images locales prises en charge dans les notes de bas de page.
+
+![L’Aperçu paginé garde la carte des relevés et sa légende sur la même page.](media/4.1.1/fr/figure-caption.png)
 
 ## Équations dans Word
 
@@ -206,6 +210,8 @@ Dans l’Aperçu paginé et le PDF, Feuillets rattache chaque définition de not
 Les appels répétés restent visibles dans le texte mais ne réservent pas une seconde définition. Dans une composition multicolonne, le corps conserve ses colonnes tandis que la zone de notes occupe toute la largeur au-dessous. Le Markdown source et ses marqueurs `[^1]` ne sont pas réécrits.
 
 Une note individuelle dont la hauteur dépasse à elle seule la hauteur utile d’une page n’est pas encore fragmentée sur plusieurs pages. Cette limite ne concerne pas les notes ordinaires ou multiparagraphes qui tiennent dans la zone disponible d’une page.
+
+[Voir les notes dans la démonstration de Composition](https://sargon01.github.io/feuillets-site/fr/#demo-composition)
 
 ### Citations BibTeX et paquet Pandoc
 

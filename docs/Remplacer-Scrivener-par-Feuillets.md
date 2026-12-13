@@ -214,7 +214,7 @@ Feuillets distingue plusieurs niveaux de sécurité :
 
 Le but reste le même : pouvoir réécrire sans craindre de perdre l’état précédent.
 
-![Comparaison de versions](feuillets-comparaison.png)
+![Le comparateur met en évidence un passage déplacé entre deux états du feuillet.](media/4.1.1/fr/comparison.png)
 
 ---
 

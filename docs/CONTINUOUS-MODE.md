@@ -10,6 +10,10 @@ Open a file, folder, selection or Binder scope. Feuillets builds one continuous 
 
 Every sheet remains a separate Markdown file. Boundaries are visible and protected; edits are redistributed to the corresponding source file.
 
+![Two Candide chapters open in one Continuous editor.](media/4.1.1/en/continuous-poster.png)
+
+[Edit two chapters in Continuous](https://sargon01.github.io/feuillets-site/#demo-continuous)
+
 ## What Continuous avoids
 
 - no technical composite file in the vault;
