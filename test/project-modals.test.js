@@ -1085,7 +1085,7 @@ test("References settings — Citations page renders bibliography and csl candid
   assert.deepEqual(settings, snapshotBefore, "rendering citations page must not mutate settings");
 
   const selects = findElements(modal.contentEl, (el) => el.tag === "select");
-  assert.equal(selects.length, 3, "References settings has 3 selects");
+  assert.equal(selects.length, 4, "References settings has 4 selects");
 
   const bibSelect = selects[1];
   const cslSelect = selects[2];

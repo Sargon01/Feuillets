@@ -138,5 +138,5 @@ test("CSL bibliography: browser layout, Preview pagination and native PDF retain
   assert.ok(state.printedPages > 1);
   assert.equal(state.printedEntries, 45);
   assert.equal(state.oversized, 0);
-  assert.deepEqual(state.calls, [{ includeBibliography: true }, { includeBibliography: true }]);
+  assert.deepEqual(state.calls, [{ includeBibliography: true, locale: undefined }, { includeBibliography: true, locale: undefined }]);
 });

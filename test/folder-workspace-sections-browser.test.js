@@ -146,10 +146,11 @@ test(`workspace sections: keyboard, reference geometry and scrolling (${dark ? "
       return rows.map((row) => {
         const label = row.querySelector(".feuillets-reference-setting-label").getBoundingClientRect();
         const selectEl = row.querySelector("select"); const select = selectEl.getBoundingClientRect();
-        const source = row.querySelector(".feuillets-reference-setting-source").getBoundingClientRect();
+        const sourceEl = row.querySelector(".feuillets-reference-setting-source");
+        const source = sourceEl.getBoundingClientRect();
         const bounds = row.getBoundingClientRect();
         return { labelX: label.x, labelBottom: label.bottom, selectX: select.x, selectY: select.y,
-          sourceX: source.x, sourceY: source.y, selectBottom: select.bottom,
+          sourceX: source.x, sourceY: source.y, sourceVisible: !sourceEl.hidden, selectBottom: select.bottom,
           selectHeight: select.height,
           fits: select.right <= bounds.right + 1 && row.scrollWidth <= row.clientWidth + 1,
           title: selectEl.title, value: selectEl.value };
@@ -166,16 +167,16 @@ test(`workspace sections: keyboard, reference geometry and scrolling (${dark ? "
     autonomous.onClose(); autonomous.modalEl.remove(); return result;
   });
   assert.equal(geometry.shared, true); assert.equal(geometry.noOverflow, true);
-  assert.equal(geometry.wide.length, 3); assert.equal(geometry.narrow.length, 3);
+  assert.equal(geometry.wide.length, 4); assert.equal(geometry.narrow.length, 4);
   assert.equal(new Set(geometry.wide.map((row) => row.labelX)).size, 1);
   assert.equal(new Set(geometry.wide.map((row) => row.selectX)).size, 1);
   for (const row of geometry.wide) {
-    assert.ok(row.selectX > row.labelX); assert.equal(row.sourceX, row.selectX);
-    assert.ok(row.sourceY >= row.selectBottom); assert.equal(row.fits, true);
+    assert.ok(row.selectX > row.labelX);
+    if (row.sourceVisible) { assert.equal(row.sourceX, row.selectX); assert.ok(row.sourceY >= row.selectBottom); } assert.equal(row.fits, true);
   }
   for (const row of geometry.narrow) {
     assert.equal(row.selectX, row.labelX); assert.ok(row.selectY >= row.labelBottom);
-    assert.equal(row.sourceX, row.selectX); assert.equal(row.fits, true);
+    if (row.sourceVisible) assert.equal(row.sourceX, row.selectX); assert.equal(row.fits, true);
     assert.ok(row.selectHeight <= 26, "Autonomous References keeps its original compact control height");
   }
   assert.equal(geometry.wide[1].value, geometry.savedPath);
