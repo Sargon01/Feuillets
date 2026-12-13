@@ -43,8 +43,6 @@ export interface NaturalDate {
   minute?: number;
 }
 
-// Natural-language parsing and formatting currently support French and English.
-// Spanish and German interface locales retain the English natural-date format.
 const GRAMMARS = {
   fr: {
     months: ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"],
@@ -66,16 +64,48 @@ const GRAMMARS = {
     monthFirst: /^([a-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{1,4})$/,
     abbreviated: true,
   },
+  es: {
+    months: ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"],
+    approximate: /^(?:hacia|aproximadamente|circa)\s+/,
+    bc: /\s+a\.?\s*c\.?$/, ad: /\s+d\.?\s*c\.?$/,
+    time: /\s+(?:a\s+las?\s+)?(?<hour>\d{1,2}):(?<minute>\d{2})$/,
+    dayFirst: /^(\d{1,2})\s+de\s+([a-z]+)\s+de\s+(\d{1,4})$/,
+    monthFirst: null, abbreviated: false,
+  },
+  de: {
+    months: ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"],
+    approximate: /^(?:um|etwa|circa|ca\.?)\s+/,
+    bc: /\s+v\.?\s*chr\.?$/, ad: /\s+n\.?\s*chr\.?$/,
+    time: /\s+(?:um\s+)?(?<hour>\d{1,2}):(?<minute>\d{2})(?:\s*uhr)?$/,
+    dayFirst: /^(\d{1,2})\.\s+([a-z]+)\s+(\d{1,4})$/,
+    monthFirst: null, abbreviated: false,
+  },
+  pt: {
+    months: ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"],
+    approximate: /^(?:cerca\s+de|aproximadamente|por\s+volta\s+de)\s+/,
+    bc: /\s+a\.?\s*c\.?$/, ad: /\s+d\.?\s*c\.?$/,
+    time: /\s+(?:as?\s+)?(?<hour>\d{1,2})(?::(?<minute>\d{2})|\s*h\s*(?<clockMinute>\d{1,2})?)$/,
+    dayFirst: /^(\d{1,2})\s+de\s+([a-z]+)\s+de\s+(\d{1,4})$/,
+    monthFirst: null, abbreviated: false,
+  },
+  tr: {
+    months: ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"],
+    approximate: /^(?:yaklasik|takriben)\s+/,
+    bc: /\s+m\.?\s*o\.?$/, ad: /\s+m\.?\s*s\.?$/,
+    time: /\s+(?:saat\s+)?(?<hour>\d{1,2}):(?<minute>\d{2})$/,
+    dayFirst: /^(\d{1,2})\s+([a-z]+)\s+(\d{1,4})$/,
+    monthFirst: null, abbreviated: false,
+  },
 };
 
 function foldLower(s: string): string {
-  return s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  return s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ı/g, "i");
 }
 
 export function dateLocale(language: string, preferences: readonly string[] = typeof navigator === "undefined" ? [] : navigator.languages): string {
   const base = language.split("-")[0];
   if (language.includes("-")) return language;
-  return preferences.find((locale) => locale.startsWith(base + "-")) ?? ({ fr: "fr-FR", en: "en-GB", es: "es-ES", de: "de-DE" }[base] ?? "en-GB");
+  return preferences.find((locale) => locale.startsWith(base + "-")) ?? ({ fr: "fr-FR", en: "en-GB", es: "es-ES", de: "de-DE", pt: "pt-BR", tr: "tr-TR" }[base] ?? "en-GB");
 }
 
 export type NumericDateOrder = "dmy" | "mdy";
@@ -228,7 +258,16 @@ export function parseNumericDate(
   const trimmed = raw.trim().replace(/[–‑]/g, "-");
   if (!trimmed) return null;
 
-  const m = /^(\d{1,2})([/-])(\d{1,2})\2(\d{4}|\d{2})(?!\d)/.exec(trimmed);
+  const partial = /^(\d{1,2})\.(\d{4})$/.exec(trimmed);
+  if (partial) {
+    const month = Number(partial[1]);
+    const year = Number(partial[2]);
+    return month >= 1 && month <= 12 && year > 0
+      ? { year, month, day: 1, precision: "month", era: null, approx: false }
+      : null;
+  }
+
+  const m = /^(\d{1,2})([/.-])(\d{1,2})\2(\d{4}|\d{2})(?!\d)/.exec(trimmed);
   if (!m) return null;
 
   const first = parseInt(m[1], 10);
@@ -331,6 +370,13 @@ export function parseNaturalDate(raw: string | undefined | null): NaturalDate | 
       working = working.slice(0, time.index).trimEnd();
     }
     if (hour !== undefined && !Number.isFinite(hour)) continue;
+    if (language === "tr" && era === null) {
+      const prefix = /^m\.?\s*([os])\.?\s+/.exec(working);
+      if (prefix) {
+        era = prefix[1] === "o" ? "BC" : "AD";
+        working = working.slice(prefix[0].length);
+      }
+    }
     if (language === "en" && era === null) {
       const adPrefix = /(?:^|\s)a\.?\s*d\.?\s+(?=\d{1,4}$)/.exec(working);
       if (adPrefix) {
@@ -341,7 +387,7 @@ export function parseNaturalDate(raw: string | undefined | null): NaturalDate | 
 
     const dayFirst = grammar.dayFirst.exec(working);
     const monthFirst = grammar.monthFirst?.exec(working);
-    const monthOnly = /^([a-z]+)\.?\s+(\d{1,4})$/.exec(working);
+    const monthOnly = /^([a-z]+)\.?\s+(?:de\s+)?(\d{1,4})$/.exec(working);
     const yearOnly = /^\d{1,4}$/.exec(working);
     const year = Number(dayFirst?.[3] ?? monthFirst?.[3] ?? monthOnly?.[2] ?? yearOnly?.[0]);
     if (!year) continue;
@@ -372,7 +418,30 @@ export function formatNaturalDate(parsed: NaturalDate | null | undefined, locale
   const { year, month, day, precision, era, approx, hour, minute } = parsed;
   const french = locale.startsWith("fr");
   const american = /^en-(?:US|PH)(?:-|$)/i.test(locale);
+  const language = locale.toLowerCase().split("-")[0];
   const displayYear = Math.abs(year);
+  if (language === "es" || language === "de" || language === "pt" || language === "tr") {
+    const monthName = GRAMMARS[language].months[month - 1];
+    if (precision !== "year" && !monthName) return null;
+    if (precision === "day" && (day < 1 || day > daysInMonth(year, month))) return null;
+    const connective = language === "es" || language === "pt" ? " de " : " ";
+    let out = precision === "year" ? String(displayYear) : `${monthName}${connective}${displayYear}`;
+    if (precision === "day") out = `${day}${language === "de" ? "." : ""}${connective}${out}`;
+    if (language === "tr") {
+      if (era === "BC" || year < 0) out = `MÖ ${out}`;
+      else if (era === "AD") out = `MS ${out}`;
+    } else {
+      const suffix = language === "de" ? [" v. Chr.", " n. Chr."] : [" a. C.", " d. C."];
+      if (era === "BC" || year < 0) out += suffix[0];
+      else if (era === "AD") out += suffix[1];
+    }
+    if (approx) out = `${{ es: "hacia", de: "um", pt: "cerca de", tr: "yaklaşık" }[language]} ${out}`;
+    if (hour !== undefined && Number.isFinite(hour)) {
+      const time = `${String(hour).padStart(2, "0")}:${String(minute ?? 0).padStart(2, "0")}`;
+      out += ` ${{ es: "a las", de: "um", pt: "às", tr: "saat" }[language]} ${time}`;
+    }
+    return out;
+  }
   const monthName = GRAMMARS[french ? "fr" : "en"].months[month - 1];
   if (precision !== "year" && !monthName) return null;
   if (precision === "day" && (day < 1 || day > 31)) return null;
@@ -430,17 +499,34 @@ export function formatDocumentDate(
 
   const french = locale.startsWith("fr");
   const american = /^en-(?:US|PH)(?:-|$)/i.test(locale);
+  const language = locale.toLowerCase().split("-")[0];
   const displayYear = Math.abs(year);
   const canShortenYear = era === null && year >= 1950 && year <= 2049;
 
   let out = String(displayYear);
   if (precision === "month") {
-    out = `${String(month).padStart(2, "0")}/${displayYear}`;
+    const separator = language === "de" || language === "tr" ? "." : "/";
+    out = `${String(month).padStart(2, "0")}${separator}${displayYear}`;
   } else if (precision === "day") {
     const dd = String(day).padStart(2, "0");
     const mm = String(month).padStart(2, "0");
     const yy = canShortenYear ? String(displayYear % 100).padStart(2, "0") : String(displayYear);
-    out = american ? `${mm}/${dd}/${yy}` : `${dd}/${mm}/${yy}`;
+    const separator = language === "de" || language === "tr" ? "." : "/";
+    out = american ? `${mm}/${dd}/${yy}` : `${dd}${separator}${mm}${separator}${yy}`;
+  }
+
+  if (["es", "de", "pt", "tr"].includes(language)) {
+    if (language === "tr") {
+      if (era === "BC" || year < 0) out = `MÖ ${out}`;
+      else if (era === "AD") out = `MS ${out}`;
+    } else {
+      const suffix = language === "de" ? [" v. Chr.", " n. Chr."] : [" a. C.", " d. C."];
+      if (era === "BC" || year < 0) out += suffix[0];
+      else if (era === "AD") out += suffix[1];
+    }
+    if (approx) out = `${{ es: "hacia", de: "um", pt: "cerca de", tr: "yaklaşık" }[language]} ${out}`;
+    if (hour !== undefined && Number.isFinite(hour)) out += ` ${String(hour).padStart(2, "0")}:${String(minute ?? 0).padStart(2, "0")}`;
+    return out;
   }
 
   if (approx) out = `${french ? "vers" : "c."} ${out}`;
