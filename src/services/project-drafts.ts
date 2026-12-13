@@ -17,6 +17,8 @@ const KNOWN_DRAFT_STEMS: readonly string[] = [
   projectCreationNames("en").draftStem,
   projectCreationNames("es").draftStem,
   projectCreationNames("de").draftStem,
+  projectCreationNames("pt-br").draftStem,
+  projectCreationNames("tr").draftStem,
 ];
 const DEFAULT_MAX_STEM_LENGTH = 80;
 type DraftTimer = number;

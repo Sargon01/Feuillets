@@ -5081,7 +5081,7 @@ class FeuilletsPlugin extends Plugin {
          duplicated — a UI-language change alone must never spawn a second
          bibliography file next to the existing one. */
       const preferredPath = normalizePath(`${outBase}/${bibliographyBasename}.md`);
-      const candidates = (["fr", "en", "es", "de"] as const)
+      const candidates = (["fr", "en", "es", "de", "pt-br", "tr"] as const)
         .map((locale) => normalizePath(`${outBase}/${projectCreationNames(locale).researchSections.bibliography}.md`));
       const path = candidates.find((candidate) =>
         this.app.vault.getAbstractFileByPath(candidate) instanceof TFile

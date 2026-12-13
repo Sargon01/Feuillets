@@ -5,6 +5,8 @@ import { en } from "../src/i18n/en.js";
 import { fr } from "../src/i18n/fr.js";
 import { es } from "../src/i18n/es.js";
 import { de } from "../src/i18n/de.js";
+import { ptBR } from "../src/i18n/pt-br.js";
+import { tr } from "../src/i18n/tr.js";
 import { detectLocale, getLocale, setLocale, translate } from "../src/i18n/index.js";
 import { projectCreationNames } from "../src/i18n/project-creation.js";
 import { createMinimalProject, ensureCanonicalProjectBase } from "../src/services/project-files.js";
@@ -16,7 +18,7 @@ test("Spanish and German dictionaries preserve all keys and interpolation parame
   const keys = Object.keys(en).sort();
   const parameters = value => [...new Set(value.match(/\{[a-zA-Z_][\w]*\}/g) || [])].sort();
   assert.deepEqual(Object.keys(fr).sort(), keys);
-  for (const dictionary of [es, de]) {
+  for (const dictionary of [es, de, ptBR, tr]) {
     assert.deepEqual(Object.keys(dictionary).sort(), keys);
     for (const key of keys) assert.deepEqual(parameters(dictionary[key]), parameters(en[key]), key);
   }
@@ -25,7 +27,7 @@ test("Spanish and German dictionaries preserve all keys and interpolation parame
 test("manual and automatic selection and English fallback", () => {
   const previous = getLocale(), previousLanguage = languageStub.value;
   try {
-    for (const locale of ["es", "de"]) {
+    for (const locale of ["es", "de", "pt-br", "tr"]) {
       setLocale(locale);
       assert.equal(getLocale(), locale);
       languageStub.value = locale + "-ES";
@@ -50,7 +52,7 @@ test("German plural forms follow each count without mutating parameters", () => 
   assert.equal(plural.s1, "s");
 });
 
-for (const locale of ["es", "de"]) {
+for (const locale of ["es", "de", "pt-br", "tr"]) {
   test(`project created in ${locale} keeps its paths after changing interface language`, async t => {
     const previous = getLocale();
     t.after(() => setLocale(previous));
@@ -71,3 +73,17 @@ for (const locale of ["es", "de"]) {
     assert.deepEqual([...files.keys()].sort(), before);
   });
 }
+
+test("Portuguese and Turkish plural parameters and regional detection", () => {
+  const previous = languageStub.value;
+  try {
+    languageStub.value = "pt-BR";
+    assert.equal(detectLocale(), "pt-br");
+    languageStub.value = "pt-PT";
+    assert.equal(detectLocale(), "en");
+    assert.ok(translate("pt-br", "searchReplace.undoSummary", { count: "2", files: "2", s1: "s", s2: "s" }).includes("substituições"));
+    assert.ok(!translate("tr", "journal.compileSuccess", { count: "2", s: "s" }).includes("{s}"));
+  } finally {
+    languageStub.value = previous;
+  }
+});

@@ -199,6 +199,8 @@ const NOTEBOOK_FOLDER_VARIANTS: readonly string[] = [
   projectCreationNames("en").notebook,
   projectCreationNames("es").notebook,
   projectCreationNames("de").notebook,
+  projectCreationNames("pt-br").notebook,
+  projectCreationNames("tr").notebook,
 ];
 
 /** Name of the Notebook rubric for the given locale (defaults to FALLBACK_LOCALE = "en")

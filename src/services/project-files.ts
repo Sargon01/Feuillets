@@ -59,7 +59,7 @@ function findExistingResearchFolder(app: App, manuscritRoot: TFolder): TFolder |
      ("Recherche" or "Research", see project-creation.ts) — a project
      created under one locale must still be found after the interface
      locale changes. */
-  for (const locale of ["fr", "en", "es", "de"] as const) {
+  for (const locale of ["fr", "en", "es", "de", "pt-br", "tr"] as const) {
     const canonical = app.vault.getAbstractFileByPath(feuilletsAuxiliaryPathFor(manuscritRoot, "research", projectCreationNames(locale)));
     if (canonical instanceof TFolder) return canonical;
   }
@@ -101,7 +101,7 @@ export async function ensureCanonicalProjectBase(
 
   for (const { key, name, variants } of FEUILLETS_RESOURCE_SUBFOLDERS) {
     const newName = resolvedNames.resourceSubfolders[key];
-    const legacyNames = [...(["fr", "en", "es", "de"] as const).map((locale) => projectCreationNames(locale).resourceSubfolders[key]), ...variants, name].filter((candidate) => candidate !== newName);
+    const legacyNames = [...(["fr", "en", "es", "de", "pt-br", "tr"] as const).map((locale) => projectCreationNames(locale).resourceSubfolders[key]), ...variants, name].filter((candidate) => candidate !== newName);
     await ensureFolder(app, resourcesSubfolderPath(app, resourcesPath, newName, ...legacyNames));
   }
 
@@ -674,7 +674,7 @@ export async function initProjectStructure(
   /* Paths stables pour les writeTemplate ci-dessous. */
   const templateSub = FEUILLETS_RESOURCE_SUBFOLDERS.find((s) => s.key === "templates")!;
   const templateNewName = names.resourceSubfolders.templates;
-  const templateLegacyNames = [...(["fr", "en", "es", "de"] as const).map((locale) => projectCreationNames(locale).resourceSubfolders.templates), ...templateSub.variants, templateSub.name].filter((candidate) => candidate !== templateNewName);
+  const templateLegacyNames = [...(["fr", "en", "es", "de", "pt-br", "tr"] as const).map((locale) => projectCreationNames(locale).resourceSubfolders.templates), ...templateSub.variants, templateSub.name].filter((candidate) => candidate !== templateNewName);
   const templateFolderPath = resourcesSubfolderPath(
     app, resPath, templateNewName, ...templateLegacyNames
   );
@@ -867,7 +867,7 @@ export async function initProjectStructure(
       normalizePath(`${frontFolderPath}/${names.titlePage}.md`),
       normalizePath(`${frontFolderPath}/${projectCreationNames("fr").titlePage}.md`),
       normalizePath(`${frontFolderPath}/${projectCreationNames("en").titlePage}.md`),
-      ...(["es", "de"] as const).map((locale) => normalizePath(`${frontFolderPath}/${projectCreationNames(locale).titlePage}.md`)),
+      ...(["es", "de", "pt-br", "tr"] as const).map((locale) => normalizePath(`${frontFolderPath}/${projectCreationNames(locale).titlePage}.md`)),
     ];
     const titlePageExists = titlePageCandidates.some((path) => app.vault.getAbstractFileByPath(path));
 

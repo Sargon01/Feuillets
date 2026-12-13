@@ -31,18 +31,20 @@ const options = {
         let contents = await readFile(args.path, "utf8");
         contents = contents.replace(/import \{ (?:fr|en|es) \} from "\.\/(?:fr|en|es)\.js";\n/g, "");
         contents = contents.replace('import { de, germanPluralParams } from "./de.js";', 'import { germanPluralParams } from "./de.js";\nimport { dictionaries } from "feuillets:compact-i18n";');
-        contents = contents.replace('const LOCALES: Record<Locale, LocaleDict> = { fr, en, es, de };', 'const LOCALES: Record<Locale, LocaleDict> = dictionaries;');
+        contents = contents.replace('import { ptBR, portuguesePluralParams } from "./pt-br.js";', 'import { portuguesePluralParams } from "./pt-br.js";');
+        contents = contents.replace('import { tr, turkishPluralParams } from "./tr.js";', 'import { turkishPluralParams } from "./tr.js";');
+        contents = contents.replace('const LOCALES: Record<Locale, LocaleDict> = { fr, en, es, de, "pt-br": ptBR, tr };', 'const LOCALES: Record<Locale, LocaleDict> = dictionaries;');
         return { contents, loader: "ts", resolveDir: new URL("./src/i18n/", import.meta.url).pathname };
       });
       build.onLoad({ filter: /.*/, namespace: "compact-i18n" }, async () => {
-        const locales = ["fr", "en", "es", "de"];
+        const locales = ["fr", "en", "es", "de", "pt-br", "tr"];
         const dictionaries = {};
         for (const locale of locales) {
           const source = await readFile(new URL(`./src/i18n/${locale}.ts`, import.meta.url), "utf8");
           const code = esbuild.transformSync(source, { loader: "ts", format: "cjs" }).code;
           const module = { exports: {} };
           runInNewContext(code, { exports: module.exports, module });
-          dictionaries[locale] = module.exports[locale];
+          dictionaries[locale] = module.exports[locale === "pt-br" ? "ptBR" : locale];
         }
         const keys = Object.keys(dictionaries.en);
         for (const locale of locales) {

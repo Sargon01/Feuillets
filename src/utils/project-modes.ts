@@ -147,7 +147,7 @@ export function researchFolderLabel(
   if (!entry) return "";
   const locale = getLocale();
   const section = RESEARCH_SECTION_KEYS[key];
-  if ((locale === "es" || locale === "de") && section) {
+  if ((locale === "es" || locale === "de" || locale === "pt-br" || locale === "tr") && section) {
     return projectCreationNames(locale).researchSections[section];
   }
   if (locale === "fr") {
@@ -181,7 +181,7 @@ export function researchFolderNames(
   const names: string[] = [];
   const section = RESEARCH_SECTION_KEYS[key];
   if (section) {
-    for (const locale of ["fr", "en", "es", "de"] as const) {
+    for (const locale of ["fr", "en", "es", "de", "pt-br", "tr"] as const) {
       const localized = projectCreationNames(locale).researchSections[section];
       if (!names.includes(localized)) names.push(localized);
     }

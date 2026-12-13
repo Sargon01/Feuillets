@@ -4,16 +4,18 @@ import { fr } from "./fr.js";
 import { en } from "./en.js";
 import { es } from "./es.js";
 import { de, germanPluralParams } from "./de.js";
+import { ptBR, portuguesePluralParams } from "./pt-br.js";
+import { tr, turkishPluralParams } from "./tr.js";
 
 /** Flat key -> text dictionary for one locale. */
 type LocaleDict = Record<string, string>;
 
 /** Supported locale codes. */
-export type Locale = "fr" | "en" | "es" | "de";
+export type Locale = "fr" | "en" | "es" | "de" | "pt-br" | "tr";
 
 /** Dictionaries per locale. */
-const LOCALES: Record<Locale, LocaleDict> = { fr, en, es, de };
-export const SUPPORTED_LOCALES: readonly Locale[] = ["fr", "en", "es", "de"];
+const LOCALES: Record<Locale, LocaleDict> = { fr, en, es, de, "pt-br": ptBR, tr };
+export const SUPPORTED_LOCALES: readonly Locale[] = ["fr", "en", "es", "de", "pt-br", "tr"];
 
 /** English is the deterministic technical fallback locale: the initial
  * in-memory locale, the fallback for an unsupported code passed to
@@ -48,7 +50,8 @@ export function detectLocale(settings?: { language?: string }): Locale {
     return forced;
   }
   try {
-    const obsidianLang = getLanguage()?.toLowerCase().split(/[-_]/)[0];
+    const rawLanguage = getLanguage()?.toLowerCase().replace(/_/g, "-");
+    const obsidianLang = rawLanguage === "pt-br" || rawLanguage?.startsWith("pt-br-") ? "pt-br" : rawLanguage?.split("-")[0];
     if (obsidianLang && isSupportedLocale(obsidianLang)) {
       return obsidianLang;
     }
@@ -71,7 +74,9 @@ export function translate(locale: Locale, key: string, params?: Record<string, s
   const dict = LOCALES[locale] || LOCALES[FALLBACK_LOCALE];
   let str = dict[key] ?? LOCALES[FALLBACK_LOCALE][key] ?? key;
   if (params) {
-    const values = locale === "de" ? germanPluralParams(key, params) : params;
+    const values = locale === "de" ? germanPluralParams(key, params)
+      : locale === "pt-br" ? portuguesePluralParams(key, params)
+      : locale === "tr" ? turkishPluralParams(key, params) : params;
     for (const name in values) {
       str = str.replace(new RegExp(`\\{${name}\\}`, "g"), values[name]);
     }

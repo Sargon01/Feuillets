@@ -3,7 +3,7 @@ import { builtinStatusDefaults, builtinLabelDefaults } from "./services/project-
 
 /** Type exhaustif pour DEFAULT_SETTINGS — source de vérité unique pour les réglages. */
 export type DefaultSettings = {
-  language: "auto" | "fr" | "en" | "es" | "de";
+  language: "auto" | "fr" | "en" | "es" | "de" | "pt-br" | "tr";
   insertFolderTitles: boolean;
   insertTitles: boolean;
   insertSceneTitles: boolean;

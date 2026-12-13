@@ -32,7 +32,7 @@ export function customTemplatesFolderPath(app: App, settings: FeuilletsSettings,
   const projectLocale = detectProjectStructureLocale(app, root, fallback);
   const names = projectCreationNames(projectLocale);
   const primary = names.resourceSubfolders.layouts;
-  const alternatives = (["fr", "en", "es", "de"] as const).map((locale) => projectCreationNames(locale).resourceSubfolders.layouts);
+  const alternatives = (["fr", "en", "es", "de", "pt-br", "tr"] as const).map((locale) => projectCreationNames(locale).resourceSubfolders.layouts);
   return resourcesSubfolderPath(app, resPath, primary, ...alternatives, "Layout");
 }
 
