@@ -13,7 +13,7 @@ type RenderGroupHeadResult = { section: HTMLElement; collapsed: boolean };
 type JournalEntry = Awaited<ReturnType<typeof getLastEntry>>;
 
 function dateLocale(): string {
-  return getLocale() === "en" ? "en-US" : "fr-FR";
+  return getLocale();
 }
 
 function weekdays(): string[] {

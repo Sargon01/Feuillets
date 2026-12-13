@@ -2,15 +2,18 @@
 import { getLanguage } from "obsidian";
 import { fr } from "./fr.js";
 import { en } from "./en.js";
+import { es } from "./es.js";
+import { de, germanPluralParams } from "./de.js";
 
 /** Flat key -> text dictionary for one locale. */
 type LocaleDict = Record<string, string>;
 
 /** Supported locale codes. */
-export type Locale = "fr" | "en";
+export type Locale = "fr" | "en" | "es" | "de";
 
 /** Dictionaries per locale. */
-const LOCALES: Record<Locale, LocaleDict> = { fr, en };
+const LOCALES: Record<Locale, LocaleDict> = { fr, en, es, de };
+export const SUPPORTED_LOCALES: readonly Locale[] = ["fr", "en", "es", "de"];
 
 /** English is the deterministic technical fallback locale: the initial
  * in-memory locale, the fallback for an unsupported code passed to
@@ -21,7 +24,7 @@ const LOCALES: Record<Locale, LocaleDict> = { fr, en };
 export const FALLBACK_LOCALE: Locale = "en";
 
 function isSupportedLocale(value: string): value is Locale {
-  return value === "fr" || value === "en";
+  return SUPPORTED_LOCALES.some((locale) => locale === value);
 }
 
 let currentLocale: Locale = FALLBACK_LOCALE;
@@ -45,7 +48,7 @@ export function detectLocale(settings?: { language?: string }): Locale {
     return forced;
   }
   try {
-    const obsidianLang = getLanguage();
+    const obsidianLang = getLanguage()?.toLowerCase().split(/[-_]/)[0];
     if (obsidianLang && isSupportedLocale(obsidianLang)) {
       return obsidianLang;
     }
@@ -68,8 +71,9 @@ export function translate(locale: Locale, key: string, params?: Record<string, s
   const dict = LOCALES[locale] || LOCALES[FALLBACK_LOCALE];
   let str = dict[key] ?? LOCALES[FALLBACK_LOCALE][key] ?? key;
   if (params) {
-    for (const name in params) {
-      str = str.replace(new RegExp(`\\{${name}\\}`, "g"), params[name]);
+    const values = locale === "de" ? germanPluralParams(key, params) : params;
+    for (const name in values) {
+      str = str.replace(new RegExp(`\\{${name}\\}`, "g"), values[name]);
     }
   }
   return str;

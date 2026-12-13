@@ -521,6 +521,8 @@ export class FeuilletsSettingTab extends PluginSettingTab {
           .addOption("auto", t("settings.language.auto"))
           .addOption("fr", t("settings.language.fr"))
           .addOption("en", t("settings.language.en"))
+          .addOption("es", "Español")
+          .addOption("de", "Deutsch")
           .setValue(S.language || "auto")
           .onChange(async (v) => {
             S.language = v as DefaultSettings["language"];

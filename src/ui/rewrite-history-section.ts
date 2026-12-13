@@ -10,7 +10,7 @@ import { rewriteHistoryGroups, type RewriteHistoryGroup } from "./rewrite-histor
 
 export type HistorySectionHost = ComparisonPlugin & { rewriteHistory?: RewriteHistoryController; saveSettings(): Promise<void> };
 type SectionHead = (container: HTMLElement) => { section: HTMLElement; collapsed: boolean };
-const locale = (): string => getLocale() === "fr" ? "fr-FR" : "en-US";
+const locale = (): string => getLocale();
 const date = (time: number): string => new Date(time).toLocaleString(locale());
 function period(start: number, end: number): string {
   const from = new Date(start);

@@ -46,11 +46,11 @@ export async function getResearchTemplate(
   legacyDefaultNameOrFallback?: string,
   explicitFallback?: Locale
 ): Promise<string> {
-  const isLegacyThreeArg = typeof legacyDefaultNameOrFallback === "string" && !["fr", "en"].includes(legacyDefaultNameOrFallback);
+  const isLegacyThreeArg = typeof legacyDefaultNameOrFallback === "string" && !["fr", "en", "es", "de"].includes(legacyDefaultNameOrFallback);
   const sectionKey = typeof sectionKeyOrLegacy === "string" ? sectionKeyOrLegacy : defaultNameOrSectionKey;
   const defaultName = typeof sectionKeyOrLegacy === "string" ? defaultNameOrSectionKey : (isLegacyThreeArg ? legacyDefaultNameOrFallback : "");
   const fallbackLocale = typeof sectionKeyOrLegacy === "string"
-    ? (legacyDefaultNameOrFallback === "fr" || legacyDefaultNameOrFallback === "en" ? legacyDefaultNameOrFallback : undefined)
+    ? (legacyDefaultNameOrFallback === "fr" || legacyDefaultNameOrFallback === "en" || legacyDefaultNameOrFallback === "es" || legacyDefaultNameOrFallback === "de" ? legacyDefaultNameOrFallback : undefined)
     : explicitFallback;
   const root = getProjectFolder(app, settings);
   if (root) {
@@ -60,13 +60,12 @@ export async function getResearchTemplate(
       const projectLocale = detectProjectStructureLocale(app, root, fallback);
       const names = projectCreationNames(projectLocale);
       const primary = names.resourceSubfolders.templates;
-      const altLocale: Locale = projectLocale === "fr" ? "en" : "fr";
-      const alt = projectCreationNames(altLocale).resourceSubfolders.templates;
+      const alternatives = (["fr", "en", "es", "de"] as const).map((locale) => projectCreationNames(locale).resourceSubfolders.templates);
       const templatesPath = resourcesSubfolderPath(
         app,
         resPath,
         primary,
-        alt,
+        ...alternatives,
         "Template"
       );
 

@@ -298,7 +298,7 @@ function truncateForSummary(text: string, maxLen = 70): string {
 function formatTraceDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString(getLocale() === "en" ? "en-US" : "fr-FR");
+  return date.toLocaleString(getLocale());
 }
 
 const PREVIEW_SNIPPET_RADIUS = 60;
@@ -1055,7 +1055,7 @@ export class DocxReviewView extends BaseFeuilletsView {
         name.createSpan().setText(f.name);
         name
           .createSpan({ cls: "feuillets-docx-review-file-date" })
-          .setText(new Date(f.stat.mtime).toLocaleString(getLocale() === "en" ? "en-US" : "fr-FR"));
+          .setText(new Date(f.stat.mtime).toLocaleString(getLocale()));
         row.addEventListener("click", () => {
           void (async () => {
             const buf = await this.app.vault.readBinary(f);

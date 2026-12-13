@@ -197,6 +197,8 @@ export async function migrateLegacyResearchEntries(
 const NOTEBOOK_FOLDER_VARIANTS: readonly string[] = [
   projectCreationNames("fr").notebook,
   projectCreationNames("en").notebook,
+  projectCreationNames("es").notebook,
+  projectCreationNames("de").notebook,
 ];
 
 /** Name of the Notebook rubric for the given locale (defaults to FALLBACK_LOCALE = "en")

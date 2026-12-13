@@ -1,5 +1,5 @@
 import { getLocale, translate, type Locale } from "../i18n/index.js";
-import type { ProjectCreationNames } from "../i18n/project-creation.js";
+import { projectCreationNames, type ProjectCreationNames } from "../i18n/project-creation.js";
 
 export type ProjectType = "fiction" | "nonfiction" | "free";
 
@@ -134,13 +134,23 @@ const RESEARCH_FOLDER_VARIANTS: Record<string, string[]> = {
  * LEGACY_RESEARCH_LABELS (source de traduction unique, jamais une seconde
  * liste codée en dur), sinon le libellé anglais actuel. En anglais, le
  * libellé actuel est conservé tel quel. */
+const RESEARCH_SECTION_KEYS: Record<string, keyof ProjectCreationNames["researchSections"]> = {
+  bibliographie: "bibliography", glossaire: "glossary", evenements: "events",
+  personnages: "characters", lieux: "places", codex: "lore", notes: "notes", sources: "sources",
+};
+
 export function researchFolderLabel(
   researchFolders: Readonly<Record<string, { label: string }>>,
   key: string
 ): string {
   const entry = researchFolders[key];
   if (!entry) return "";
-  if (getLocale() === "fr") {
+  const locale = getLocale();
+  const section = RESEARCH_SECTION_KEYS[key];
+  if ((locale === "es" || locale === "de") && section) {
+    return projectCreationNames(locale).researchSections[section];
+  }
+  if (locale === "fr") {
     const legacy = LEGACY_RESEARCH_LABELS[key as keyof typeof LEGACY_RESEARCH_LABELS];
     if (legacy) return legacy;
   }
@@ -169,6 +179,13 @@ export function researchFolderNames(
   const legacy = LEGACY_RESEARCH_LABELS[key as keyof typeof LEGACY_RESEARCH_LABELS];
   const variants = RESEARCH_FOLDER_VARIANTS[key] || [];
   const names: string[] = [];
+  const section = RESEARCH_SECTION_KEYS[key];
+  if (section) {
+    for (const locale of ["fr", "en", "es", "de"] as const) {
+      const localized = projectCreationNames(locale).researchSections[section];
+      if (!names.includes(localized)) names.push(localized);
+    }
+  }
 
   if (canonical) names.push(canonical);
   if (entry.label && !names.includes(entry.label)) names.push(entry.label);

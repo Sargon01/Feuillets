@@ -3,7 +3,7 @@ import type { App } from "obsidian";
 import { fmOf } from "./frontmatter.js";
 import { naturalCompare } from "../utils/core.js";
 import { projectCreationNames, type ProjectCreationNames } from "../i18n/project-creation.js";
-import { FALLBACK_LOCALE, type Locale } from "../i18n/index.js";
+import { FALLBACK_LOCALE, SUPPORTED_LOCALES, type Locale } from "../i18n/index.js";
 
 type ProjectNode = TFile | TFolder;
 
@@ -14,18 +14,13 @@ type ProjectNode = TFile | TFolder;
 export function candidateLocalesForProject(
   root: TFolder | null | undefined,
   fallbackLocale?: Locale
-): [Locale, Locale] {
+): Locale[] {
   const fallback = fallbackLocale ?? FALLBACK_LOCALE;
-  if (root) {
-    const nameLower = root.name.toLowerCase();
-    if (nameLower === projectCreationNames("en").manuscript.toLowerCase()) {
-      return ["en", "fr"];
-    }
-    if (nameLower === projectCreationNames("fr").manuscript.toLowerCase()) {
-      return ["fr", "en"];
-    }
-  }
-  return fallback === "fr" ? ["fr", "en"] : ["en", "fr"];
+  const matching = root && SUPPORTED_LOCALES.filter(
+    (locale) => projectCreationNames(locale).manuscript.toLowerCase() === root.name.toLowerCase()
+  );
+  const first = matching && matching.length === 1 ? matching[0] : fallback;
+  return [first, ...SUPPORTED_LOCALES.filter((locale) => locale !== first)];
 }
 
 export function getProjectFolder(app: App, settings: FeuilletsSettings | null | undefined): TFolder | null {
@@ -69,8 +64,7 @@ export const FEUILLETS_AUXILIARY_FOLDERS = {
  * what to create (see createMinimalProject, services/project-files.ts,
  * which captures the active locale's name once per operation). */
 const KNOWN_MANUSCRIPT_FOLDER_NAMES: readonly string[] = [
-  projectCreationNames("fr").manuscript,
-  projectCreationNames("en").manuscript,
+  ...SUPPORTED_LOCALES.map((locale) => projectCreationNames(locale).manuscript),
 ];
 
 export function isStructuredManuscriptRoot(root: TFolder | null | undefined): boolean {
@@ -354,6 +348,13 @@ export function detectProjectStructureLocale(
   const namesEn = projectCreationNames("en");
   const namesFr = projectCreationNames("fr");
 
+  // Recognize an unambiguous translated manuscript root before older heuristics.
+  for (const folder of [root, ...(root.children ?? []).filter((child): child is TFolder => child instanceof TFolder)]) {
+    const matches = SUPPORTED_LOCALES.filter((locale) => projectCreationNames(locale).manuscript.toLowerCase() === folder.name.toLowerCase());
+    if (matches.length === 1) return matches[0];
+    if (matches.includes(fallbackLocale)) return fallbackLocale;
+  }
+
   // 1. Direct manuscript root name
   if (root.name.toLowerCase() === namesEn.manuscript.toLowerCase()) return "en";
   if (root.name.toLowerCase() === namesFr.manuscript.toLowerCase()) return "fr";
@@ -372,6 +373,16 @@ export function detectProjectStructureLocale(
     const af = app.vault.getAbstractFileByPath(normalizePath(path));
     return af instanceof TFolder;
   };
+
+  // Distinct names in new-language projects identify their structure even
+  // when the project is an adopted folder with no manuscript root.
+  const auxiliaryRoot = feuilletsAuxiliaryRootPath(root);
+  for (const kind of ["research", "resources", "output"] as const) {
+    const present = SUPPORTED_LOCALES.filter((candidate) =>
+      checkFolderExists(`${auxiliaryRoot}/${projectCreationNames(candidate).auxiliary[kind]}`)
+    );
+    if (present.length === 1) return present[0];
+  }
 
   // 3. Canonical auxiliary folders under _Feuillets
   const auxRoot = feuilletsAuxiliaryRootPath(root);
@@ -528,13 +539,12 @@ export function internalResourcesFolderPath(app: App, root: TFolder, fallbackLoc
   const names = projectCreationNames(locale);
   const resPath = resourcesFolderPath(app, root, locale);
   const primaryName = names.resourceSubfolders.assets;
-  const altLocale: Locale = locale === "fr" ? "en" : "fr";
-  const altName = projectCreationNames(altLocale).resourceSubfolders.assets;
+  const altNames = SUPPORTED_LOCALES.map((candidate) => projectCreationNames(candidate).resourceSubfolders.assets);
   return resourcesSubfolderPath(
     app,
     resPath,
     primaryName,
-    altName,
+    ...altNames,
     "Assets",
     "Visuels",
   );
@@ -550,8 +560,9 @@ export function imagesFolderPath(app: App, root: TFolder, fallbackLocale?: Local
   const locale = detectProjectStructureLocale(app, root, fallback);
   const resPath = resourcesFolderPath(app, root, locale);
   const sub = FEUILLETS_RESOURCE_SUBFOLDERS.find((s) => s.key === "images");
-  const name = sub?.name ?? FEUILLETS_RESOURCE_FOLDERS.images;
-  return resourcesSubfolderPath(app, resPath, name, ...(sub?.variants ?? []));
+  const name = projectCreationNames(locale).resourceSubfolders.images;
+  const alternatives = SUPPORTED_LOCALES.map((candidate) => projectCreationNames(candidate).resourceSubfolders.images);
+  return resourcesSubfolderPath(app, resPath, name, ...alternatives, ...(sub?.variants ?? []));
 }
 
 export function depthOf(

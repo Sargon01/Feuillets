@@ -53,7 +53,7 @@ test("every projectCreation.* key introduced by this batch exists in both dictio
 test("setLocale falls back to English for an unrecognized locale code", () => {
   const previous = getLocale();
   try {
-    setLocale("es");
+    setLocale("it");
     assert.equal(getLocale(), "en");
   } finally {
     setLocale(previous);
@@ -77,7 +77,7 @@ test("setLocale keeps explicit \"fr\" and explicit \"en\" unchanged", () => {
 test("detectLocale falls back to English when Obsidian's language is unsupported", () => {
   const previousLanguage = languageStub.value;
   try {
-    languageStub.value = "es";
+    languageStub.value = "it";
     assert.equal(detectLocale(), "en");
     assert.equal(detectLocale({}), "en");
     assert.equal(detectLocale({ language: "auto" }), "en");

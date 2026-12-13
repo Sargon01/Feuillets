@@ -15,6 +15,8 @@ import { projectCreationNames, type ProjectCreationNames } from "../i18n/project
 const KNOWN_DRAFT_STEMS: readonly string[] = [
   projectCreationNames("fr").draftStem,
   projectCreationNames("en").draftStem,
+  projectCreationNames("es").draftStem,
+  projectCreationNames("de").draftStem,
 ];
 const DEFAULT_MAX_STEM_LENGTH = 80;
 type DraftTimer = number;

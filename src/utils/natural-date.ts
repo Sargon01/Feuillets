@@ -43,6 +43,8 @@ export interface NaturalDate {
   minute?: number;
 }
 
+// Natural-language parsing and formatting currently support French and English.
+// Spanish and German interface locales retain the English natural-date format.
 const GRAMMARS = {
   fr: {
     months: ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"],
@@ -73,7 +75,7 @@ function foldLower(s: string): string {
 export function dateLocale(language: string, preferences: readonly string[] = typeof navigator === "undefined" ? [] : navigator.languages): string {
   const base = language.split("-")[0];
   if (language.includes("-")) return language;
-  return preferences.find((locale) => locale.startsWith(base + "-")) ?? (base === "fr" ? "fr-FR" : "en-GB");
+  return preferences.find((locale) => locale.startsWith(base + "-")) ?? ({ fr: "fr-FR", en: "en-GB", es: "es-ES", de: "de-DE" }[base] ?? "en-GB");
 }
 
 export type NumericDateOrder = "dmy" | "mdy";

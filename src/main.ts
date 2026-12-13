@@ -5080,11 +5080,12 @@ class FeuilletsPlugin extends Plugin {
          this exact output location, is reused in place rather than
          duplicated — a UI-language change alone must never spawn a second
          bibliography file next to the existing one. */
-      const otherBasename = projectCreationNames(projectLocale === "fr" ? "en" : "fr").researchSections.bibliography;
       const preferredPath = normalizePath(`${outBase}/${bibliographyBasename}.md`);
-      const legacyPath = normalizePath(`${outBase}/${otherBasename}.md`);
-      const legacyExisting = this.app.vault.getAbstractFileByPath(legacyPath);
-      const path = legacyExisting instanceof TFile ? legacyPath : preferredPath;
+      const candidates = (["fr", "en", "es", "de"] as const)
+        .map((locale) => normalizePath(`${outBase}/${projectCreationNames(locale).researchSections.bibliography}.md`));
+      const path = candidates.find((candidate) =>
+        this.app.vault.getAbstractFileByPath(candidate) instanceof TFile
+      ) ?? preferredPath;
       const existing = this.app.vault.getAbstractFileByPath(path);
       if (existing instanceof TFile) await this.app.vault.modify(existing, content);
       else await this.app.vault.create(path, content);

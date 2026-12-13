@@ -32,9 +32,8 @@ export function customTemplatesFolderPath(app: App, settings: FeuilletsSettings,
   const projectLocale = detectProjectStructureLocale(app, root, fallback);
   const names = projectCreationNames(projectLocale);
   const primary = names.resourceSubfolders.layouts;
-  const altLocale: Locale = projectLocale === "fr" ? "en" : "fr";
-  const alt = projectCreationNames(altLocale).resourceSubfolders.layouts;
-  return resourcesSubfolderPath(app, resPath, primary, alt, "Layout");
+  const alternatives = (["fr", "en", "es", "de"] as const).map((locale) => projectCreationNames(locale).resourceSubfolders.layouts);
+  return resourcesSubfolderPath(app, resPath, primary, ...alternatives, "Layout");
 }
 
 /** Le dossier s'il existe déjà dans le coffre — jamais créé ici.

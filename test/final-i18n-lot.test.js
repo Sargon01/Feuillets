@@ -223,10 +223,10 @@ test("final i18n lot: English fallback for unsupported locales and missing keys"
   const initial = getLocale();
   const oldStub = languageStub.value;
   try {
-    setLocale("es");
+    setLocale("it");
     assert.equal(getLocale(), FALLBACK_LOCALE, "Unsupported locale code falls back to English");
 
-    languageStub.value = "de";
+    languageStub.value = "it";
     assert.equal(
       detectLocale({ language: "unsupported_code" }),
       FALLBACK_LOCALE,
