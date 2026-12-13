@@ -523,7 +523,7 @@ export class FeuilletsSettingTab extends PluginSettingTab {
           .addOption("en", t("settings.language.en"))
           .addOption("es", "Español")
           .addOption("de", "Deutsch")
-          .addOption("pt-br", "Português (Brasil)")
+          .addOption("pt-br", "Português brasileiro")
           .addOption("tr", "Türkçe")
           .setValue(S.language || "auto")
           .onChange(async (v) => {
