@@ -67,7 +67,6 @@ Avant chaque release majeure :
 - Les références croisées internes restent distinctes des citations bibliographiques CSL et des wikiliens de navigation.
 - Les notes de version et rapports de validation datés sont des archives. Les guides actuels priment pour décrire l’interface.
 
-Voir [la traçabilité de l’audit 3.7](validation/documentation-3.7-audit.md).
 
 ## Organisation 4.1.0
 

@@ -92,7 +92,7 @@ Markdown, PDF, DOCX, ODT, EPUB and Pandoc ZIP use composition values at export t
 
 Markdown and the Pandoc ZIP manuscript preserve citekeys. Native formats use the configured CSL rendering. The ZIP bundles the required bibliographies, styles and resources without running Pandoc. An unresolved CSL citation preserves its existing notation.
 
-DOCX and ODT retain native table structures. ODT embeds resolved local PNG, JPEG, GIF and SVG images, with captions and page-appropriate dimensions. Missing or unsupported images are reported rather than replaced by invented resources. The [editor/export completion report](validation/cross-reference-export-finish.md) records the verification scope and reader-specific limits.
+DOCX and ODT retain native table structures. ODT embeds resolved local PNG, JPEG, GIF and SVG images, with captions and page-appropriate dimensions. Missing or unsupported images are reported rather than replaced by invented resources.
 
 ## If a reference stops updating
 

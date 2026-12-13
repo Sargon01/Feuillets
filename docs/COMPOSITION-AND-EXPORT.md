@@ -214,7 +214,7 @@ Portable images use `![Caption](path)`; resources from several chapters resolve 
 - **EPUB** is reflowable: page breaks and metrics depend on the reader.
 - **PDF** follows desktop paginated rendering and system printing; an equivalent mobile export is not provided.
 
-Exported references are text, not recalculating Word fields. Tables and media do not guarantee identical layouts across Word, LibreOffice, Pages and ebook readers. Check the document in its destination application. Historical [validation reports](validation/cross-reference-export-finish.md) identify what was actually tested.
+Exported references are text, not recalculating Word fields. Tables and media do not guarantee identical layouts across Word, LibreOffice, Pages and ebook readers. Check the document in its destination application.
 
 ## Template imports and Edition stability
 

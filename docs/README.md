@@ -99,7 +99,6 @@ Les guides ci-dessus décrivent le comportement actuel. Les documents suivants g
 - [Version 3.0.2](VERSION-3.0.2.md) · [English](RELEASE-3.0.2.md)
 - [Version 3.0.0](VERSION-3.0.0.md) · [English](RELEASE-3.0.0.md)
 - [Validation DOCX](DOCX-REVIEW-VALIDATION.md)
-- [Validation des références croisées : composition](validation/cross-reference-composition.md), [audit](validation/cross-reference-final-audit.md), [éditeurs et exports](validation/cross-reference-export-finish.md)
 
 ## Maintenance / Maintainers
 
@@ -107,6 +106,5 @@ Les guides ci-dessus décrivent le comportement actuel. Les documents suivants g
 - [Sécurité et ressources externes](SECURITY_AND_EXTERNAL_RESOURCES.md)
 - [Note de maintenance documentaire](NOTE-DE-MAINTENANCE.md)
 - [Plan des captures](PLAN-CAPTURES.md)
-- [Audit documentaire 3.7](validation/documentation-3.7-audit.md)
 - [Intégration CSL et contrôles](CSL-INTEGRATION.md)
 - [Security](../SECURITY.md) · [Privacy](../PRIVACY.md) · [Contributing](../CONTRIBUTING.md)

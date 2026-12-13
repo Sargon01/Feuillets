@@ -248,7 +248,7 @@ Les images portables utilisent `![Légende](chemin)` ; les ressources de plusieu
 - **EPUB** est reflowable : ses sauts et métriques dépendent de la liseuse.
 - **PDF** suit le rendu paginé desktop et l’impression système ; il ne s’agit pas d’un export mobile équivalent.
 
-Les renvois exportés sont du texte, pas des champs recalculables Word. Les tableaux et médias ne garantissent pas une identité de mise en page entre Word, LibreOffice, Pages et une liseuse. Vérifiez le document dans l’application de destination. Les anciens [rapports de validation](validation/cross-reference-export-finish.md) précisent ce qui a effectivement été testé.
+Les renvois exportés sont du texte, pas des champs recalculables Word. Les tableaux et médias ne garantissent pas une identité de mise en page entre Word, LibreOffice, Pages et une liseuse. Vérifiez le document dans l’application de destination.
 
 ## Imports de gabarits et stabilisation d’Édition
 
