@@ -1,6 +1,6 @@
 import { type App, TFile, TFolder } from "obsidian";
 import { folderPathToWorkspaceScope, resolveDeclaredWorkspaceRoot } from "./folder-workspaces.js";
-import { resolveResearchDocumentContext } from "./research-document-context.js";
+import { resolveResearchDocumentContext, researchOwnerFilter } from "./research-document-context.js";
 import { resolveCitationCandidates } from "./citation-candidates.js";
 import { resolveBibliographySourceInResearchRoot } from "./bibliography-generator.js";
 import { resolveBibliographyMetadataFromFrontmatter } from "./source-bibliography-resolver.js";
@@ -131,7 +131,19 @@ export function referenceSourceRecords(
   frontmatterOf: (file: TFile) => Record<string, unknown>,
 ): ReferenceSearchRecord[] {
   const folders = referenceSourceFolders(app, settings, context);
-  return resolveCitationCandidates(folders, frontmatterOf).flatMap((candidate) => {
+  const excluded = new Set<string>();
+  if (context.mode === "workspace") {
+    const included = new Set<string>();
+    const ownerInScope = researchOwnerFilter(context);
+    const links = settings.projectMeta?.[context.projectRoot.path]?.researchFolderLinks ?? {};
+    for (const [path, destination] of Object.entries(links)) {
+      const owner = app.vault.getAbstractFileByPath(path);
+      if (!(owner instanceof TFile) && !(owner instanceof TFolder)) continue;
+      (ownerInScope(path, owner instanceof TFile) ? included : excluded).add(destination);
+    }
+    for (const path of included) excluded.delete(path);
+  }
+  return resolveCitationCandidates(folders, frontmatterOf, excluded).flatMap((candidate) => {
     if (candidate.kind !== "source-sheet") return [];
     const file = candidate.sourceFile;
     const metadata = resolveBibliographyMetadataFromFrontmatter(frontmatterOf(file));

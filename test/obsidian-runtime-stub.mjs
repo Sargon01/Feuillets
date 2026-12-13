@@ -442,6 +442,10 @@ export class Menu {
     this.items = [];
     this.hideCallbacks = [];
   }
+  setUseNativeMenu(value) {
+    this.useNativeMenu = value;
+    return this;
+  }
   addItem(cb) {
     const item = {
       title: "",
@@ -598,10 +602,17 @@ export function getFrontMatterInfo(content) {
 
 export function parseYaml(text) {
   const result = {};
+  let listKey;
   for (const line of text.split(/\r?\n/)) {
+    const item = line.match(/^\s+-\s+("(?:[^"\\]|\\.)*")\s*$/);
+    if (item && listKey) {
+      (result[listKey] ??= []).push(JSON.parse(item[1]));
+      continue;
+    }
     const match = line.match(/^([^:#]+):\s*(.*?)\s*$/);
     if (!match) continue;
     const value = match[2];
+    listKey = value === "" ? match[1].trim() : undefined;
     result[match[1].trim()] = value === "true" ? true : value === "false" ? false : value === "null" || value === "" ? null : value;
   }
   return result;

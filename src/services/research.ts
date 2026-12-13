@@ -14,6 +14,28 @@ import { FALLBACK_LOCALE, type Locale } from "../i18n/index.js";
 import { projectCreationNames } from "../i18n/project-creation.js";
 import { DEFAULT_SETTINGS } from "../default-settings.js";
 
+import { isResearchFolderKey, RESEARCH_SECTION_CATALOGUE_KEYS, researchFolderNames } from "../utils/project-modes.js";
+
+export function researchCategoryFolder(
+  app: App, base: string, folders: Record<string, { label: string }>, key: string,
+): TFolder | null {
+  for (const name of researchFolderNames(folders, key)) {
+    const folder = app.vault.getAbstractFileByPath(normalizePath(`${base}/${name}`));
+    if (folder instanceof TFolder) return folder;
+  }
+  return null;
+}
+
+export function researchCategoryPath(
+  app: App, project: TFolder | null, base: string, folders: Record<string, { label: string }>, key: string, locale: Locale,
+): string {
+  const existing = researchCategoryFolder(app, base, folders, key);
+  if (existing) return existing.path;
+  const names = projectCreationNames(project ? detectProjectStructureLocale(app, project, locale) : locale);
+  const section = isResearchFolderKey(key) ? RESEARCH_SECTION_CATALOGUE_KEYS[key] : undefined;
+  return normalizePath(`${base}/${section ? names.researchSections[section] : researchFolderNames(folders, key)[0]}`);
+}
+
 const UNDERSCORED_RESEARCH_ROOT_NAMES = ["_Recherche", "_Research"] as const;
 const CHRONO_FOLDER_NAMES = ["Événements", "Chronologie", "Events", "Timeline", "Chronology", "_Chronologie"] as const;
 
@@ -515,14 +537,18 @@ export function isExcalidrawMarkdownFile(file: unknown): file is TFile {
  * `pencil` (jamais `pencil-ruler`, absent des icônes Obsidian sûres) pour
  * un dessin Excalidraw. */
 export function researchFileIcon(file: TFile): string {
-  const ext = file.extension.toLowerCase();
+  const extension = file.extension;
+  return isExcalidrawMarkdownFile(file) ? "pencil" : researchFileExtensionIcon(extension);
+}
+
+export function researchFileExtensionIcon(extension: string): string {
+  const ext = extension.toLowerCase();
   if (RESEARCH_IMAGE_EXTS.has(ext)) return "image";
   if (["xls", "xlsx", "ods", "csv", "tsv"].includes(ext)) return "table-2";
   if (["ppt", "pptx", "odp"].includes(ext)) return "presentation";
   if (ext === "epub") return "book-open";
   if (ext === "canvas") return "layout-dashboard";
   if (ext === "base") return "database";
-  if (isExcalidrawMarkdownFile(file)) return "pencil";
   return "file-text";
 }
 
@@ -535,7 +561,11 @@ export function researchFileIcon(file: TFile): string {
  * n'appartient pas à RESEARCH_DOCUMENT_EXTS. */
 export function researchFileTypeLabel(file: unknown): string | null {
   if (!(file instanceof TFile)) return null;
-  const ext = file.extension.toLowerCase();
+  return researchExtensionLabel(file.extension);
+}
+
+export function researchExtensionLabel(extension: string): string | null {
+  const ext = extension.toLowerCase();
   return RESEARCH_DOCUMENT_EXTS.has(ext) ? ext.toUpperCase() : null;
 }
 

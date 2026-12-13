@@ -1,3 +1,4 @@
+import { ExternalResearchPanel } from "./external-research-panel.js";
 import { sheetProgressState } from "../services/sheet-filters.js";
 import { VIEW_SCRIVENINGS } from "../constants.js";
 import { workspaceTolerance, workspaceWordGoalDefault } from "../services/folder-workspaces.js";
@@ -23,7 +24,7 @@ import {
   researchFileIcon,
   researchFileLinkMarkdown,
   researchFileTypeLabel,
-  researchFolderPath,
+  researchFolderPath, researchCategoryFolder, researchCategoryPath,
 } from "../services/research.js";
 import {
   createResearchBase,
@@ -33,8 +34,7 @@ import {
 } from "../services/research-create.js";
 import { importFilesIntoResearchFolder, researchImportAccept } from "../services/research-import.js";
 import { applyResearchOrder, reorderResearchKeys, RESEARCH_ORDER_DRAG_MIME } from "../services/research-order.js";
-import { resourcesFolderPath, resourcesSubfolderPath, detectProjectStructureLocale } from "../services/folder-structure.js";
-import { projectCreationNames } from "../i18n/project-creation.js";
+import { projectDisplayName, resourcesFolderPath, resourcesSubfolderPath } from "../services/folder-structure.js";
 import { addOpenWithPreviewItem, openScopeWithPreviewBesideLeaf } from "./preview-view.js";
 import { openScopeInContinu, openScopeInContinuOnLeaf } from "./scrivenings-view.js";
 import { copyScopeContents } from "../services/scrivenings-clipboard-source.js";
@@ -44,8 +44,6 @@ import {
   researchFolderLabel,
   researchFolderNames,
   researchFolderNewName,
-  RESEARCH_SECTION_CATALOGUE_KEYS,
-  isResearchFolderKey,
 } from "../utils/project-modes.js";
 import { FolderSuggest } from "../ui/folder-suggest.js";
 import { workspaceLabels, workspaceStatuses } from "../services/folder-workspaces.js";
@@ -71,7 +69,7 @@ import {
   type FootnoteFileEntry,
   type FootnoteFolderNode,
 } from "../services/research-footnotes-overview.js";
-import type { ResearchDocumentContext, ResearchDocumentScopeMode } from "../services/research-document-context.js";
+import { researchOwnerFilter, researchPathContains, type ResearchDocumentContext, type ResearchDocumentScopeMode } from "../services/research-document-context.js";
 import { CITABLE_ATTACHMENT_EXTENSIONS } from "../services/citation-candidates.js";
 import { isGenuineSourcesFolder } from "../services/workspace-research-context.js";
 export { remapResearchFolderLinks } from "../carnet/core/path-reference-maintenance.js";
@@ -106,6 +104,15 @@ export type ResearchOrderContext = {
   siblingKeys: string[];
 };
 
+export function researchGroupCollapseKey(
+  group: "primary" | "linked",
+  projectPath: string,
+  workspacePath: string,
+  scopeMode: ResearchDocumentScopeMode,
+): string {
+  return `research-group:${group}:${JSON.stringify([projectPath, workspacePath, scopeMode])}`;
+}
+
 export type ResearchRenderOptions = {
   scopeMode?: ResearchScopeMode;
   workspaceActive?: boolean;
@@ -117,6 +124,8 @@ export type ResearchRenderOptions = {
     folder: TFolder;
     binderNodes: TAbstractFile[];
   }[];
+  activeResearchFile?: TFile | null;
+  onExternalReady?: () => void;
   documentContext: ResearchDocumentContext;
   activeSubTab?: ResearchSubTab;
   onSubTabChange?: (tab: ResearchSubTab) => void;
@@ -397,6 +406,16 @@ export abstract class BaseFeuilletsView extends ItemView {
   _searchCache?: Map<string, { mtime: number; text: string }>;
   _selectedTextFile?: string;
   researchFilterActive?: boolean;
+  private externalPanel?: ExternalResearchPanel;
+  private hiddenResearchFolders = new Set<string>();
+  private researchLinkOwners = new Map<string, TAbstractFile[]>();
+
+  private externalResearchPanel(): ExternalResearchPanel | undefined {
+    const service = this.plugin.getExternalResearch?.();
+    if (!service) return undefined;
+    return this.externalPanel ??= new ExternalResearchPanel(this.plugin, service);
+  }
+
   private referenceSearchQuery = "";
   private referenceSearchContext?: string;
   private referenceSettingsOpener?: () => void;
@@ -527,7 +546,9 @@ export abstract class BaseFeuilletsView extends ItemView {
         new Notice(t("binder.research.invalidName"));
         return;
       }
-      const folder = await this.ensureResearchCategoryFolder(targetBasePath, rf, "sources");
+      const base = this.app.vault.getAbstractFileByPath(targetBasePath);
+      const folder = base instanceof TFolder && researchFolderNames(rf, "sources").includes(base.name)
+        ? base : await this.ensureResearchCategoryFolder(targetBasePath, rf, "sources");
       const template = await getResearchTemplate(this.app, this.plugin.settings, "sources", defaultName, opLocale);
       await this.createResearchFileInFolder(folder, defaultName, template, cleanName);
     }).open();
@@ -1056,14 +1077,7 @@ export abstract class BaseFeuilletsView extends ItemView {
     researchFolders: Record<string, { label: string }>,
     key: string
   ): TFolder | null {
-    const names = researchFolderNames(researchFolders, key);
-    for (const name of names) {
-      const existing = this.app.vault.getAbstractFileByPath(
-        normalizePath(`${baseResearch}/${name}`)
-      );
-      if (existing instanceof TFolder) return existing;
-    }
-    return null;
+    return researchCategoryFolder(this.app, baseResearch, researchFolders, key);
   }
 
   /** Writing variant: guarantees a category's folder (explicit creation
@@ -1075,15 +1089,8 @@ export abstract class BaseFeuilletsView extends ItemView {
     researchFolders: Record<string, { label: string }>,
     key: string
   ): Promise<TFolder> {
-    const existing = this.findResearchCategoryFolder(baseResearch, researchFolders, key);
-    if (existing) return existing;
-    const fallbackLocale = getLocale();
-    const root = this.plugin.getProjectFolder();
-    const locale = root ? detectProjectStructureLocale(this.app, root, fallbackLocale) : fallbackLocale;
-    const names = projectCreationNames(locale);
-    const catalogueKey = isResearchFolderKey(key) ? RESEARCH_SECTION_CATALOGUE_KEYS[key] : undefined;
-    const folderName = catalogueKey ? names.researchSections[catalogueKey] : researchFolderNames(researchFolders, key)[0];
-    return asFolder(await this.plugin.ensureFolder(`${baseResearch}/${folderName}`));
+    const path = researchCategoryPath(this.app, this.plugin.getProjectFolder(), baseResearch, researchFolders, key, getLocale());
+    return asFolder(await this.plugin.ensureFolder(path));
   }
 
   async renderResearchBody(
@@ -1139,15 +1146,18 @@ export abstract class BaseFeuilletsView extends ItemView {
       });
     }
 
+    const scopeRoot = options.documentContext.scopeRoot;
+    const contextName = options.documentContext.mode === "workspace" ? scopeRoot.name
+      : this.plugin.projectDisplayName?.(root.path) ?? projectDisplayName(root.path);
     if (activeSubTab === "dossiers" && options.workspaceActive) {
       const scopeName = options.scopeMode === "project"
         ? t("shared.research.scopeProject")
         : t("shared.research.scopeWorkspace");
-      const scopeTooltip = `${t("shared.research.scopeLabel")}: ${scopeName}`;
+      const scopeTooltip = `${t("shared.research.scopeLabel")}: ${scopeName} · ${contextName}`;
       const scopeButton = this.iconBtn(toolbar, "layers-3", scopeTooltip);
       scopeButton.setAttr("aria-label", scopeTooltip);
       scopeButton.addEventListener("click", (event) => {
-        const menu = new Menu();
+        const menu = new Menu().setUseNativeMenu(false);
         menu.addItem((item) => item
           .setTitle(t("shared.research.scopeWorkspace"))
           .setChecked(options.scopeMode !== "project")
@@ -1180,6 +1190,31 @@ export abstract class BaseFeuilletsView extends ItemView {
     if (this._renderGen !== gen) return;
 
     const rf = RESEARCH_FOLDERS;
+    const externalPanel = activeSubTab === "dossiers" ? this.externalResearchPanel() : undefined;
+    const writing = options.activeResearchFile === undefined
+      ? this.plugin.getFeuilletWritingFile?.() ?? this.app?.workspace?.getActiveFile?.()
+      : options.activeResearchFile;
+    const activeExternalTarget = options.scopeMode !== "project" && writing
+      && options.documentContext.files.some((file) => file.path === writing.path) ? writing : scopeRoot;
+    const ownerInScope = researchOwnerFilter(options.documentContext, writing?.path);
+    const externalOwners = Object.keys(S.projectMeta?.[root.path]?.externalResearch ?? {}).filter((path) => {
+      const owner = this.app.vault.getAbstractFileByPath(path);
+      return (owner instanceof TFile || owner instanceof TFolder) && ownerInScope(path, owner instanceof TFile);
+    });
+    const newSourceSheetTarget = displayedResearchPath;
+    const externalContext = { project: root, target: activeExternalTarget, owners: externalOwners, sourceTarget: newSourceSheetTarget };
+    const refreshAssociations = () => { void this.render(true); };
+    const linkedFolders = this.scopedLinkedResearchFolders(options, ownerInScope);
+    this.researchLinkOwners = new Map(linkedFolders.map(({ folder, binderNodes }) => [folder.path, binderNodes]));
+    this.hiddenResearchFolders = options.documentContext.mode === "workspace"
+      ? new Set(this.plugin.getLinkedResearchFolders().map(({ folder }) => folder.path)
+        .filter((path) => !this.researchLinkOwners.has(path)))
+      : new Set();
+
+    const documentContext = options.documentContext;
+    const activeSpacePath = options.workspaceActive && options.workspaceFolder ? options.workspaceFolder.path : "";
+    const primaryCollapseKey = researchGroupCollapseKey("primary", root.path, activeSpacePath, documentContext.mode);
+    const linkedCollapseKey = researchGroupCollapseKey("linked", root.path, activeSpacePath, documentContext.mode);
 
     /* Rubriques personnalisées (voir plus bas, "customFolders") : au lieu
        d'imposer un jeu figé de dossiers, l'utilisateur crée exactement
@@ -1190,58 +1225,87 @@ export abstract class BaseFeuilletsView extends ItemView {
     if (activeSubTab === "dossiers") {
       const newFolderBtn = this.iconBtn(toolbar, "folder-plus", t("shared.research.newTopicTooltip"));
       newFolderBtn.addEventListener("click", (event) => {
-        const menu = new Menu();
-        const standardKeys = [
-          "personnages",
-          "lieux",
-          "evenements",
-          "codex",
-          "glossaire",
-          "notes",
-          "sources",
-          "bibliographie",
-        ];
-        let hasStandardSection = false;
-        for (const key of standardKeys) {
-          const categoryFolder = associatedWorkspaceFolder
-            ? this.findResearchCategoryFolder(displayedResearchPath, rf, key)
-            : this.findResearchCategoryFolder(baseResearch, rf, key);
-          if (categoryFolder) continue;
-          hasStandardSection = true;
+        void (async () => {
+          await externalPanel?.refreshRoots();
+          const menu = new Menu().setUseNativeMenu(false);
+          const standardKeys = [
+            "personnages",
+            "lieux",
+            "evenements",
+            "codex",
+            "glossaire",
+            "notes",
+            "sources",
+            "bibliographie",
+          ];
+          let hasStandardSection = false;
+          for (const key of standardKeys) {
+            const categoryFolder = associatedWorkspaceFolder
+              ? this.findResearchCategoryFolder(displayedResearchPath, rf, key)
+              : this.findResearchCategoryFolder(baseResearch, rf, key);
+            if (categoryFolder) continue;
+            hasStandardSection = true;
+            menu.addItem((item) =>
+              item
+                .setTitle(researchFolderLabel(rf, key))
+                .setIcon(getResearchSectionIcon(key))
+                .onClick(async () => {
+                  if (associatedWorkspaceFolder) {
+                    await this.ensureResearchCategoryFolder(displayedResearchPath, rf, key);
+                  } else {
+                    await this.ensureResearchCategoryFolder(baseResearch, rf, key);
+                  }
+                  this.plugin.renderAllViews(true);
+                })
+            );
+          }
+          if (hasStandardSection) menu.addSeparator();
           menu.addItem((item) =>
             item
-              .setTitle(researchFolderLabel(rf, key))
-              .setIcon(getResearchSectionIcon(key))
-              .onClick(async () => {
-                if (associatedWorkspaceFolder) {
-                  await this.ensureResearchCategoryFolder(displayedResearchPath, rf, key);
-                } else {
-                  await this.ensureResearchCategoryFolder(baseResearch, rf, key);
-                }
-                this.plugin.renderAllViews(true);
+              .setTitle(t("shared.research.customSection"))
+              .setIcon("folder-plus")
+              .onClick(() => {
+                void (async () => {
+                  let folder = baseResearchFolder;
+                  if (!folder) {
+                    const path = researchFolderPath(this.app, this.plugin.settings, root, opLocale);
+                    if (path) {
+                      const created = await this.plugin.ensureFolder(path);
+                      folder = created instanceof TFolder ? created : null;
+                    }
+                  }
+                  if (folder) this.plugin.newFolder(folder);
+                })();
               })
           );
-        }
-        if (hasStandardSection) menu.addSeparator();
-        menu.addItem((item) =>
-          item
-            .setTitle(t("shared.research.customSection"))
-            .setIcon("folder-plus")
-            .onClick(() => {
-              void (async () => {
-                let folder = baseResearchFolder;
-                if (!folder) {
-                  const path = researchFolderPath(this.app, this.plugin.settings, root, opLocale);
-                  if (path) {
-                    const created = await this.plugin.ensureFolder(path);
-                    folder = created instanceof TFolder ? created : null;
-                  }
-                }
-                if (folder) this.plugin.newFolder(folder);
-              })();
-            })
-        );
-        menu.showAtMouseEvent(event);
+          if (externalPanel) {
+            menu.addSeparator();
+            const refresh = refreshAssociations;
+            externalPanel.addAssociationActions(menu, externalContext, refresh, (library) => {
+              externalPanel.browse(externalContext, library, linkedCollapseKey);
+              refreshAssociations();
+            });
+            const otherTargets = [...new Set([scopeRoot, root])].filter((target) => target !== activeExternalTarget);
+            for (const target of otherTargets) {
+              menu.addItem((item) => addChoices(item.setTitle(t("externalResearch.target", { name: target.name })).setIcon("link"), event,
+                (choices) => {
+                  choices.setUseNativeMenu(false);
+                  externalPanel.addAssociationActions(choices, { project: root, target }, refresh);
+                }));
+            }
+            if (externalPanel.getRoots().length > 0) {
+              menu.addItem((item) => addChoices(
+                item.setTitle(t("externalResearch.forgetMenu")).setIcon("trash-2"),
+                event,
+                (choices) => {
+                  choices.setUseNativeMenu(false);
+                  externalPanel.addForgetRootActions(choices, refresh);
+                },
+              ));
+            }
+          }
+          menu.showAtMouseEvent(event);
+        })();
       });
     }
 
@@ -1272,7 +1336,6 @@ export abstract class BaseFeuilletsView extends ItemView {
 
     /* Source creation remains available before reference resources exist. */
     if (activeSubTab === "references") {
-      const newSourceSheetTarget = associatedWorkspaceFolder ? associatedWorkspaceFolder.path : baseResearch;
       const newSourceBtn = this.iconBtn(toolbar, "file-plus", t("shared.research.newSourceSheet"));
       newSourceBtn.setAttr("aria-label", t("shared.research.newSourceSheet"));
       newSourceBtn.addEventListener("click", () => {
@@ -1393,31 +1456,59 @@ export abstract class BaseFeuilletsView extends ItemView {
     this.researchFilterActive = activeSubTab === "dossiers" &&
       (!!(S.researchSearch || "").trim() || !!S.researchTagFilter);
 
-    const showProjectAssociations = !options.workspaceActive
-      || options.scopeMode !== "workspace";
-
-    // Research keeps its supplied scope; References resolves its document context separately.
-    const documentContext = options.documentContext;
+    const renderLinked = (renderedPrimaryRoots: readonly string[]) => {
+      if (externalPanel) externalPanel.bindDrop(body, { ...externalContext, refresh: refreshAssociations });
+      this.renderAssociatedResearchFolders(
+        body, baseResearchFolder, linkedFolders, true, !associatedWorkspaceFolder,
+        externalPanel?.hasContent(externalContext) ? (group) => {
+          externalPanel.mount(group, externalContext, () => this._renderGen === gen && container.contains(body),
+            options.onExternalReady, (file) => this.revealExternalSource(file, container), null, refreshAssociations);
+        } : undefined,
+        linkedCollapseKey,
+        renderedPrimaryRoots,
+      );
+    };
+    let primaryCollapsed = false;
+    if (activeSubTab === "dossiers") {
+      const name = documentContext.mode === "workspace"
+        ? t("shared.research.workspaceResearch") : t("shared.research.projectResearch");
+      primaryCollapsed = !this.researchFilterActive && !!S.collapsed[primaryCollapseKey];
+      const { head } = renderCollapsibleHead(body, {
+        classes: {
+          section: "feuillets-notes-section feuillets-research-primary-group",
+          head: "feuillets-notes-section-head",
+          title: "feuillets-notes-section-title feuillets-research-category-head",
+          icon: "feuillets-notes-section-icon",
+          chevron: "feuillets-research-group-chevron",
+        },
+        title: `${name} · ${contextName}`,
+        icon: "book-marked",
+        chevron: true,
+        collapsed: primaryCollapsed,
+        collapseKey: primaryCollapseKey,
+        settings: S,
+        onToggle: async () => {
+          await this.plugin.saveSettings();
+          void this.render();
+        },
+      });
+      head.setAttr("data-research-group", "primary");
+      head.setAttr("aria-expanded", String(!primaryCollapsed));
+    }
 
     if (associatedWorkspaceFolder) {
       if (activeSubTab === "dossiers") {
-        this.renderSection(
-          body, associatedWorkspaceFolder.name, associatedWorkspaceFolder, async () =>
-            this.promptCreateResearchFile(
-              associatedWorkspaceFolder,
-              t("binder.research.newFileDefaultName"),
-              "---\ntitle: \"\"\ntags:\n---\n"
-            )
-        );
-        if (options.workspaceFolder) {
-          this.renderAssociatedResearchFolders(
-            body,
-            associatedWorkspaceFolder,
-            this.scopedLinkedResearchFolders(options, associatedWorkspaceFolder, null, new Set()),
-            false,
-            false
+        if (!primaryCollapsed) {
+          this.renderSection(
+            body, associatedWorkspaceFolder.name, associatedWorkspaceFolder, async () =>
+              this.promptCreateResearchFile(
+                associatedWorkspaceFolder,
+                t("binder.research.newFileDefaultName"),
+                "---\ntitle: \"\"\ntags:\n---\n"
+              )
           );
         }
+        renderLinked([associatedWorkspaceFolder.path]);
       } else {
         /* Citation analysis (Pandoc + Source-fiche occurrences) — computed
            only for the References tab, never while Dossiers is active. */
@@ -1436,7 +1527,7 @@ export abstract class BaseFeuilletsView extends ItemView {
        Descendre) ne pourrait pas refléter l'ordre réellement affiché.
        `key` reste toujours le chemin RÉEL d'un dossier existant : jamais
        encodé dans un nom ni un frontmatter (services/research-order.ts). */
-    type ResearchSpace = { key: string; render: (siblingKeys: string[]) => void | Promise<void> };
+    type ResearchSpace = { key: string; render: (target: HTMLElement, siblingKeys: string[]) => void | Promise<void> };
     const spaces: ResearchSpace[] = [];
 
     if (sourcesFolder) {
@@ -1456,8 +1547,8 @@ export abstract class BaseFeuilletsView extends ItemView {
       };
       spaces.push({
         key: sourcesFolder.path,
-        render: async (siblingKeys) => {
-          this.renderSection(body, researchFolderLabel(rf, "sources"), sourcesFolder, undefined, "sources", citeRowAction, undefined, undefined,
+        render: async (target, siblingKeys) => {
+          this.renderSection(target, researchFolderLabel(rf, "sources"), sourcesFolder, undefined, "sources", citeRowAction, undefined, undefined,
             { parentKey: sectionsParentKey, key: sourcesFolder.path, siblingKeys }
           );
         },
@@ -1470,8 +1561,8 @@ export abstract class BaseFeuilletsView extends ItemView {
          computed Bibliography section of References. */
       spaces.push({
         key: bibliographieFolder.path,
-        render: (siblingKeys) => {
-          this.renderSection(body, researchFolderLabel(rf, "bibliographie"), bibliographieFolder, async () => {
+        render: (target, siblingKeys) => {
+          this.renderSection(target, researchFolderLabel(rf, "bibliographie"), bibliographieFolder, async () => {
             const defaultName = researchFolderNewName("bibliographie", opLocale);
             return this.promptCreateResearchFile(
               bibliographieFolder,
@@ -1488,8 +1579,8 @@ export abstract class BaseFeuilletsView extends ItemView {
     if (personnagesFolder) {
       spaces.push({
         key: personnagesFolder.path,
-        render: (siblingKeys) => {
-          this.renderSection(body, researchFolderLabel(rf, "personnages"), personnagesFolder, async () => {
+        render: (target, siblingKeys) => {
+          this.renderSection(target, researchFolderLabel(rf, "personnages"), personnagesFolder, async () => {
             const defaultName = researchFolderNewName("personnages", opLocale);
             return this.promptCreateResearchFile(
               personnagesFolder,
@@ -1506,8 +1597,8 @@ export abstract class BaseFeuilletsView extends ItemView {
     if (lieuxFolder) {
       spaces.push({
         key: lieuxFolder.path,
-        render: (siblingKeys) => {
-          this.renderSection(body, researchFolderLabel(rf, "lieux"), lieuxFolder, async () => {
+        render: (target, siblingKeys) => {
+          this.renderSection(target, researchFolderLabel(rf, "lieux"), lieuxFolder, async () => {
             const defaultName = researchFolderNewName("lieux", opLocale);
             return this.promptCreateResearchFile(
               lieuxFolder,
@@ -1524,8 +1615,8 @@ export abstract class BaseFeuilletsView extends ItemView {
     if (codexFolder) {
       spaces.push({
         key: codexFolder.path,
-        render: (siblingKeys) => {
-          this.renderSection(body, researchFolderLabel(rf, "codex"), codexFolder, async () => {
+        render: (target, siblingKeys) => {
+          this.renderSection(target, researchFolderLabel(rf, "codex"), codexFolder, async () => {
             const defaultName = researchFolderNewName("codex", opLocale);
             return this.promptCreateResearchFile(
               codexFolder,
@@ -1542,8 +1633,8 @@ export abstract class BaseFeuilletsView extends ItemView {
     if (glossaireFolder) {
       spaces.push({
         key: glossaireFolder.path,
-        render: (siblingKeys) => {
-          this.renderSection(body, researchFolderLabel(rf, "glossaire"), glossaireFolder, async () => {
+        render: (target, siblingKeys) => {
+          this.renderSection(target, researchFolderLabel(rf, "glossaire"), glossaireFolder, async () => {
             const defaultName = researchFolderNewName("glossaire", opLocale);
             return this.promptCreateResearchFile(
               glossaireFolder,
@@ -1560,8 +1651,8 @@ export abstract class BaseFeuilletsView extends ItemView {
     if (chronoFolder) {
       spaces.push({
         key: chronoFolder.path,
-        render: (siblingKeys) => {
-          this.renderSection(body, researchFolderLabel(rf, "evenements"), chronoFolder, async () => {
+        render: (target, siblingKeys) => {
+          this.renderSection(target, researchFolderLabel(rf, "evenements"), chronoFolder, async () => {
             const defaultName = researchFolderNewName("evenements", opLocale);
             return this.promptCreateResearchFile(
               chronoFolder,
@@ -1580,8 +1671,8 @@ export abstract class BaseFeuilletsView extends ItemView {
       const folderTag = foldAccents(folder.name.toLowerCase().replace(/\s+/g, "-"));
       spaces.push({
         key: folder.path,
-        render: (siblingKeys) => {
-          this.renderSection(body, folder.name, folder, async () => {
+        render: (target, siblingKeys) => {
+          this.renderSection(target, folder.name, folder, async () => {
             const defaultName = translate(opLocale, "research.newEntry.generic", { folder: folder.name.toLowerCase().replace(/s$/, "") });
             this.promptCreateResearchFile(
               folder,
@@ -1606,31 +1697,14 @@ export abstract class BaseFeuilletsView extends ItemView {
     const orderedSpaces = applyResearchOrder(sectionsParentKey, spaces, (s) => s.key, S.researchOrder);
 
     if (activeSubTab === "dossiers") {
-      if (orderedSpaces.length > 0) {
-        body.createDiv({ cls: "feuillets-research-category-head" }).setText(t("shared.research.projectResearch"));
-        const spaceSiblingKeys = orderedSpaces.map((s) => s.key);
+      const spaceSiblingKeys = orderedSpaces.map((s) => s.key);
+      if (!primaryCollapsed && orderedSpaces.length > 0) {
         for (const space of orderedSpaces) {
-          await space.render(spaceSiblingKeys);
+          await space.render(body, spaceSiblingKeys);
         }
       }
 
-      if (showProjectAssociations) {
-        this.renderAssociatedResearchFolders(
-          body,
-          baseResearchFolder,
-          this.scopedLinkedResearchFolders(options, null, baseResearchFolder, standardPaths)
-        );
-      }
-
-      if (options.workspaceActive && options.scopeMode === "workspace" && options.workspaceFolder) {
-        this.renderAssociatedResearchFolders(
-          body,
-          baseResearchFolder,
-          this.scopedLinkedResearchFolders(options, null, baseResearchFolder, standardPaths),
-          true,
-          true
-        );
-      }
+      renderLinked(spaceSiblingKeys);
     } else {
       /* Citation analysis (Pandoc + Source-fiche occurrences) — computed
          only for the References tab, never while Dossiers is active. */
@@ -1638,7 +1712,9 @@ export abstract class BaseFeuilletsView extends ItemView {
       if (this._renderGen !== gen) return;
     }
 
-    this.filterEntities();
+    if (this._renderGen === gen) {
+      this.filterEntities();
+    }
   }
 
   /** Accessible header for the Research panel's two tabs. Folders owns the
@@ -1709,43 +1785,20 @@ export abstract class BaseFeuilletsView extends ItemView {
     });
   }
 
-  /** The linked-research-folder entries relevant to the CURRENT scope —
-   * used to render "Recherches liées" in Dossiers. Three cases, mirroring
-   * resolveResearchDocumentContext()'s own branches:
-   * - associatedWorkspaceFolder set: its descendants, excluding its own
-   *   subtree (mergeWorkspaceResearchFolders — unchanged registry logic);
-   * - Workspace mode, scoped, no single associated folder: the folders
-   *   naturally nested under the project's own Recherche root plus the
-   *   ones tied to a Binder node inside this Workspace
-   *   (workspaceFileResearchFolders — unchanged registry logic);
-   * - otherwise (Project mode): every linked research folder in the
-   *   project (computeAssociatedResearchFolders, same default as
-   *   renderAssociatedResearchFolders() uses on its own). */
   private scopedLinkedResearchFolders(
     options: ResearchRenderOptions,
-    associatedWorkspaceFolder: TFolder | null,
-    baseResearchFolder: TFolder | null,
-    standardPaths: Set<string>
+    ownerInScope: (owner: string, isFile: boolean) => boolean,
   ): { folder: TFolder; binderNodes: TAbstractFile[] }[] {
-    if (associatedWorkspaceFolder) {
-      if (!options.workspaceFolder) return [];
-      const fileFolders = this.workspaceFileResearchFolders(options.workspaceFolder);
-      const branchFolders = options.activeBranchResearchFolders ?? [];
-      return this.mergeWorkspaceResearchFolders(branchFolders, fileFolders).filter(({ folder }) =>
-        folder.path !== associatedWorkspaceFolder.path &&
-        !folder.path.startsWith(`${associatedWorkspaceFolder.path}/`)
-      );
-    }
-    if (options.workspaceActive && options.scopeMode === "workspace" && options.workspaceFolder) {
-      const naturallyLinkedWorkspaceFolders = baseResearchFolder
-        ? this.plugin.getLinkedResearchFolders().filter(({ folder }) =>
-          folder.path.startsWith(`${baseResearchFolder.path}/`)
-          && !standardPaths.has(folder.path)
-        )
-        : [];
-      return [...naturallyLinkedWorkspaceFolders, ...this.workspaceFileResearchFolders(options.workspaceFolder)];
-    }
-    return this.computeAssociatedResearchFolders(baseResearchFolder, this.plugin.getLinkedResearchFolders(), true);
+    const links = this.plugin.getLinkedResearchFolders().flatMap(({ folder, binderNodes }) => {
+      const owners = binderNodes.filter((node) => ownerInScope(node.path, node instanceof TFile));
+      return owners.length ? [{ folder, binderNodes: owners }] : [];
+    });
+    // The branch resolver also supplies the writing file's ancestor associations.
+    const branch = (options.activeBranchResearchFolders ?? []).flatMap(({ folder, binderNodes }) => {
+      const owners = binderNodes.filter((node) => ownerInScope(node.path, node instanceof TFile));
+      return owners.length ? [{ folder, binderNodes: owners }] : [];
+    });
+    return this.mergeWorkspaceResearchFolders(links, branch);
   }
 
   /** Search replaces only the cited list, preserving its scoped generation snapshot. */
@@ -1878,31 +1931,6 @@ export abstract class BaseFeuilletsView extends ItemView {
     if (search.value.trim()) await update();
   }
 
-  /** Projette dans le panneau Recherche les dossiers associés depuis le
-   * Binder (`researchFolderLinks`, voir plugin.getLinkedResearchFolders())
-   * qui ne sont pas déjà visibles naturellement sous la racine Recherche du
-   * projet — typiquement un dossier hors projet. Aucun nouveau modèle : on
-   * ne fait que RENDRE une association qui existe déjà. Un même dossier associé
-   * à plusieurs nœuds du Binder n'apparaît qu'une fois, avec ses
-   * associations listées de façon compacte. */
-  private workspaceFileResearchFolders(workspaceFolder: TFolder): { folder: TFolder; binderNodes: TAbstractFile[] }[] {
-    const files = this.plugin.flattenFiles(workspaceFolder);
-    const inScope = new Set(files.map((file) => file.path));
-    const order = new Map(files.map((file, index) => [file.path, index]));
-    return this.plugin
-      .getLinkedResearchFolders()
-      .map((entry) => ({
-        folder: entry.folder,
-        binderNodes: entry.binderNodes.filter((node) => node instanceof TFile && inScope.has(node.path)),
-      }))
-      .filter(({ binderNodes }) => binderNodes.length > 0)
-      .sort((a, b) => {
-        const aIndex = Math.min(...a.binderNodes.map((node) => order.get(node.path) ?? Number.MAX_SAFE_INTEGER));
-        const bIndex = Math.min(...b.binderNodes.map((node) => order.get(node.path) ?? Number.MAX_SAFE_INTEGER));
-        return aIndex - bIndex;
-      });
-  }
-
   private mergeWorkspaceResearchFolders(
     primary: { folder: TFolder; binderNodes: TAbstractFile[] }[],
     secondary: { folder: TFolder; binderNodes: TAbstractFile[] }[]
@@ -1934,7 +1962,8 @@ export abstract class BaseFeuilletsView extends ItemView {
   private computeAssociatedResearchFolders(
     baseResearchFolder: TFolder | null,
     linkedFolders: { folder: TFolder; binderNodes: TAbstractFile[] }[],
-    includeNestedUnderBase: boolean
+    includeNestedUnderBase: boolean,
+    renderedPrimaryRoots?: readonly string[],
   ): { folder: TFolder; binderNodes: TAbstractFile[] }[] {
     const associatedByPath = new Map<string, { folder: TFolder; binderNodes: TAbstractFile[] }>();
     const standardResearchPaths = new Set(
@@ -1944,10 +1973,14 @@ export abstract class BaseFeuilletsView extends ItemView {
     );
     for (const entry of linkedFolders
       .filter(({ folder }) => {
+        if (renderedPrimaryRoots?.length && this.isCoveredByPrimaryRoot(folder.path, renderedPrimaryRoots)) {
+          return false;
+        }
         if (!baseResearchFolder) return true;
         if (folder.path === baseResearchFolder.path) return false;
         if (!folder.path.startsWith(`${baseResearchFolder.path}/`)) return true;
-        return includeNestedUnderBase && !standardResearchPaths.has(folder.path);
+        if (includeNestedUnderBase) return !this.isCoveredByPrimaryRoot(folder.path, [...standardResearchPaths]);
+        return this.hasHiddenResearchAncestor(baseResearchFolder.path, folder.path);
       })) {
       const current = associatedByPath.get(entry.folder.path);
       if (current) current.binderNodes.push(...entry.binderNodes);
@@ -1960,20 +1993,35 @@ export abstract class BaseFeuilletsView extends ItemView {
       .sort((a, b) => a.folder.name.localeCompare(b.folder.name, getLocale()));
   }
 
+  private isCoveredByPrimaryRoot(folderPath: string, primaryRoots: readonly string[]): boolean {
+    return primaryRoots.some((rootPath) =>
+      !this.hiddenResearchFolders?.has(rootPath)
+      && (folderPath === rootPath || folderPath.startsWith(`${rootPath}/`))
+      && !this.hasHiddenResearchAncestor(rootPath, folderPath)
+    );
+  }
+
+  private hasHiddenResearchAncestor(base: string, path: string): boolean {
+    return [...this.hiddenResearchFolders ?? []].some((hidden) => hidden !== base && hidden !== path
+      && researchPathContains(base, hidden) && researchPathContains(hidden, path));
+  }
+
   private renderAssociatedResearchFolders(
     container: HTMLElement,
     baseResearchFolder: TFolder | null,
     linkedFolders = this.plugin.getLinkedResearchFolders(),
     grouped = true,
-    includeNestedUnderBase = true
+    includeNestedUnderBase = true,
+    append?: (group: HTMLElement) => void,
+    collapseKey = "research:spaces",
+    renderedPrimaryRoots?: readonly string[],
   ): void {
-    const associated = this.computeAssociatedResearchFolders(baseResearchFolder, linkedFolders, includeNestedUnderBase);
-    if (associated.length === 0) return;
+    const associated = this.computeAssociatedResearchFolders(baseResearchFolder, linkedFolders, includeNestedUnderBase, renderedPrimaryRoots);
+    if (associated.length === 0 && !append) return;
 
     const S = this.plugin.settings;
     let groupBody = container;
     if (grouped) {
-      const collapseKey = "research:spaces";
       const collapsed = !this.researchFilterActive && !!S.collapsed[collapseKey];
       const { section, head } = renderCollapsibleHead(container, {
         classes: {
@@ -1981,9 +2029,11 @@ export abstract class BaseFeuilletsView extends ItemView {
           head: "feuillets-notes-section-head",
           title: "feuillets-notes-section-title",
           icon: "feuillets-notes-section-icon",
+          chevron: "feuillets-research-group-chevron",
         },
         title: t("shared.research.linkedResearch"),
         icon: "layers-3",
+        chevron: true,
         collapsed,
         collapseKey,
         settings: S,
@@ -1993,6 +2043,7 @@ export abstract class BaseFeuilletsView extends ItemView {
         },
       });
       head.setAttr("data-research-group", "spaces");
+      head.setAttr("aria-expanded", String(!collapsed));
       if (collapsed) return;
       groupBody = section.createDiv({ cls: "feuillets-research-linked-list" });
     }
@@ -2000,6 +2051,7 @@ export abstract class BaseFeuilletsView extends ItemView {
     const roots = associated.filter(({ folder }, index) =>
       !associated.some((candidate, candidateIndex) =>
         candidateIndex !== index && folder.path.startsWith(`${candidate.folder.path}/`)
+        && !this.hasHiddenResearchAncestor(candidate.folder.path, folder.path)
       )
     );
     /* Réordonnancement visuel réservé au groupe "Espaces" affiché
@@ -2040,6 +2092,7 @@ export abstract class BaseFeuilletsView extends ItemView {
         grouped ? { parentKey: linkedParentKey, key: folder.path, siblingKeys: rootSiblingKeys } : undefined
       );
     }
+    append?.(groupBody);
   }
 
   async renderFileView(container: HTMLElement, file: TFile, _root: TFolder | null): Promise<void> {
@@ -2175,6 +2228,7 @@ export abstract class BaseFeuilletsView extends ItemView {
     external?: boolean,
     orderContext?: ResearchOrderContext
   ): void {
+    if (folderOrFiles instanceof TFolder && this.hiddenResearchFolders?.has(folderOrFiles.path)) return;
     const collapseKey =
       folderOrFiles instanceof TFolder
         ? folderOrFiles.path
@@ -2252,7 +2306,7 @@ export abstract class BaseFeuilletsView extends ItemView {
          externe : ces sous-dossiers restent, comme avant, en lecture
          seule uniquement. */
       const subfolders = folderOrFiles.children
-        .filter((c): c is TFolder => c instanceof TFolder)
+        .filter((c): c is TFolder => c instanceof TFolder && !this.hiddenResearchFolders?.has(c.path))
         .sort((a, b) => a.name.localeCompare(b.name, getLocale()));
       const orderedSubfolders = external
         ? subfolders
@@ -2280,11 +2334,11 @@ export abstract class BaseFeuilletsView extends ItemView {
       files = folderOrFiles;
     }
 
-    /* N'afficher "vide" que s'il n'y a ni fichier ni sous-dossier. */
+    /* N'afficher "vide" que s'il n'y a ni fichier ni sous-dossier visible. */
     if (files.length === 0) {
       const hasSubfolders =
         folderOrFiles instanceof TFolder &&
-        folderOrFiles.children.some((c): c is TFolder => c instanceof TFolder);
+        folderOrFiles.children.some((c): c is TFolder => c instanceof TFolder && !this.hiddenResearchFolders?.has(c.path));
       if (!hasSubfolders) {
         list.createDiv({ cls: "feuillets-research-empty" }).setText(t("shared.research.empty"));
       }
@@ -2437,6 +2491,13 @@ export abstract class BaseFeuilletsView extends ItemView {
 
     const nameEl = header.createDiv({ cls: "feuillets-research-item-name" });
     nameEl.setText(folder.name);
+    const linkedOwners = this.researchLinkOwners?.get(folder.path) ?? [];
+    if (linkedOwners.length > 0) {
+      const labels = linkedOwners
+        .map((n) => (n instanceof TFile ? this.plugin.titleFor(n) : n.name))
+        .sort((a, b) => a.localeCompare(b, getLocale()));
+      header.setAttr("title", t("shared.research.associatedWith", { names: labels.join(" · ") }));
+    }
 
     const createButton = this.iconBtn(header, "plus", t("binder.research.newFile"));
     createButton.addClass("feuillets-research-item-action");
@@ -2514,7 +2575,7 @@ export abstract class BaseFeuilletsView extends ItemView {
        alphabétique comme base déterministe, puis l'ordre visuel persisté
        (services/research-order.ts) — jamais pour un dossier externe. */
     const subfolders = folder.children
-      .filter((c): c is TFolder => c instanceof TFolder)
+      .filter((c): c is TFolder => c instanceof TFolder && !this.hiddenResearchFolders?.has(c.path))
       .sort((a, b) => a.name.localeCompare(b.name, getLocale()));
     const orderedSubfolders = external
       ? subfolders
@@ -2588,7 +2649,7 @@ export abstract class BaseFeuilletsView extends ItemView {
   }
 
   private showResearchFolderContextMenu(e: MouseEvent, folder: TFolder, orderContext?: ResearchOrderContext): void {
-    const menu = new Menu();
+    const menu = new Menu().setUseNativeMenu(false);
     const linked = typeof this.plugin.getLinkedResearchFolders === "function"
       ? this.plugin.getLinkedResearchFolders()
       : [];
@@ -2634,6 +2695,20 @@ export abstract class BaseFeuilletsView extends ItemView {
           })
       );
       menu.addSeparator();
+    }
+    const owners = this.researchLinkOwners?.get(folder.path) ?? [];
+    const projectPath = this.plugin.getProjectFolder?.()?.path;
+    for (const owner of owners) {
+      const name = owner.parent && owners.some((other) => other !== owner && other.name === owner.name)
+        ? `${owner.name} · ${owner.parent.name}` : owner.name;
+      menu.addItem((item) => item.setTitle(t("externalResearch.detach", { name }))
+        .setIcon("unlink").onClick(async () => {
+          if (this.plugin.getProjectFolder()?.path !== projectPath
+            || this.plugin.getLinkedResearchFolder(owner)?.path !== folder.path) return;
+          await this.plugin.removeLinkedResearchFolder(owner);
+          this.plugin.renderAllViews(true);
+          new Notice(t("binder.research.folderDetached"));
+        }));
     }
     this.addFolderCarnetMenuItem(menu, folder);
     const carnetPlugin = this.plugin as unknown as { canUseFolderCarnet?: (folder: TFolder) => boolean };
@@ -3358,10 +3433,12 @@ export abstract class BaseFeuilletsView extends ItemView {
        depuis this.contentEl pouvait manquer les éléments qu'on vient de
        (re)construire, laissant tout affiché sans filtrage apparent. */
     const scope = this.targetContainer || this.contentEl;
+    this.externalPanel?.filterNames(scope);
     const term = foldAccents((this.plugin.settings.researchSearch || "").trim());
     const tagFilter = foldAccents(this.plugin.settings.researchTagFilter || "");
     const items = scope.querySelectorAll(".feuillets-research-item");
     items.forEach((el) => {
+      if (el.closest?.(".feuillets-external-resources")) return;
       const dataSearch = el.getAttr("data-search") || "";
       const dataTags = el.getAttr("data-tags") || "";
       const matchSearch = !term || dataSearch.includes(term) || dataTags.includes(term);
@@ -3374,6 +3451,7 @@ export abstract class BaseFeuilletsView extends ItemView {
     );
     const filterActive = !!term || !!tagFilter;
     sections.forEach((sec) => {
+      if (sec.closest?.(".feuillets-external-resources")) return;
       const visible = sec.querySelectorAll(
         '.feuillets-research-item:not([style*="display: none"])'
       );
@@ -3463,6 +3541,10 @@ export abstract class BaseFeuilletsView extends ItemView {
   ): void {
     const plugin = this.plugin;
 
+    const project = plugin.getProjectFolder();
+    if (project) this.externalResearchPanel()?.addAssociationActions(
+      menu, { project, target: keyNode }, () => plugin.renderAllViews(true),
+    );
     const linkedResearch = plugin.getLinkedResearchFolder(keyNode);
     if (linkedResearch) {
       menu.addItem((item) =>
@@ -3588,6 +3670,22 @@ export abstract class BaseFeuilletsView extends ItemView {
         await researchSubView.revealLinkedResearchFolder(folder);
       }
     }
+  }
+
+  private async revealExternalSource(file: TFile, container: HTMLElement): Promise<void> {
+    for (let folder = file.parent; folder && !folder.isRoot(); folder = folder.parent) {
+      delete this.plugin.settings.collapsed[folder.path];
+      delete this.plugin.settings.collapsed[`research-folder:${folder.path}`];
+    }
+    await this.render(true);
+    const row = Array.from(container.querySelectorAll<HTMLElement>(".feuillets-research-item"))
+      .find((item) => item.dataset.path === file.path);
+    row?.scrollIntoView({ block: "nearest" });
+    if (row) {
+      row.addClass("feuillets-highlight-research-folder");
+      window.setTimeout(() => row.removeClass("feuillets-highlight-research-folder"), 2000);
+    }
+    await this.plugin.saveSettings();
   }
 
   async revealLinkedResearchFolder(folder: TFolder): Promise<void> {

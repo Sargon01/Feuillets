@@ -11,8 +11,27 @@ export type ResearchDocumentContext = {
   files: readonly TFile[];
 };
 
+export function researchPathContains(folder: string, path: string): boolean {
+  return path === folder || path.startsWith(`${folder}/`);
+}
+
+/** File links serve the entire displayed scope. Folder links outside its
+ * ancestry are relevant to an Espace only along the current writing branch. */
+export function researchOwnerFilter(context: ResearchDocumentContext, activePath?: string) {
+  const project = context.projectRoot.path;
+  const scope = context.scopeRoot.path;
+  const files = new Set(context.files.map((file) => file.path));
+  const writing = activePath && files.has(activePath) ? activePath : scope;
+  return (owner: string, isFile: boolean): boolean => {
+    if (!researchPathContains(project, owner)) return false;
+    if (context.mode === "project") return true;
+    if (isFile) return files.has(owner);
+    return researchPathContains(scope, owner) || researchPathContains(owner, writing);
+  };
+}
+
 function isStrictDescendant(candidate: TFolder, ancestor: TFolder): boolean {
-  return candidate.path !== ancestor.path && candidate.path.startsWith(`${ancestor.path}/`);
+  return candidate.path !== ancestor.path && researchPathContains(ancestor.path, candidate.path);
 }
 
 /** Single source of truth for which feuillets belong to the Research scope

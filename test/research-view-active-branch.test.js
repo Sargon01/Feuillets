@@ -237,7 +237,7 @@ function createFixture() {
   };
 }
 
-function createResearchView(fixture, { currentWorkspace, activeFile }) {
+function createResearchView(fixture, { currentWorkspace, activeFile, useRegistry = false }) {
   const contentEl = new FakeElement();
   let currentActiveFile = activeFile;
   fixture.vault.cachedRead = async (file) => file.content || "";
@@ -282,7 +282,8 @@ function createResearchView(fixture, { currentWorkspace, activeFile }) {
       walk(folder);
       return results;
     },
-    getLinkedResearchFolders: () => [],
+    getLinkedResearchFolders: () => useRegistry ? Object.entries(fixture.settings.projectMeta[fixture.project.path].researchFolderLinks)
+      .map(([owner, path]) => ({ folder: fixture.vault.getAbstractFileByPath(path), binderNodes: [fixture.vault.getAbstractFileByPath(owner)] })) : [],
   };
 
   const view = new ResearchView(leaf, plugin);
@@ -717,4 +718,30 @@ test("Regression 6: normal valid resolution does not mutate settings.projectMeta
   assert.equal(results.length, 2);
   const after = JSON.stringify(fixture.settings.projectMeta);
   assert.equal(after, before);
+});
+
+
+test("la portée Espace masque une recherche de frère même imbriquée sous une rubrique commune", async () => {
+  const fixture = createFixture();
+  const links = fixture.settings.projectMeta[fixture.project.path].researchFolderLinks;
+  delete links[fixture.workA.path];
+  const siblingResearch = fixture.workBResearch;
+  siblingResearch.path = `${fixture.projectNotes.path}/Recherche du frère`;
+  fixture.projectNotes.children.push(siblingResearch);
+  const originalLookup = fixture.vault.getAbstractFileByPath.bind(fixture.vault);
+  fixture.vault.getAbstractFileByPath = (path) => path === siblingResearch.path ? siblingResearch : originalLookup(path);
+  links[fixture.workB.path] = siblingResearch.path;
+  const { view, contentEl } = createResearchView(fixture, { currentWorkspace: fixture.workA, activeFile: fixture.docA, useRegistry: true });
+  const previous = globalThis.document;
+  globalThis.document = { activeElement: null };
+  try {
+    await view.render();
+    assert.equal(contentEl.querySelectorAll(`[data-research-folder-path="${siblingResearch.path}"]`).length, 0);
+    assert.ok(contentEl.querySelectorAll('[data-research-folder-path="RESEARCH/Work-A-Research/Section-A-Research"]').length);
+    view.researchScopeMode = "project";
+    await view.render(true);
+    assert.ok(contentEl.querySelectorAll(`[data-research-folder-path="${siblingResearch.path}"]`).length);
+  } finally {
+    globalThis.document = previous;
+  }
 });

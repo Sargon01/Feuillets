@@ -35,6 +35,7 @@ export class ResearchView extends BaseFeuilletsView {
   protected _bibliographyListenersSetup = false;
   protected _isClosed = false;
   private referenceTargetKey: string | undefined;
+  private researchWritingPath: string | undefined;
 
   constructor(leaf: WorkspaceLeaf, plugin: ResearchViewPlugin) {
     super(leaf, plugin);
@@ -53,7 +54,16 @@ export class ResearchView extends BaseFeuilletsView {
   }
 
   async refreshReferencesOnActiveDocumentChange(): Promise<void> {
-    if (this._isClosed || this.researchActiveSubTab !== "references" || this.viewingFile) return;
+    if (this._isClosed || this.viewingFile) return;
+    if (this.researchActiveSubTab === "dossiers") {
+      const root = this.plugin.getProjectFolder();
+      if (!root || this.researchScopeMode === "project") return;
+      const meta = this.plugin.settings.projectMeta[root.path];
+      if (!meta?.externalResearch && !meta?.researchFolderLinks) return;
+      const writingPath = (this.plugin.getFeuilletWritingFile?.() ?? this.app?.workspace?.getActiveFile?.())?.path;
+      if (writingPath !== this.researchWritingPath) await this.render(true);
+      return;
+    }
     const root = this.plugin.getProjectFolder();
     if (!root) return;
     const target = resolveReferenceTarget(this.app, root, this.plugin.getReferenceCitationTarget?.()?.file ?? null,
@@ -127,6 +137,9 @@ export class ResearchView extends BaseFeuilletsView {
     const activeInput = typeof document !== "undefined" && document.activeElement === previousInput;
     const previousSelection = activeInput && previousInput ? { start: previousInput.selectionStart, end: previousInput.selectionEnd } : null;
     const previousScrollTop = previousBody?.scrollTop ?? 0;
+    const focusedExternal = container.contains?.(container.ownerDocument?.activeElement)
+      ? (container.ownerDocument.activeElement as HTMLElement).dataset?.externalFocus : undefined;
+
     /* If a sub-tab button had focus (the user just activated it via click,
        Enter or Space), the rerender it triggers would otherwise drop focus
        back to the document body — restore it onto the same tab (now
@@ -197,9 +210,7 @@ export class ResearchView extends BaseFeuilletsView {
     const associatedResearchFolder = workspaceResearch?.sourceKind === "exact" || workspaceResearch?.sourceKind === "ancestor"
       ? workspaceResearch.folder
       : null;
-    const activeFile = typeof this.app?.workspace?.getActiveFile === "function"
-      ? this.app.workspace.getActiveFile()
-      : null;
+    const activeFile = this.plugin.getFeuilletWritingFile?.() ?? this.app?.workspace?.getActiveFile?.() ?? null;
     const activeBranchResearchFolders = workspaceActive && this.researchScopeMode === "workspace" && workspaceFolder && activeFile
       ? resolveActiveFileResearchFolders(this.app, this.plugin.settings, workspaceFolder, activeFile)
           .map((item) => ({
@@ -214,6 +225,7 @@ export class ResearchView extends BaseFeuilletsView {
       workspaceFolder,
       this.researchScopeMode,
     );
+    this.researchWritingPath = activeFile?.path;
     await this.renderResearchBody(container, root, myGen, {
       scopeMode: this.researchScopeMode,
       workspaceActive,
@@ -221,7 +233,17 @@ export class ResearchView extends BaseFeuilletsView {
       researchRoot: projectResearchRoot,
       associatedResearchFolder,
       activeBranchResearchFolders,
+      activeResearchFile: activeFile,
       documentContext,
+      onExternalReady: () => {
+        if (this._renderGen !== myGen) return;
+        const body = findResearchElement<HTMLElement>(container, ".feuillets-research-body");
+        if (body && previousScrollTop > body.scrollTop) body.scrollTop = previousScrollTop;
+        if (focusedExternal && container.ownerDocument.activeElement === container.ownerDocument.body) {
+          Array.from(container.querySelectorAll<HTMLElement>("[data-external-focus]"))
+            .find((el) => el.dataset.externalFocus === focusedExternal)?.focus({ preventScroll: true });
+        }
+      },
       onScopeModeChange: (mode) => {
         this.researchScopeMode = mode;
         void this.render(true);
@@ -232,6 +254,6 @@ export class ResearchView extends BaseFeuilletsView {
         void this.render(true);
       },
     });
-    restoreUi();
+    if (this._renderGen === myGen) restoreUi();
   }
 }

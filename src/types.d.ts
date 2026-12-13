@@ -234,6 +234,7 @@ declare type PandocCitationPreviewStyle = "off" | "author-date" | "csl";
  * Écrit champ par champ par ui/project-modals.ts — TOUT est optionnel,
  * `{}` est un état normal (voir `S.projectMeta[path] = {}`). */
 declare type ProjectMeta = {
+  externalResearch?: Record<string, import("./services/external-research.js").ExternalReference[]>;
   fullPageCover?: FullPageCover;
   folderCarnets?: Record<string, import("./carnet/core/folder-carnets.js").FolderCarnetRegistration>;
   sheetCarnets?: import("./carnet/core/sheet-carnets.js").SheetCarnetRegistry;

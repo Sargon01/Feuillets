@@ -49,7 +49,7 @@ export function getFileBaseName(file: TFile): string {
  * Recursively collects markdown files and citable attachment files
  * from the given list of root folders. Never reads file contents.
  */
-export function collectCitationFiles(folders: readonly TFolder[]): {
+export function collectCitationFiles(folders: readonly TFolder[], excludedFolders?: ReadonlySet<string>): {
   markdownFiles: TFile[];
   attachmentFiles: TFile[];
 } {
@@ -64,6 +64,7 @@ export function collectCitationFiles(folders: readonly TFolder[]): {
     if (!item) continue;
 
     if (item instanceof TFolder) {
+      if (excludedFolders?.has(item.path)) continue;
       for (const child of item.children) {
         stack.push(child);
       }
@@ -205,9 +206,10 @@ export function deduplicateFiles(files: readonly TFile[]): TFile[] {
  */
 export function resolveCitationCandidates(
   folders: readonly TFolder[],
-  getFrontmatter: (file: TFile) => Record<string, unknown>
+  getFrontmatter: (file: TFile) => Record<string, unknown>,
+  excludedFolders?: ReadonlySet<string>,
 ): CitationCandidate[] {
-  const { markdownFiles, attachmentFiles } = collectCitationFiles(folders);
+  const { markdownFiles, attachmentFiles } = collectCitationFiles(folders, excludedFolders);
 
   // Map each attachment path to the source sheets that claim it
   const claimsByAttachment = new Map<string, TFile[]>();
@@ -588,6 +590,26 @@ function mergeRootAttachmentsBlocks(lines: string[], blocks: readonly Attachment
   return result;
 }
 
+export function applySourceSheetTitle(body: string, defaultName: string, baseName: string): string {
+  const escapedTitle = escapeYamlString(baseName);
+  // Title handling (root-level only)
+  const titleLineMatch = body.match(/^title:[ \t]*(.*)$/m);
+  if (titleLineMatch) {
+    const rawVal = titleLineMatch[1].trim();
+    const quotedMatch = rawVal.match(/^"(.*)"$/) || rawVal.match(/^'(.*)'$/);
+    const currentVal = quotedMatch ? quotedMatch[1] : rawVal;
+
+    // Replace if current title is default, empty, or generic
+    if (!currentVal || currentVal === defaultName || /^(Nouveau|Nouvelle|New)\s+/i.test(currentVal)) {
+      body = body.replace(titleLineMatch[0], `title: "${escapedTitle}"`);
+    }
+  } else {
+    // Insert title at top of frontmatter
+    body = `title: "${escapedTitle}"\n${body}`;
+  }
+  return body;
+}
+
 /**
  * Builds or modifies markdown content with prefilled title and an attachments wikilink.
  * Hardened to preserve existing custom templates:
@@ -626,21 +648,7 @@ export function buildSourceSheetContent(
 
   let body = fmMatch[1];
 
-  // Title handling (root-level only)
-  const titleLineMatch = body.match(/^title:[ \t]*(.*)$/m);
-  if (titleLineMatch) {
-    const rawVal = titleLineMatch[1].trim();
-    const quotedMatch = rawVal.match(/^"(.*)"$/) || rawVal.match(/^'(.*)'$/);
-    const currentVal = quotedMatch ? quotedMatch[1] : rawVal;
-
-    // Replace if current title is default, empty, or generic
-    if (!currentVal || currentVal === defaultName || /^(Nouveau|Nouvelle|New)\s+/i.test(currentVal)) {
-      body = body.replace(titleLineMatch[0], `title: "${escapedTitle}"`);
-    }
-  } else {
-    // Insert title at top of frontmatter
-    body = `title: "${escapedTitle}"\n${body}`;
-  }
+  body = applySourceSheetTitle(body, defaultName, baseName);
 
   // Parse lines to locate strictly ROOT-LEVEL attachments property. When more than
   // one root attachments property exists, merge them into a single one first.

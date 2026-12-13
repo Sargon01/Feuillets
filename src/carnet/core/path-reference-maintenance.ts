@@ -1,6 +1,7 @@
 import { folderPathToRelativeScope, relativeScopeToFolderPath } from "./folder-carnets.js";
 import { TFile, type App } from "obsidian";
 import { getSheetCarnetRegistration } from "./sheet-carnets.js";
+import { associateExternal, type ExternalReference } from "../../services/external-research.js";
 import { coverSettingsOwners, isFullPageCover } from "../../services/full-page-cover.js";
 
 export function remapPath(path: string, oldPath: string, newPath: string): string {
@@ -88,6 +89,7 @@ export function remapFeuilletsPathReferences(settings: FeuilletsSettings, oldPat
   if (settings.projectFolder) { const next = remapPath(settings.projectFolder, oldPath, newPath); if (next !== settings.projectFolder) { settings.projectFolder = next; changed = true; } }
   if (settings.projects) { const mapped = settings.projects.map((p) => remapPath(p, oldPath, newPath)); const deduped = mapped.filter((p, i) => mapped.indexOf(p) === i); if (deduped.some((p, i) => p !== settings.projects[i]) || deduped.length !== settings.projects.length) { settings.projects = deduped; changed = true; } }
   const oldMeta = settings.projectMeta ?? {}; const nextMeta: Record<string, ProjectMeta> = {};
+  const externalMoves: { meta: ProjectMeta; owner: string; references: ExternalReference[] }[] = [];
   for (const [key, meta] of Object.entries(oldMeta)) {
     const target = remapPath(key, oldPath, newPath); if (target !== key && (Object.prototype.hasOwnProperty.call(oldMeta, target) || Object.prototype.hasOwnProperty.call(nextMeta, target))) { conflicts.push({ kind: "projectMeta", from: key, to: target }); nextMeta[key] = meta; continue; }
     nextMeta[target] = meta; if (target !== key) changed = true;
@@ -99,11 +101,31 @@ export function remapFeuilletsPathReferences(settings: FeuilletsSettings, oldPat
       owner.fullPageCover = { ...cover, path };
       changed = true;
     }
+    const [externalResearch, externalResearchChanged] = rekey(meta.externalResearch, oldPath, newPath, "externalResearch", conflicts);
+    if (externalResearchChanged && externalResearch) {
+      meta.externalResearch = externalResearch;
+      changed = true;
+      for (const [owner, references] of Object.entries(externalResearch)) {
+        const moved = owner === newPath || owner.startsWith(`${newPath}/`);
+        if (moved && owner !== target && !owner.startsWith(`${target}/`)) externalMoves.push({ meta, owner, references });
+      }
+    }
     const [links, linksChanged] = remapStringMap(meta.researchFolderLinks, oldPath, newPath, "researchFolderLinks", conflicts); if (linksChanged) { meta.researchFolderLinks = links; changed = true; }
     for (const keyName of ["placeholders", "origins"] as const) { const values = meta.narrativeState?.[keyName]; if (values) for (const valueKey of Object.keys(values)) { const value = values[valueKey]; const next = remapPath(value, oldPath, newPath); if (next !== value) { values[valueKey] = next; changed = true; } } }
     if (remapFolderCarnets(meta, key, target, oldPath, newPath)) changed = true;
     if (remapFolderWorkspaces(meta, key, target, oldPath, newPath, conflicts)) changed = true;
     if (vault && remapSheetCarnets(meta, key, target, oldPath, newPath, vault)) changed = true;
+  }
+  if (externalMoves.length) {
+    const projects = [...new Set([...(settings.projects ?? []), ...Object.keys(nextMeta)])].sort((a, b) => b.length - a.length);
+    for (const { meta, owner, references } of externalMoves) {
+      const project = projects.find((path) => path === owner || owner.startsWith(`${path}/`));
+      if (!project || !meta.externalResearch) continue;
+      const destination = nextMeta[project] ??= {};
+      if (destination === meta) continue;
+      for (const reference of references) associateExternal(destination, owner, reference);
+      delete meta.externalResearch[owner];
+    }
   }
   if (changed) settings.projectMeta = nextMeta;
   for (const field of ["folderPositions", "folderGoals"] as const) { const [next, did] = rekey(settings[field], oldPath, newPath, field, conflicts); if (did && next) { settings[field] = next; changed = true; } }
@@ -129,7 +151,30 @@ export function remapFeuilletsPathReferences(settings: FeuilletsSettings, oldPat
     if (oldParent === newParent && settings.orders[oldParent]) { const list = settings.orders[oldParent]; const i = list.indexOf(oldName); if (i >= 0) { list[i] = newName; changed = true; } }
     if (oldParent !== newParent) { const source = settings.orders[oldParent]; if (source) { const i = source.indexOf(oldName); if (i >= 0) { source.splice(i, 1); changed = true; } } const destination = settings.orders[newParent]; if (destination && !destination.includes(newName)) { destination.push(newName); changed = true; } }
   }
-  if (settings.collapsed) { const out: Record<string, boolean> = {}; for (const [key, value] of Object.entries(settings.collapsed)) { let target = key; if (key.startsWith("binder:vault:")) target = `binder:vault:${remapPath(key.slice(13), oldPath, newPath)}`; else if (!key.includes(":")) target = remapPath(key, oldPath, newPath); if (target !== key) changed = true; out[target] = value; } if (changed) settings.collapsed = out; }
+  if (settings.collapsed) {
+    const out: Record<string, boolean> = {};
+    for (const [key, value] of Object.entries(settings.collapsed)) {
+      let target = key;
+      if (key.startsWith("binder:vault:")) target = `binder:vault:${remapPath(key.slice(13), oldPath, newPath)}`;
+      else if (key.startsWith("research-group:primary:") || key.startsWith("research-group:linked:")) {
+        const prefixEnd = key.indexOf(":", 15) + 1;
+        try {
+          const parsed = JSON.parse(key.slice(prefixEnd)) as unknown;
+          if (Array.isArray(parsed) && parsed.length === 3 && parsed.every((item) => typeof item === "string")) {
+            const [projectPath, workspacePath, scopeMode] = parsed as [string, string, string];
+            const nextProject = remapPath(projectPath, oldPath, newPath);
+            const nextWorkspace = workspacePath ? remapPath(workspacePath, oldPath, newPath) : "";
+            target = `${key.slice(0, prefixEnd)}${JSON.stringify([nextProject, nextWorkspace, scopeMode])}`;
+          }
+        } catch {
+          // Leave malformed keys untouched.
+        }
+      } else if (!key.includes(":")) target = remapPath(key, oldPath, newPath);
+      if (target !== key) changed = true;
+      out[target] = value;
+    }
+    if (changed) settings.collapsed = out;
+  }
   { const next = remapValue(settings.binderSelectedPath, oldPath, newPath); if (next !== settings.binderSelectedPath && next !== undefined) { settings.binderSelectedPath = next; changed = true; } }
   for (const entries of [settings.filPlaceholders, settings.filOrigins]) { if (entries) for (const key of Object.keys(entries)) { const value = entries[key]; const next = remapPath(value, oldPath, newPath); if (next !== value) { entries[key] = next; changed = true; } } }
   if (settings.notesPinned) {

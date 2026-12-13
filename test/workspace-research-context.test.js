@@ -9,6 +9,9 @@ import { resolveBibliographySourceInResearchRoot } from "../src/services/bibliog
 import FeuilletsPlugin from "../src/main.js";
 import { createFakeVault } from "./helpers/fake-vault.js";
 
+import { resolveResearchDocumentContext } from "../src/services/research-document-context.js";
+import { referenceSourceRecords } from "../src/services/research-reference-search.js";
+
 function makeFixture() {
   const project = new TFolder("Projet");
   const manuscript = new TFolder("Projet/Manuscrit");
@@ -184,4 +187,17 @@ test("getCitationFolders conserve le projet seul sans workspace et agrège le wo
     "Documentation/Partie 1/Sources",
     "Documentation/Notes externes/Sources",
   ]);
+});
+
+
+test("la recherche de fiches ne parcourt pas une branche Sources liée à un espace frère", async () => {
+  const state = makeFixture();
+  const foreign = await state.app.vault.createFolder(`${state.projectSources.path}/Recherche du frère`);
+  const hidden = await state.app.vault.create(`${foreign.path}/Fiche du frère.md`, "# Fiche");
+  const shared = await state.app.vault.create(`${state.projectSources.path}/Fiche commune.md`, "# Fiche");
+  state.settings.projectMeta[state.manuscript.path].researchFolderLinks[state.sibling.path] = foreign.path;
+  const workspace = resolveResearchDocumentContext(state.app, state.settings, state.manuscript, state.workspace, "workspace");
+  assert.deepEqual(referenceSourceRecords(state.app, state.settings, workspace, () => ({})).map(({ file }) => file.path), [shared.path]);
+  const project = resolveResearchDocumentContext(state.app, state.settings, state.manuscript, state.workspace, "project");
+  assert.ok(referenceSourceRecords(state.app, state.settings, project, () => ({})).some(({ file }) => file.path === hidden.path));
 });

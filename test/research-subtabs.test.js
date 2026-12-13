@@ -908,7 +908,7 @@ test("\"Recherche du projet\" contains the project's physical folders, including
   const { contentEl } = await renderWithDocument(fixture, { scopeMode: "project" });
   const projectHead = contentEl.find(".feuillets-research-category-head");
   assert.ok(projectHead);
-  assert.equal(projectHead.text, t("shared.research.projectResearch"));
+  assert.equal(projectHead.text, `${t("shared.research.projectResearch")} · ${fixture.projectRoot.name}`);
 
   const titles = sectionTitles(contentEl);
   assert.ok(titles.includes("Personnages"));

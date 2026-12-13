@@ -38,6 +38,16 @@ Go to [installation](#installation), [try Candide](docs/DISCOVER.md#discover-feu
 - **Change the scope.** A volume can have its own composition, and a [workspace](docs/WORKSPACES.md) can inherit settings and resources from the project. Works and workspaces apply to existing folders.
 - **Produce several outputs.** Optional semantic roles let you hide solutions on a student worksheet, include them in an answer key, and collect definitions for revision. [Presentation](docs/PRESENTATION-EN.md) uses the lesson for slides and handouts.
 
+### External documents
+
+On Obsidian desktop, open **Research → Folders** and use the folder menu to link a folder or a single document to the current project, workspace, or sheet. The Binder’s Research menu also links resources to a specific Binder item. You can also drop files or folders from the system file manager into **Folders**. An external folder can serve as a reusable library. Once it is registered, browse it from the folder menu or link one of its subfolders from the tree. Feuillets reuses the saved location and access for entries under that library.
+
+You choose what Feuillets can access. It requests read permission and lists entries only when you expand a folder. Feuillets never reads document contents during browsing, downloads or transmits them, or alters the originals. Opening a document hands its local URL to Obsidian and the operating system. Your system may download an online-only file at that point. Detaching an association leaves the original and its Markdown notes in place.
+
+A newly registered location may need its absolute path once. The browser lets Feuillets check the selected name and resolve descendants of an existing library. It does not expose a new selection’s absolute path. Use the resource menu to correct a path, relocate a moved library, or renew access after restarting Obsidian. Paths and file-system access are stored on this device. Project associations are stored in the vault’s Feuillets settings.
+
+Source notes are ordinary Markdown files in the vault’s contextual research folder. They use the project’s Sources template and contain both an `external_documents` property and a standard `file:///` link. The document menu can open any matching note, create another one, or add the document to the open or most recently used source note in that project. Markdown links point to the original absolute path and may need updating if the file moves. On mobile, source notes remain available, and external browsing commands are hidden.
+
 ## Outputs, exchange, and companions
 
 Export **Markdown, PDF, DOCX, EPUB, ODT**, or a [Pandoc package](docs/BIBTEX-CITATIONS-AND-PANDOC.md#use-a-pandoc-package) for an external workflow. PDF uses system printing on desktop. Check [compatibility](docs/COMPATIBILITY-AND-LIMITS.md) for covers, drop caps, equations, note rendering, and mobile limitations.

@@ -27,23 +27,32 @@ export function renderCollapsibleHead(container: ObsidianElement, {
   classes,
   title,
   icon,
+  chevron = false,
   collapsed,
   collapseKey,
   settings,
   onToggle,
+  manageCollapse = true,
   onCreate,
 }: {
-  classes: { section: string; head: string; icon: string; title: string };
+  classes: { section: string; head: string; icon: string; title: string; chevron?: string };
   title: string;
   icon?: string;
+  chevron?: boolean;
   collapsed: boolean;
   collapseKey: string;
   settings: CollapsibleSettings;
   onToggle: () => void | Promise<void>;
+  manageCollapse?: boolean;
   onCreate?: (event: MouseEvent) => void;
 }) {
   const section = container.createDiv({ cls: classes.section });
   const head = section.createDiv({ cls: classes.head });
+
+  if (chevron) {
+    const chevronSpan = head.createSpan({ cls: classes.chevron || "feuillets-research-group-chevron" });
+    setIcon(chevronSpan, collapsed ? "chevron-right" : "chevron-down");
+  }
 
   if (icon) {
     const iconSpan = head.createSpan({ cls: classes.icon });
@@ -65,8 +74,10 @@ export function renderCollapsibleHead(container: ObsidianElement, {
 
   head.addEventListener("click", () => {
     void (async () => {
-      if (collapsed) delete settings.collapsed[collapseKey];
-      else settings.collapsed[collapseKey] = true;
+      if (manageCollapse) {
+        if (collapsed) delete settings.collapsed[collapseKey];
+        else settings.collapsed[collapseKey] = true;
+      }
       await onToggle();
     })();
   });

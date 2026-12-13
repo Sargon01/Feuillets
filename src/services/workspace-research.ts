@@ -3,6 +3,7 @@ import type { App } from "obsidian";
 import { folderPathToRelativeScope } from "../carnet/core/folder-carnets.js";
 import { getProjectFolder } from "./folder-structure.js";
 import { getResearchRoot } from "./research.js";
+import { researchPathContains } from "./research-document-context.js";
 
 export type WorkspaceResearchResolution = {
   folder: TFolder | null;
@@ -80,7 +81,7 @@ export function resolveActiveFileResearchFolders(
   const activeFilePath = normalizePath(activeFile.path);
 
   // workspaceFolder must belong to the active project
-  if (workspacePath !== rootPath && !workspacePath.startsWith(`${rootPath}/`)) {
+  if (!researchPathContains(rootPath, workspacePath)) {
     return [];
   }
 

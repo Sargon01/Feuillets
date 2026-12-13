@@ -1,7 +1,7 @@
 import { TFile, TFolder, normalizePath, type App } from "obsidian";
-import { folderPathToRelativeScope } from "../carnet/core/folder-carnets.js";
+import { researchPathContains } from "./research-document-context.js";
 import { getProjectFolder, getOrderedChildren } from "./folder-structure.js";
-import { getResearchRoot } from "./research.js";
+import { getResearchRoot, researchCategoryFolder } from "./research.js";
 import { resolveWorkspaceResearchFolder } from "./workspace-research.js";
 import { RESEARCH_FOLDERS, researchFolderNames } from "../utils/project-modes.js";
 
@@ -75,8 +75,7 @@ export function resolveWorkspaceResearchContext(
     return roots;
   }
 
-  const relative = folderPathToRelativeScope(projectRoot.path, workspaceFolder.path);
-  if (!relative) {
+  if (workspaceFolder.path === projectRoot.path || !researchPathContains(projectRoot.path, workspaceFolder.path)) {
     if (projectResearch) addUnique(roots, seen, { folder: projectResearch, origin: "project", sourceBinderPath: null });
     return roots;
   }
@@ -142,12 +141,12 @@ export function getGenuineSourcesRoots(
 
   const addSourcesFromRoot = (researchRoot: TFolder | null | undefined): void => {
     if (!researchRoot) return;
-    if (researchRoot.name === "Sources" && !seen.has(researchRoot.path)) {
+    if (researchFolderNames(RESEARCH_FOLDERS, "sources").includes(researchRoot.name) && !seen.has(researchRoot.path)) {
       seen.add(researchRoot.path);
       genuineRoots.push(researchRoot);
       return;
     }
-    const child = app.vault.getAbstractFileByPath(normalizePath(`${researchRoot.path}/Sources`));
+    const child = researchCategoryFolder(app, researchRoot.path, RESEARCH_FOLDERS, "sources");
     if (child instanceof TFolder && !seen.has(child.path)) {
       seen.add(child.path);
       genuineRoots.push(child);

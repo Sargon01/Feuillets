@@ -1,3 +1,4 @@
+import { ExternalResearch, removeExternalOwners, type ExternalWindow } from "./services/external-research.js";
 import { preparePacketOutputs, readPacketLetter, type EditorialPacketApi } from "./services/editorial-packet.js";
 import { EditorialPacketPreview } from "./ui/editorial-packet-preview.js";
 import { resolveEditorialDocument } from "./services/editorial-document.js";
@@ -1966,12 +1967,14 @@ class FeuilletsPlugin extends Plugin {
     this.registerEvent(this.app.vault.on("delete", (file) => {
       if (isRewriteHistoryPath(file.path)) return;
       notifyCrossReferenceEditors(this.app, CROSS_REFERENCE_DEBOUNCE_MS, [file.path]);
+      let referencesChanged = removeExternalOwners(this.settings, file.path);
       const documents = this.settings.editorialDocuments;
       if (documents) {
         const deleted = Object.keys(documents).filter(path => path === file.path || path.startsWith(file.path + "/"));
         for (const path of deleted) delete documents[path];
-        if (deleted.length) void this.saveSettings();
+        referencesChanged ||= deleted.length > 0;
       }
+      if (referencesChanged) void this.saveSettings();
       if (file instanceof TFile) this.projectDraftAutoRenamer?.cancel(file);
       if (this.isLayoutReady) {
         if (this.settings.projectFolder && (file.path === this.settings.projectFolder || this.settings.projectFolder.startsWith(file.path + "/"))) {
@@ -3185,7 +3188,17 @@ class FeuilletsPlugin extends Plugin {
     }
   }
 
+  private externalResearch?: ExternalResearch;
+
+  getExternalResearch(): ExternalResearch | undefined {
+    if (Platform.isMobile || typeof window === "undefined") return undefined;
+    const host = window as ExternalWindow;
+    if (!host.showDirectoryPicker || !host.indexedDB) return undefined;
+    return this.externalResearch ??= new ExternalResearch(host.indexedDB, this.app.vault.getName());
+  }
+
   onunload() {
+    this.externalResearch?.dispose();
     disposePdfExports(this.app);
     void this.rewriteHistory?.dispose();
     this._searchReplaceBar?.close();

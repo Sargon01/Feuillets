@@ -1,0 +1,33 @@
+name: Obsidian Review
+
+on:
+  push:
+    branches:
+      - "review/**"
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  obsidian-review:
+    name: Obsidian official validation (PR strict)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Run official Obsidian workflow
+        uses: obsidianmd/obsidian-workflows@v1
+        with:
+          mode: pr
+          scanner-lint: true
+          strict: true

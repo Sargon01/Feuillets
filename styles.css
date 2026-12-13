@@ -4360,6 +4360,72 @@ body.feuillets-text-width
   margin-bottom: var(--size-4-5);
 }
 
+.feuillets-research-body > .feuillets-research-primary-group {
+  margin-top: 0;
+  border-top: none;
+  padding-top: 0;
+}
+
+.feuillets-research-primary-group > .feuillets-notes-section-head,
+.feuillets-research-linked-group > .feuillets-notes-section-head {
+  padding: var(--size-4-1) var(--size-4-3);
+  gap: 6px;
+  min-height: 28px;
+}
+
+.feuillets-research-group-chevron {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.feuillets-research-group-chevron svg {
+  width: 12px;
+  height: 12px;
+}
+
+.feuillets-research-primary-group > .feuillets-notes-section-head .feuillets-notes-section-icon,
+.feuillets-research-linked-group > .feuillets-notes-section-head .feuillets-notes-section-icon {
+  flex-shrink: 0;
+  color: inherit;
+}
+
+.feuillets-research-primary-group > .feuillets-notes-section-head:hover .feuillets-research-group-chevron,
+.feuillets-research-linked-group > .feuillets-notes-section-head:hover .feuillets-research-group-chevron {
+  color: var(--text-normal);
+}
+
+.feuillets-research-primary-group > .feuillets-notes-section-head > .feuillets-notes-section-title,
+.feuillets-research-linked-group > .feuillets-notes-section-head > .feuillets-notes-section-title {
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.feuillets-research-primary-group > .feuillets-notes-section-head > .feuillets-research-category-head {
+  padding: 0;
+  color: inherit;
+}
+
+/* Hiérarchie progressive des dossiers de premier niveau sous les grandes
+   rubriques Recherche : repère vertical centré sous le chevron parent
+   (18px) et icônes de niveau 1 alignées sous l'icône de la grande rubrique,
+   à l'identique dans Recherche du projet / de l'espace et Recherches liées. */
+.feuillets-research-body > .feuillets-research-section {
+  margin-top: 0;
+  margin-bottom: 0;
+  margin-left: 18px;
+  padding: var(--size-4-2) var(--size-4-3) var(--size-4-2) 10px;
+  border-left: 1px solid var(--background-modifier-border);
+}
+
+.feuillets-research-body > .feuillets-research-primary-group + .feuillets-research-section {
+  border-top: none;
+  padding-top: var(--size-4-1);
+}
+
 /* Micro-correctif "Dossiers associés" — même grammaire visuelle que les
    rubriques Recherche existantes (.feuillets-notes-section-title), pas un
    nouvel encadré : juste un intitulé discret au-dessus des dossiers
@@ -4371,7 +4437,34 @@ body.feuillets-text-width
 }
 
 .feuillets-research-linked-list {
-  margin-left: var(--size-4-3);
+  margin-left: 18px;
+  padding-left: 10px;
+  border-left: 1px solid var(--background-modifier-border);
+}
+
+.feuillets-research-linked-list .feuillets-research-section {
+  margin-top: 0;
+  margin-bottom: 0;
+  padding: var(--size-4-2) var(--size-4-3) var(--size-4-2) 0;
+}
+
+.feuillets-research-linked-list .feuillets-external-resources > .feuillets-research-section:not(.feuillets-external-section) {
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.feuillets-research-linked-list > .feuillets-research-section:first-child,
+.feuillets-research-linked-list > .feuillets-external-resources:first-child > .feuillets-research-section:first-child {
+  border-top: none;
+  padding-top: var(--size-4-1);
+}
+
+/* Niveau 2 (contenu direct d'un dossier de premier niveau, interne ou externe) :
+   repère vertical centré sous l'icône du dossier parent, cohérent avec
+   .feuillets-research-nested pour les niveaux suivants. */
+.feuillets-research-section > .feuillets-research-list {
+  margin-left: 7px;
+  padding-left: 7px;
+  border-left: 1px solid var(--background-modifier-border);
 }
 
 .feuillets-research-linked-badge {
@@ -4408,7 +4501,7 @@ body.feuillets-text-width
    encadré. L'imbrication des sous-dossiers et fichiers n'est visible
    que par l'indentation. */
 .feuillets-research-container .feuillets-research-item {
-  padding: 0 6px;
+  padding: 0 0 0 6px;
 }
 
 .feuillets-reference-settings {
@@ -13365,4 +13458,23 @@ body.feuillets-writing-colors .workspace-leaf-content[data-type="feuillets-scriv
 
 .feuillets-date-range-bound {
   margin-bottom: var(--size-4-2);
+}
+
+.feuillets-external-section > .feuillets-notes-section-head > .feuillets-notes-section-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.feuillets-external-resources .feuillets-external-unavailable > .feuillets-research-item-header > .feuillets-research-item-name {
+  color: var(--text-muted);
+}
+
+.feuillets-external-resources .feuillets-external-state {
+  overflow-wrap: anywhere;
+}
+
+.feuillets-external-filtered {
+  display: none;
 }
