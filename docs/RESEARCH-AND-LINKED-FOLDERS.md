@@ -67,9 +67,33 @@ The major sections—**Project Research**, **Workspace Research** (when it has a
 
 See [One project, multiple workspaces](WORKSPACES.md).
 
-## External documentary resources (outside the vault)
+## Active Reading and external documentary resources
 
-Feuillets is not a document management system: its philosophy is to **centralize workflows without centralizing data**. Your archive folders, PDF corpora, course materials, or working documents remain where they live on your computer—never copied into the vault and never taken over by the plugin—while becoming directly accessible in the context of your projects, workspaces, and sheets.
+True to **“text before system”**, Feuillets is not a document management system: its philosophy is to **centralize workflows without centralizing data**. Your archive folders, PDF corpora, course materials, and linked libraries remain where they live—never copied and never taken over by the plugin—while becoming directly usable for reading and writing Source sheets in the context of your projects, workspaces, and sheets.
+
+### Active Reading (internal and external documents)
+
+Inspired by the reading-sheet method, **Active Reading** supports the material conditions of intellectual work without automating reading (no automatic text extraction, no automatic summaries, no proprietary annotation engine).
+
+For any PDF—whether in **Project Research**, **Workspace Research**, a **linked vault folder**, or an **external folder outside the vault**—**Open with its reading sheet** (`book-open` icon):
+
+- opens the **PDF on the left** and its **editable Source sheet on the right**, focusing the editor;
+- reuses existing panes whenever the PDF or Source sheet is already open, without overwriting unrelated drafts;
+- offers to create a Source sheet from the project’s `Sources.md` template when none exists, opens it directly when one exists, or shows a disambiguated picker when several are linked;
+- uses **Obsidian’s native PDF viewer exclusively** for internal vault PDFs, and Chromium’s native PDF viewer (`<embed type="application/pdf">` over a temporary Blob URL revoked on close) for external PDFs on desktop.
+
+**Bidirectional navigation:** from any Source sheet containing a link to an external or internal PDF (in Source mode, Live Preview, Reading view, or Continuous), right-clicking the link opens the PDF side by side on the left while keeping the Source sheet open on the right (plus Preview, Open original, and Copy link for external PDFs). Normal left-click behavior and Obsidian’s native context menu are fully preserved.
+
+### Source sheet parity for internal and linked vault documents
+
+All citable documentary formats (PDF, Word, ODT, RTF, EPUB, HTML, plain text) in Project Research, Workspace Research, and linked vault folders share the same Source sheet actions as external documents: opening linked sheets, linking to the active sheet or any existing Source sheet in the active context, and creating a new or additional Source sheet. Every new sheet created from a linked document is placed in the active project or workspace’s canonical `Sources` folder (never inside the linked library, even if it happens to be named `Sources`), using the `attachments` YAML property and a clickable internal wikilink; pre-existing sheets stay untouched with no automatic migration, and technical folders (snapshots, backups, trash) are excluded.
+
+### Integrated consultation and reading memory for external PDFs (desktop)
+
+- **Floating preview**: hovering or focusing an external PDF shows the same eye button as internal PDFs, opening a floating preview without copying the file into the vault.
+- **Open side by side**: opens the PDF in a real adjacent Obsidian pane with its real filename in the tab title; clicking the filename still opens the original in the system application.
+- **Reading position memory**: a discreet bookmark action in the PDF pane header or floating preview header lets you save a page number manually (stored locally in IndexedDB by real document identity, never by temporary Blob URL) and automatically resume at `#page=N`, including after restarting Obsidian.
+- **Cleaner external tree**: OS metadata files (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`) are hidden automatically without ever deleting them from disk.
 
 ### Linking an external folder or document
 
@@ -105,12 +129,13 @@ Each Source sheet remains a plain Markdown file containing the `external_documen
 - **Detach**: removes only the link between the external resource and the current context (project, workspace, or sheet). Original files and Markdown notes remain untouched.
 - **Permanently forget a root**: available from existing menus (including for a root that is no longer linked to any context), this removes the locally saved path and IndexedDB handle on this device. If the root still has active associations, Feuillets informs you and asks for confirmation before removing them. Original files and Markdown Source sheets are never deleted.
 
-### Known limitations of external resources
+### Known limitations of external resources and reading memory
 
+- **Manual page saving (external PDFs)**: Chromium’s public Web APIs do not expose the current page inside `<embed type="application/pdf">`; the page to resume must therefore be saved via the bookmark action for automatic `#page=N` restoration. For internal PDFs, Feuillets relies on Obsidian’s native PDF viewer (passing `#page=N` when present in a link).
 - **Initial path entry for an unknown root**: for security reasons, Web APIs available inside Obsidian do not expose the absolute path of a newly selected or dropped external folder or file. For an unknown root, Feuillets may prompt once for its absolute path; once that root is remembered, its subfolders and documents resolve automatically.
 - **Permission renewal**: read permission on an external folder may need to be renewed after restarting Obsidian.
 - **Absolute links**: local paths and `file:///` links written into Source sheets are absolute and device-specific; if a file moves, the Markdown link may need updating.
-- **Desktop only**: external resource browsing relies on desktop Web APIs. On mobile, Markdown Source sheets remain available while external browsing commands are hidden.
+- **Desktop only for out-of-vault resources**: external folder browsing and integrated external PDF viewing rely on desktop Web APIs. On mobile, Markdown Source sheets and Active Reading on internal vault PDFs remain fully available while external browsing commands are hidden.
 
 ## Workspaces in split view
 

@@ -1,10 +1,10 @@
 # Compatibilité et limites
 
-[English](COMPATIBILITY-AND-LIMITS.md) · [Documentation](README.md) · Feuillets 4.3.0
+[English](COMPATIBILITY-AND-LIMITS.md) · [Documentation](README.md) · Feuillets 4.4.0
 
 ## Plateformes
 
-Feuillets 4.3.0 requiert Obsidian 1.13.0 ou ultérieur. Les fonctions marquées « accessibles » sur mobile sont déduites des manifestes et des chemins du code. Leur disponibilité ne constitue pas un résultat de recette sur appareil. Les rapports de [validation](README.md#archives-et-notes-de-version--archives-and-release-notes) nomment les environnements et scénarios effectivement observés.
+Feuillets 4.4.0 requiert Obsidian 1.13.0 ou ultérieur. Les fonctions marquées « accessibles » sur mobile sont déduites des manifestes et des chemins du code. Leur disponibilité ne constitue pas un résultat de recette sur appareil. Les rapports de [validation](README.md#archives-et-notes-de-version--archives-and-release-notes) nomment les environnements et scénarios effectivement observés.
 
 | Plateforme | Flux et contraintes |
 |---|---|
@@ -14,16 +14,17 @@ Feuillets 4.3.0 requiert Obsidian 1.13.0 ou ultérieur. Les fonctions marquées 
 | iOS | Classeur, Continu, Recherche, Aperçu et exports non imprimés sont accessibles d’après le code. En **Révision DOCX**, sélectionnez un fichier déjà dans le coffre. L’exploration des ressources externes hors du coffre (commandes masquées ; les fiches Sources Markdown restent accessibles), l’import Scrivener, le correcteur Grammalecte et l’impression PDF du manuscrit ou du Dossier éditorial sont indisponibles. L’impression depuis Présentation dépend de la WebView. Aucune recette physique iOS documentée ici. |
 | Android | Même périmètre déduit, avec les sélecteurs de fichiers et gestes propres à Android. Les menus, la manipulation Canvas, l’import depuis un emplacement externe et l’impression de Présentation restent à vérifier sur appareil. L’exploration des ressources externes hors du coffre est indisponible (les fiches Sources Markdown restent accessibles). Aucune recette physique Android documentée ici. |
 
-### Ressources documentaires externes
+### Lecture active et ressources documentaires externes
 
-L’exploration des dossiers et documents externes (hors du coffre) est disponible sur **Obsidian ordinateur uniquement** via les API Web standard (sans Node.js ni API privée Electron). Elle obéit aux limites suivantes :
+L’exploration et la consultation intégrée des dossiers et PDF externes (hors du coffre) sont disponibles sur **Obsidian ordinateur uniquement** via les API Web standard (`FileSystemFileHandle.getFile()`, URL Blob temporaire révoquée à la fermeture et `<embed type="application/pdf">`, sans Node.js ni API privée Electron). Elles obéissent aux limites suivantes :
 
+- **Mémoire de lecture des PDF externes** : les API Web publiques de Chromium ne donnant pas accès à la page courante du lecteur intégré, la mémorisation de la page est manuelle (action marque-page) et sa reprise est automatique à l’ouverture (`#page=N`). Pour les PDF internes au coffre, Feuillets utilise exclusivement le lecteur PDF natif d’Obsidian.
 - **Première saisie du chemin** : pour une racine inconnue, les API Web ne fournissent pas le chemin absolu d’une sélection ou d’un glisser-déposer ; une saisie unique peut être demandée. Une fois la racine mémorisée, ses sous-dossiers et documents sont résolus automatiquement.
 - **Renouvellement des autorisations** : l’accès en lecture accordé à un dossier externe peut devoir être réautorisé après un redémarrage d’Obsidian.
 - **Liens absolus** : les chemins locaux et les liens `file:///` inscrits dans les fiches Sources sont absolus et propres à l’appareil ; un déplacement du fichier peut nécessiter leur mise à jour.
-- **Mobile** : les commandes d’exploration externe sont masquées sur mobile, tandis que les fiches Sources Markdown présentes dans le coffre restent consultables et éditables normalement.
+- **Mobile** : les commandes d’exploration et de consultation hors coffre sont masquées sur mobile, tandis que les fiches Sources Markdown et la Lecture active sur les PDF internes du coffre restent pleinement accessibles.
 
-Voir [Recherche et dossiers associés](RECHERCHE-ET-DOSSIERS-ASSOCIES.md#ressources-documentaires-externes-hors-du-coffre).
+Voir [Recherche et dossiers associés](RECHERCHE-ET-DOSSIERS-ASSOCIES.md#lecture-active-et-ressources-documentaires-externes).
 
 La réorganisation de texte dans Continu reste interne au même feuillet. Ses frontières protègent les fichiers sources. Utilisez l’éditeur Markdown natif pour les commandes de **Disposition**, le traitement du collage d’image et les options typographiques qui s’appuient sur les touches. Consultez le [guide Continu](MODE-CONTINU.md) avant un remplacement global ou une restauration.
 

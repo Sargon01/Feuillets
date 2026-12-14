@@ -8,7 +8,7 @@ Feuillets brings writing, structure, research, revision, and editorial productio
 
 Go to [installation](#installation), [try Candide](docs/DISCOVER.md#discover-feuillets-in-five-minutes-with-candide), or browse the [guides](docs/README.md).
 
-**Feuillets 4.3.0** extends Research to external documentary resources on desktop—folders, documents, reusable roots, drag-and-drop, and Markdown Source sheets—to **centralize workflows without centralizing data**, alongside contextual Research harmonization in Free projects, collapsible major sections, and a clearer tree hierarchy. [Release notes](CHANGELOG.md#430) · [Research and linked folders](docs/RESEARCH-AND-LINKED-FOLDERS.md) · [Compatibility and limits](docs/COMPATIBILITY-AND-LIMITS.md)
+**Feuillets 4.4.0** introduces **Active Reading** across both external and in-vault documents: floating preview and side-by-side panes for external PDFs (with manual page bookmarking and automatic `#page=N` resume on desktop), one-click **Open with its reading sheet** placing the PDF on the left and its editable Source sheet on the right, bidirectional right-click navigation from Source sheets (including Continuous), and full Source-sheet parity for linked vault libraries using Obsidian’s native PDF viewer. [Release notes](CHANGELOG.md#440) · [Research and linked folders](docs/RESEARCH-AND-LINKED-FOLDERS.md) · [Compatibility and limits](docs/COMPATIBILITY-AND-LIMITS.md)
 
 ## Choose a workflow
 
@@ -38,15 +38,15 @@ Go to [installation](#installation), [try Candide](docs/DISCOVER.md#discover-feu
 - **Change the scope.** A volume can have its own composition, and a [workspace](docs/WORKSPACES.md) can inherit settings and resources from the project. Works and workspaces apply to existing folders.
 - **Produce several outputs.** Optional semantic roles let you hide solutions on a student worksheet, include them in an answer key, and collect definitions for revision. [Presentation](docs/PRESENTATION-EN.md) uses the lesson for slides and handouts.
 
-### External documentary resources
+### Active Reading and documentary resources
 
-Feuillets is not a document management system: it **centralizes workflows without centralizing data**. On Obsidian desktop, open **Research → Folders** and use the folder menu to link an external folder or document to the current project, workspace, or sheet, or use the Binder’s Research menu for a specific item. You can also drag and drop folders or files from your system file manager into **Folders**. Registering an external folder as a **reusable documentary root** lets you browse it from the folder menu and link its subfolders or documents without re-entering paths; dropped items under a known root resolve automatically.
+Feuillets puts **text before system** and is not a document management system: it **centralizes workflows without centralizing data**. Whether a document lives in Project Research, Workspace Research, a linked vault library, or an external folder on your computer, your original libraries stay untouched and uncopied while becoming directly usable in the context of your projects, workspaces, and sheets.
 
-You stay in control of access. Feuillets requests read permission and lists entries only when you expand a folder. It never reads document contents while browsing, never uploads them, and never alters originals. Opening a document hands its local URL to Obsidian and your operating system (which may trigger an on-demand download for cloud-only files). **Detaching** removes only the contextual link; **forgetting a root** removes the locally saved path and browser handle (after confirming if links still exist), without ever deleting original files or Markdown notes.
+- **External documentary resources (desktop)**: from **Research → Folders** or the Binder’s Research menu, link external folders or files, drag and drop from your system file manager, or register a **reusable documentary root**. Browsing is on demand and read-only (OS metadata files such as `.DS_Store` and `Thumbs.db` are hidden without touching disk).
+- **Integrated external PDF consultation (desktop)**: hover or focus an external PDF to use the same **eye preview button** as internal PDFs (floating preview powered by Chromium’s native PDF viewer over a temporary Blob URL systematically revoked on close or unload), or choose **Open side by side** from its menu. Clicking the filename still opens the original in your system app. A discreet **bookmark** action in the PDF header lets you save a page number locally per document and automatically reopen at `#page=N` across restarts.
+- **Active Reading (internal and external parity)**: choose **Open with its reading sheet** (`book-open`) on any PDF—internal or external—to place the PDF on the left and its editable **Source sheet** on the right (reusing existing panes without overwriting unrelated open drafts, creating from your `Sources.md` template when none exists, or picking when several are linked). Right-clicking a PDF link inside a Source sheet (Source, Live Preview, Reading view, or Continuous) opens the PDF on the left while keeping your Source sheet on the right. Internal PDFs always use Obsidian’s native PDF viewer, and new Source sheets for linked documents are always created in the active project or workspace’s canonical `Sources` folder.
 
-**Source sheets** are ordinary Markdown files stored in the contextual Research folder using the project’s Sources template, with an `external_documents` property and a standard `file:///` link. From the document menu, you can open matching notes, create a new Source sheet, or append the document to the open or most recently used Source sheet. In Free projects, contextual Research avoids duplicate root entries while keeping associations intact inside isolated workspaces; **Project Research**, **Workspace Research**, and **Linked Research** are all collapsible with progressive tree indentation.
-
-**Known limits:** Web APIs do not expose the absolute path of a newly chosen external folder or file, so an unknown root may require entering its absolute path once. Read access may need to be renewed after restarting Obsidian (via the resource menu, which also lets you fix a path or relocate a moved root). Markdown `file:///` links reference local absolute paths and may need updating if a file moves. External resource browsing is available on desktop only; on mobile, Markdown Source sheets remain accessible and external browsing commands are hidden. See [Research and linked folders](docs/RESEARCH-AND-LINKED-FOLDERS.md#external-documentary-resources-outside-the-vault).
+**Known limits:** Chromium’s public Web APIs do not expose the current page of an external PDF, so page memory requires saving the page manually for automatic `#page=N` resume; internal PDFs rely on Obsidian’s native PDF viewer (honoring `#page=N` subpaths in links). Unknown external roots may require one-time absolute path entry, read permissions may need renewal after restarting Obsidian, and `file:///` links in Source sheets point to local absolute paths. Out-of-vault browsing and viewing are desktop-only; on mobile, Source sheets and internal PDF Active Reading remain available while external browsing commands are hidden. See [Research and linked folders](docs/RESEARCH-AND-LINKED-FOLDERS.md#active-reading-and-external-documentary-resources).
 
 ## Outputs, exchange, and companions
 
@@ -64,7 +64,7 @@ See [installation and integrations](docs/COMPANIONS-AND-INTEGRATIONS.md). You ca
 
 ## Installation
 
-Feuillets 4.3.0 requires **Obsidian 1.13.0 or later**.
+Feuillets 4.4.0 requires **Obsidian 1.13.0 or later**.
 
 ### Community plugins
 
@@ -72,7 +72,7 @@ Open **Settings → Community plugins → Browse**, search for **Feuillets**, th
 
 ### Manual installation
 
-Download `main.js`, `manifest.json`, and `styles.css` from the [4.3.0 release](https://github.com/Sargon01/Feuillets/releases/tag/4.3.0). Place the three files in `.obsidian/plugins/feuillets/` in your vault, reload Obsidian, and enable Feuillets under Community plugins.
+Download `main.js`, `manifest.json`, and `styles.css` from the [4.4.0 release](https://github.com/Sargon01/Feuillets/releases/tag/4.4.0). Place the three files in `.obsidian/plugins/feuillets/` in your vault, reload Obsidian, and enable Feuillets under Community plugins.
 
 ## Documentation
 

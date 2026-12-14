@@ -32,8 +32,9 @@ Sur ordinateur, le panneau Recherche peut également référencer des dossiers e
 
 - l’accès repose sur une sélection ou un dépôt explicite de l’utilisateur ;
 - le parcours est strictement en lecture seule et à la demande (aucune lecture du contenu des fichiers, aucun envoi réseau, aucune modification des originaux) ;
-- les chemins et handles restent stockés localement sur l’appareil, et toute racine mémorisée peut être oubliée définitivement (suppression du chemin local et du handle IndexedDB) sans jamais supprimer les fichiers originaux ni les fiches Sources Markdown ;
-- l’ouverture d’un document transmet son URL locale `file:///` à Obsidian et au système d’exploitation.
+- les chemins, handles et positions de lecture mémorisées restent stockés localement sur l’appareil dans IndexedDB, et toute racine mémorisée peut être oubliée définitivement (suppression du chemin local, du handle et des positions de lecture associées) sans jamais supprimer les fichiers originaux ni les fiches Sources Markdown ;
+- la consultation intégrée d’un PDF externe n’est déclenchée que par une action explicite de l’utilisateur (`getFile()` + `URL.createObjectURL()` dans `<embed type="application/pdf">`, sans copie dans le coffre ni conversion base64), et l’URL Blob temporaire est systématiquement révoquée (`URL.revokeObjectURL()`) à la fermeture, au remplacement ou au déchargement du plugin ;
+- l’ouverture dans l’application système transmet l’URL locale `file:///` à Obsidian et au système d’exploitation.
 
 ## Import Scrivener
 

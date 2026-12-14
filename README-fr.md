@@ -8,7 +8,7 @@ Feuillets réunit l’écriture, la structuration, la documentation, la révisio
 
 Accédez à l’[installation](#installation), au [démarrage avec Candide](docs/DECOUVRIR.md#découvrir-feuillets-en-cinq-minutes-avec-candide) ou aux [guides](docs/README.md).
 
-**Feuillets 4.3.0** ouvre la Recherche aux ressources documentaires externes sur ordinateur — dossiers, documents, racines réutilisables, glisser-déposer et fiches Sources Markdown — pour **centraliser les usages sans centraliser les données**, avec harmonisation contextuelle dans les projets Libres, rubriques repliables et hiérarchie visuelle affinée. [Notes de version](CHANGELOG.md#430) · [Recherche et dossiers associés](docs/RECHERCHE-ET-DOSSIERS-ASSOCIES.md) · [Compatibilité et limites](docs/COMPATIBILITE-ET-LIMITES.md)
+**Feuillets 4.4.0** introduit la **Lecture active** pour les documents externes comme internes au coffre : aperçu flottant et ouverture côte à côte des PDF externes (avec mémorisation manuelle et reprise automatique à `#page=N` sur ordinateur), commande **Ouvrir avec sa fiche de lecture** plaçant le PDF à gauche et sa fiche Source éditable à droite, navigation bidirectionnelle au clic droit depuis les fiches Sources (y compris en Continu) et parité complète des bibliothèques liées du coffre avec le lecteur PDF natif d’Obsidian. [Notes de version](CHANGELOG.md#440) · [Recherche et dossiers associés](docs/RECHERCHE-ET-DOSSIERS-ASSOCIES.md) · [Compatibilité et limites](docs/COMPATIBILITE-ET-LIMITES.md)
 
 ## Choisir un parcours
 
@@ -38,15 +38,15 @@ Accédez à l’[installation](#installation), au [démarrage avec Candide](docs
 - **Adapter la portée.** Un tome peut avoir sa propre composition et un [espace de travail](docs/ESPACES-DE-TRAVAIL.md) peut hériter de réglages et de ressources du projet. Les ouvrages et les espaces s’appliquent aux dossiers existants.
 - **Décliner un document.** Des rôles sémantiques facultatifs dans le Markdown permettent de masquer les solutions pour la fiche élève, de les inclure dans le corrigé et de recueillir les définitions pour les révisions. La [Présentation](docs/PRESENTATION.md) utilise la même leçon pour la projection et le polycopié.
 
-### Ressources documentaires externes
+### Lecture active et ressources documentaires
 
-Feuillets n’est pas une GED : il vise à **centraliser les usages sans centraliser les données**. Sur Obsidian ordinateur, ouvrez **Recherche → Dossiers** et utilisez le menu des dossiers pour associer un dossier ou un document externe au projet, à l’espace de travail ou au feuillet actif, ou passez par le menu Recherche du Classeur pour un élément précis. Vous pouvez également glisser-déposer des dossiers ou des fichiers depuis le gestionnaire de fichiers du système dans **Dossiers**. Enregistrer un dossier externe comme **racine documentaire réutilisable** permet de le parcourir depuis le menu des dossiers et d’associer ses sous-dossiers ou documents sans ressaisir de chemin ; un élément déposé appartenant à une racine connue est résolu automatiquement.
+Fidèle au principe **« Le texte avant le système »**, Feuillets n’est pas une GED : il **centralise les usages sans centraliser les données**. Qu’un document se trouve dans Recherche du projet, Recherche de l’espace, une bibliothèque liée dans le coffre ou un dossier externe sur votre ordinateur, vos bibliothèques originales restent intactes et non copiées tout en devenant directement exploitables dans le contexte de vos projets, espaces et feuillets.
 
-Vous gardez la maîtrise des accès. Feuillets demande une autorisation de lecture et ne liste un dossier que lorsque vous le dépliez. Il ne lit jamais le contenu des documents pendant le parcours, ne les transmet pas et ne modifie pas les originaux. Ouvrir un document confie son URL locale à Obsidian et au système d’exploitation (ce qui peut déclencher le téléchargement d’un fichier stocké uniquement en ligne). **Détacher** retire uniquement l’association contextuelle ; **oublier définitivement une racine** supprime le chemin et le handle mémorisés sur cet appareil (avec confirmation préalable si des associations existent encore), sans jamais supprimer les originaux ni les fiches Markdown.
+- **Ressources documentaires externes (ordinateur)** : depuis **Recherche → Dossiers** ou le menu Recherche du Classeur, associez des dossiers ou fichiers externes, glissez-déposez depuis votre gestionnaire de fichiers ou enregistrez une **racine documentaire réutilisable**. Le parcours s’effectue à la demande et en lecture seule (les fichiers techniques système tels que `.DS_Store` et `Thumbs.db` sont masqués sans jamais être supprimés).
+- **Consultation intégrée des PDF externes (ordinateur)** : au survol ou au focus d’un PDF externe, le même **bouton œil** que pour les PDF internes ouvre un aperçu flottant via la visionneuse PDF native de Chromium (URL Blob temporaire systématiquement révoquée à la fermeture ou au déchargement du plugin), et le menu contextuel propose **Ouvrir côte à côte**. Le clic sur le nom continue d’ouvrir l’original dans l’application système. Une action discrète **marque-page** dans l’en-tête du volet PDF permet de mémoriser une page localement par document et de reprendre automatiquement à `#page=N` après redémarrage.
+- **Lecture active (parité interne et externe)** : choisissez **Ouvrir avec sa fiche de lecture** (`book-open`) sur tout PDF — interne ou externe — pour ouvrir le PDF à gauche et sa **fiche Source** éditable à droite (réutilisation des volets existants sans remplacer un brouillon en cours, création depuis le modèle `Sources.md` si aucune fiche n’existe, ou sélecteur désambiguïsé si plusieurs fiches sont associées). Le clic droit sur un lien PDF dans une fiche Source (Source, Aperçu en direct, Mode lecture ou Continu) ouvre le PDF à gauche tout en conservant la fiche à droite. Les PDF internes utilisent exclusivement le lecteur PDF natif d’Obsidian, et toute nouvelle fiche issue d’un document lié est créée dans le dossier `Sources` canonique du projet ou de l’espace actif.
 
-Les **fiches Sources** sont des fichiers Markdown ordinaires enregistrés dans le dossier Recherche contextuel selon le modèle Sources du projet, avec une propriété `external_documents` et un lien standard `file:///`. Depuis le menu du document, vous pouvez ouvrir les fiches associées, en créer une nouvelle ou ajouter le document à la fiche ouverte ou la plus récente. Dans les projets Libres, la Recherche harmonise l’affichage à la racine pour éviter les doublons tout en conservant les associations dans les espaces isolés ; **Recherche du projet**, **Recherche de l’espace** et **Recherches liées** sont repliables et dotées d’une hiérarchie visuelle progressive.
-
-**Limites connues :** les API Web n’exposent pas le chemin absolu d’un nouvel emplacement externe, ce qui peut demander une saisie unique du chemin pour une racine inconnue. L’autorisation de lecture peut devoir être renouvelée après redémarrage d’Obsidian (depuis le menu de la ressource, qui permet aussi de corriger un chemin ou de relocaliser une racine déplacée). Les liens Markdown `file:///` pointent vers un chemin absolu local et peuvent nécessiter une mise à jour si le fichier est déplacé. L’exploration des ressources externes est disponible sur ordinateur uniquement ; sur mobile, les fiches Sources Markdown restent accessibles et les commandes d’exploration externe sont masquées. Voir [Recherche et dossiers associés](docs/RECHERCHE-ET-DOSSIERS-ASSOCIES.md#ressources-documentaires-externes-hors-du-coffre).
+**Limites connues :** les API Web publiques de Chromium ne donnent pas accès à la page courante d’un PDF externe, d’où une mémorisation manuelle pour la reprise automatique à `#page=N` ; pour les PDF internes, Feuillets s’appuie sur le lecteur PDF natif d’Obsidian (en prenant en charge `#page=N` lorsqu’il figure dans un lien). Une racine externe inconnue peut demander une saisie unique du chemin absolu, les permissions de lecture peuvent devoir être renouvelées après redémarrage et les liens `file:///` pointent vers un chemin absolu local. L’exploration et la consultation des ressources hors coffre sont réservées à l’ordinateur ; sur mobile, les fiches Sources et la lecture active des PDF internes restent disponibles tandis que les commandes d’exploration externe sont masquées. Voir [Recherche et dossiers associés](docs/RECHERCHE-ET-DOSSIERS-ASSOCIES.md#lecture-active-et-ressources-documentaires-externes).
 
 ## Sorties, échanges et compagnons
 
@@ -64,7 +64,7 @@ Consultez les [conditions d’installation et intégrations](docs/COMPAGNONS-ET-
 
 ## Installation
 
-Feuillets 4.3.0 requiert **Obsidian 1.13.0 ou ultérieur**.
+Feuillets 4.4.0 requiert **Obsidian 1.13.0 ou ultérieur**.
 
 ### Modules complémentaires
 
@@ -72,7 +72,7 @@ Ouvrez **Réglages → Modules complémentaires → Parcourir**, cherchez **Feui
 
 ### Installation manuelle
 
-Téléchargez `main.js`, `manifest.json` et `styles.css` depuis la [release 4.3.0](https://github.com/Sargon01/Feuillets/releases/tag/4.3.0). Placez les trois fichiers dans `.obsidian/plugins/feuillets/` dans le coffre, rechargez Obsidian et activez Feuillets dans les modules complémentaires.
+Téléchargez `main.js`, `manifest.json` et `styles.css` depuis la [release 4.4.0](https://github.com/Sargon01/Feuillets/releases/tag/4.4.0). Placez les trois fichiers dans `.obsidian/plugins/feuillets/` dans le coffre, rechargez Obsidian et activez Feuillets dans les modules complémentaires.
 
 ## Documentation
 

@@ -1,10 +1,10 @@
 # Compatibility and limits
 
-[Français](COMPATIBILITE-ET-LIMITES.md) · [Documentation](README.md) · Feuillets 4.3.0
+[Français](COMPATIBILITE-ET-LIMITES.md) · [Documentation](README.md) · Feuillets 4.4.0
 
 ## Platforms
 
-Feuillets 4.3.0 requires Obsidian 1.13.0 or later. Mobile availability below follows from the manifests and code paths. That availability does not establish a device test result. The [validation reports](README.md#archives-et-notes-de-version--archives-and-release-notes) identify the environments and scenarios that were actually observed.
+Feuillets 4.4.0 requires Obsidian 1.13.0 or later. Mobile availability below follows from the manifests and code paths. That availability does not establish a device test result. The [validation reports](README.md#archives-et-notes-de-version--archives-and-release-notes) identify the environments and scenarios that were actually observed.
 
 | Platform | Workflow and constraints |
 |---|---|
@@ -14,16 +14,17 @@ Feuillets 4.3.0 requires Obsidian 1.13.0 or later. Mobile availability below fol
 | iOS | The code allows Binder, Continuous, Research, Preview, and non-print exports. In **DOCX Review**, select a file already in the vault. External resource browsing outside the vault (commands hidden; Markdown Source sheets remain accessible), Scrivener import, Grammalecte, and PDF printing for the manuscript or Editorial folder are unavailable. Printing from Presentation depends on the WebView. No physical iOS run is documented here. |
 | Android | The same scope is inferred, with Android-specific gestures and file pickers. Menus, Canvas manipulation, external file locations, and Presentation printing still need device checks. External resource browsing outside the vault is unavailable (Markdown Source sheets remain accessible). No physical Android run is documented here. |
 
-### External documentary resources
+### Active Reading and external documentary resources
 
-Browsing external folders and documents (outside the vault) is available on **Obsidian desktop only**, using standard Web APIs (no Node.js and no private Electron APIs). It is subject to the following limits:
+Browsing and integrated viewing of external folders and PDFs (outside the vault) are available on **Obsidian desktop only**, using standard Web APIs (`FileSystemFileHandle.getFile()`, temporary Blob URLs revoked on close, and `<embed type="application/pdf">`, with no Node.js and no private Electron APIs). They are subject to the following limits:
 
+- **External PDF reading memory**: because Chromium’s public Web APIs do not expose the current page of the built-in viewer, saving a page is manual (bookmark action) while restoring it on reopen (`#page=N`) is automatic. For internal vault PDFs, Feuillets uses Obsidian’s native PDF viewer exclusively.
 - **Initial path entry**: for an unknown root, Web APIs do not expose the absolute path of a newly selected or dropped folder or file; one-time manual path entry may be required. Once the root is stored, its subfolders and documents resolve automatically.
 - **Permission renewal**: read access granted to an external folder may need to be reauthorized after restarting Obsidian.
 - **Absolute links**: local paths and `file:///` links written in Source sheets are absolute and device-specific; moving a file may require updating the link.
-- **Mobile**: external browsing commands are hidden on mobile, while Markdown Source sheets inside the vault remain fully readable and editable.
+- **Mobile**: out-of-vault browsing and viewing commands are hidden on mobile, while Markdown Source sheets and Active Reading on internal vault PDFs remain fully available.
 
-See [Research and linked folders](RESEARCH-AND-LINKED-FOLDERS.md#external-documentary-resources-outside-the-vault).
+See [Research and linked folders](RESEARCH-AND-LINKED-FOLDERS.md#active-reading-and-external-documentary-resources).
 
 Text reordering in Continuous stays within one sheet. Boundaries protect the source files. Use the native Markdown editor for the **Layout** commands, image paste handling, and key-driven typography options that are specific to that editor. See [Continuous mode](CONTINUOUS-MODE.md) before a global replacement or restoration.
 

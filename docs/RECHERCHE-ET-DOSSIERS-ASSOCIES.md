@@ -67,9 +67,33 @@ Les grandes rubriques **Recherche du projet**, **Recherche de l’espace** (lors
 
 Voir [Un projet, plusieurs espaces de travail](ESPACES-DE-TRAVAIL.md).
 
-## Ressources documentaires externes (hors du coffre)
+## Lecture active et ressources documentaires externes
 
-Feuillets n’est pas une GED : son approche consiste à **centraliser les usages sans centraliser les données**. Vos dossiers d’archives, corpus PDF, supports de cours ou pièces de travail restent à leur emplacement sur votre ordinateur, sans copie dans le coffre ni prise de contrôle par le plugin, tout en devenant accessibles directement dans le contexte de vos projets, espaces et feuillets.
+Fidèle au positionnement **« Le texte avant le système »**, Feuillets n’est pas une GED : son approche consiste à **centraliser les usages sans centraliser les données**. Vos dossiers d’archives, corpus PDF, supports de cours ou bibliothèques liées restent à leur emplacement d’origine — sans copie ni prise de contrôle par le plugin — tout en devenant directement exploitables pour la lecture et la rédaction de fiches de lecture dans le contexte de vos projets, espaces et feuillets.
+
+### Lecture active (documents internes et externes)
+
+Inspirée de la méthode des fiches de lecture, la **Lecture active** facilite les conditions matérielles du travail intellectuel sans jamais automatiser la lecture (aucune extraction automatique, aucun résumé automatique, aucun moteur d’annotation propriétaire).
+
+Pour tout PDF — qu’il se trouve dans **Recherche du projet**, **Recherche de l’espace**, un **dossier lié dans le coffre** ou un **dossier externe hors du coffre** —, l’action **Ouvrir avec sa fiche de lecture** (icône `book-open`) :
+
+- ouvre simultanément le **PDF à gauche** et sa **fiche Source éditable à droite**, en plaçant le focus dans l’éditeur ;
+- réutilise les volets existants lorsque le PDF ou la fiche est déjà ouvert, sans jamais remplacer un document en cours d’édition sans rapport ;
+- propose la création d’une fiche à partir du modèle `Sources.md` du projet si aucune fiche n’existe, l’ouvre directement si une fiche existe, ou affiche un sélecteur désambiguïsé si plusieurs fiches sont associées ;
+- utilise **exclusivement le lecteur PDF natif d’Obsidian** pour les PDF internes au coffre, et la visionneuse PDF native de Chromium (`<embed type="application/pdf">` sur URL Blob temporaire révoquée à la fermeture) pour les PDF externes sur ordinateur.
+
+**Navigation bidirectionnelle :** depuis toute fiche Source contenant un lien vers un PDF externe ou interne (en mode Source, Aperçu en direct, Mode lecture ou Continu), le clic droit sur le lien propose l’ouverture côte à côte du PDF à gauche tout en conservant la fiche Source ouverte à droite (avec en complément Aperçu, Ouvrir l’original et Copier le lien pour les PDF externes). Le clic gauche habituel et le menu contextuel natif d’Obsidian sont intégralement préservés.
+
+### Parité des fiches Sources pour les documents internes et liés
+
+Tous les formats documentaires citables (PDF, Word, ODT, RTF, EPUB, HTML, texte) situés dans Recherche du projet, Recherche de l’espace et les dossiers liés du coffre disposent des mêmes actions que les documents hors coffre : retrouver et ouvrir les fiches associées, relier à la fiche ouverte ou à une fiche existante du contexte, créer une fiche ou une autre fiche Source. Toute nouvelle fiche issue d’un document lié est créée dans le dossier `Sources` canonique du projet ou de l’espace actif (jamais dans la bibliothèque liée, même si celle-ci porte le nom `Sources`), avec la propriété YAML `attachments` et un lien interne cliquable ; les fiches préexistantes restent intactes sans migration automatique, et les dossiers techniques (instantanés, sauvegardes, corbeille) sont exclus.
+
+### Consultation intégrée et mémoire de lecture des PDF externes (ordinateur)
+
+- **Aperçu flottant** : les PDF externes disposent au survol et au focus du même bouton œil que les PDF internes, ouvrant un aperçu flottant sans copier le fichier dans le coffre.
+- **Ouverture côte à côte** : l’action **Ouvrir côte à côte** du menu contextuel ouvre le PDF dans un véritable volet Obsidian adjacent avec son vrai nom d’onglet ; le clic simple sur le nom continue d’ouvrir l’original dans l’application système.
+- **Mémoire de lecture** : une action discrète marque-page dans l’en-tête du volet PDF ou de l’aperçu flottant permet de mémoriser manuellement un numéro de page (stocké localement dans IndexedDB par identité réelle du document, jamais par URL Blob temporaire) afin de rouvrir automatiquement le PDF à `#page=N`, y compris après redémarrage d’Obsidian.
+- **Arborescence propre** : les fichiers techniques du système (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`) sont masqués automatiquement sans jamais être supprimés sur disque.
 
 ### Associer un dossier ou un document externe
 
@@ -105,12 +129,13 @@ Chaque fiche Source reste un fichier Markdown standard contenant la propriété 
 - **Détacher** : retire uniquement l’association entre la ressource externe et le contexte courant (projet, espace ou feuillet). Les fichiers originaux et les fiches Markdown restent intacts.
 - **Oublier définitivement une racine** : accessible depuis les menus existants (y compris pour une racine qui n’est plus associée à aucun contexte), cette action supprime la mémorisation locale du chemin et du handle IndexedDB sur cet appareil. Si la racine possède encore des associations actives, Feuillets vous en informe et demande confirmation avant de les retirer. Les fichiers originaux et les fiches Sources Markdown ne sont jamais supprimés.
 
-### Limites connues des ressources externes
+### Limites connues des ressources externes et de la mémoire de lecture
 
+- **Mémorisation manuelle de la page (PDF externes)** : les API Web publiques de Chromium ne permettent pas de récupérer automatiquement la page courante dans `<embed type="application/pdf">` ; la page à reprendre doit donc être mémorisée via l’action marque-page pour être restaurée automatiquement à `#page=N`. Pour les PDF internes, Feuillets s’appuie sur le comportement natif du lecteur PDF d’Obsidian (en transmettant `#page=N` lorsqu’il figure dans un lien).
 - **Première saisie du chemin pour une racine inconnue** : pour des raisons de sécurité, les API Web utilisées par Obsidian ne transmettent pas le chemin absolu d’un dossier ou d’un fichier externe nouvellement choisi ou déposé. Pour une racine inconnue, Feuillets peut donc demander une saisie unique du chemin absolu ; une fois la racine mémorisée, tous ses sous-dossiers et documents sont résolus automatiquement.
 - **Renouvellement des autorisations** : l’accès en lecture à un dossier externe peut devoir être réautorisé après redémarrage d’Obsidian.
 - **Liens absolus** : les chemins locaux et les liens `file:///` inscrits dans les fiches Sources sont absolus et propres à l’appareil ; si un fichier est déplacé, le lien Markdown peut nécessiter une mise à jour.
-- **Ordinateur uniquement** : l’exploration des ressources externes s’appuie sur des API disponibles sur Obsidian ordinateur. Sur mobile, les fiches Sources Markdown restent pleinement accessibles et les commandes d’exploration externe sont masquées.
+- **Ordinateur uniquement pour le hors coffre** : l’exploration et la consultation intégrée des ressources situées hors du coffre s’appuient sur des API disponibles sur Obsidian ordinateur. Sur mobile, les fiches Sources Markdown et la Lecture active sur les PDF internes du coffre restent pleinement disponibles, tandis que les commandes d’exploration externe sont masquées.
 
 ## Espaces dans la double vue
 

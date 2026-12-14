@@ -2,6 +2,34 @@
 
 Toutes les évolutions notables du plugin sont consignées ici.
 
+## 4.4.0
+
+### Français
+
+Feuillets 4.4.0 introduit la **Lecture active** : consulter un document et rédiger sa fiche de lecture côte à côte, dans l’esprit du « texte avant le système » — en facilitant les conditions matérielles du travail intellectuel sans automatiser la lecture, sans copier les PDF dans le coffre et sans modifier les originaux.
+
+- **Aperçu flottant des PDF externes (ordinateur)** : bouton œil identique à celui des PDF internes au survol et au focus dans Recherche, ouvrant un aperçu flottant via la visionneuse PDF native de Chromium (`<embed type="application/pdf">` sur URL Blob temporaire, révoquée systématiquement à la fermeture ou au déchargement du plugin).
+- **Ouverture des PDF externes côte à côte (ordinateur)** : nouvelle action « Ouvrir côte à côte » dans le menu contextuel, ouvrant le PDF dans un véritable volet Obsidian adjacent avec son vrai nom dans l’onglet tout en conservant le feuillet initial éditable. Le clic simple sur le nom continue d’ouvrir l’original dans son application système.
+- **Lecture active avec fiche Source éditable** : action « Ouvrir avec sa fiche de lecture » (icône `book-open`) ouvrant simultanément le PDF à gauche et sa fiche Source éditable à droite (focus dans l’éditeur, réutilisation non destructive des volets existants) — création proposée depuis le modèle `Sources.md` si aucune fiche n’existe, ouverture directe si une fiche existe, ou sélecteur désambiguïsé si plusieurs fiches sont associées.
+- **Navigation bidirectionnelle** : depuis une fiche Source contenant un lien vers un PDF externe ou interne (éditeur Source, Aperçu en direct, Mode lecture et Continu), le clic droit propose l’ouverture côte à côte du PDF à gauche tout en conservant la fiche Source à droite (plus Aperçu, Ouvrir l’original et Copier le lien pour les PDF externes).
+- **Mémoire de lecture des PDF externes (ordinateur)** : mémorisation manuelle discrète du numéro de page depuis l’en-tête du volet PDF ou de l’aperçu flottant (icône marque-page), stockée localement par identité réelle de document (jamais par URL Blob temporaire) avec reprise automatique à `#page=N`, y compris après redémarrage d’Obsidian.
+- **Parité complète entre documents internes et externes** : tous les formats citables situés dans Recherche du projet, Recherche de l’espace et les dossiers liés du coffre bénéficient de la gestion unifiée des fiches Sources (création dans le dossier `Sources` canonique du contexte actif sans écrire dans les bibliothèques liées, ouverture, association à une fiche existante, exclusion des dossiers techniques comme les instantanés et sauvegardes). Les PDF internes utilisent exclusivement le lecteur PDF natif d’Obsidian.
+- **Nettoyage de l’arborescence externe** : masquage non destructif des fichiers techniques du système (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`).
+- **Limites connues** : les API Web publiques de Chromium ne permettent pas de lire automatiquement la page courante d’un PDF externe, d’où une mémorisation manuelle de la page pour la reprise automatique à `#page=N` ; pour les PDF internes, Feuillets s’appuie sur le comportement natif du lecteur PDF d’Obsidian (y compris `#page=N` lorsqu’il figure dans un lien) ; la consultation intégrée des PDF hors coffre reste réservée à l’ordinateur, tandis que les fiches Sources et la lecture active des PDF internes restent pleinement compatibles sur mobile.
+
+### English
+
+Feuillets 4.4.0 introduces **Active Reading**: consulting a document and writing its reading sheet side by side, true to “text before system”—supporting the material conditions of intellectual work without automating reading, without copying PDFs into the vault, and without modifying originals.
+
+- **Floating preview for external PDFs (desktop)**: the same hover/focus eye button as internal PDFs in Research, opening a floating preview powered by Chromium’s native PDF viewer (`<embed type="application/pdf">` over a temporary Blob URL that is systematically revoked on close, replacement, or plugin unload).
+- **Side-by-side external PDFs (desktop)**: new “Open side by side” context menu action opening the PDF in a real adjacent Obsidian pane with its actual filename in the tab title while keeping the active sheet editable. Clicking the filename continues to open the original in the system application.
+- **Active Reading with an editable Source sheet**: “Open with its reading sheet” (`book-open` icon) opens the PDF on the left and its editable Source sheet on the right (focusing the editor and reusing existing panes without overwriting unrelated open documents)—offering creation from the project’s `Sources.md` template when none exists, opening directly when one exists, or showing a disambiguated picker when several are linked.
+- **Bidirectional navigation**: from any Source sheet containing a link to an external or internal PDF (Source mode, Live Preview, Reading view, and Continuous), right-clicking opens the PDF side by side on the left while keeping the Source sheet on the right (plus Preview, Open original, and Copy link for external PDFs).
+- **External PDF reading position memory (desktop)**: discreet manual page bookmarking in the PDF pane header and floating preview header (`bookmark` icon), stored locally per real document identity (never by temporary Blob URL) with automatic restoration at `#page=N` across Obsidian restarts.
+- **Full parity between internal and external documents**: all citable formats in Project Research, Workspace Research, and linked vault folders share unified Source sheet management (creating new sheets in the active context’s canonical `Sources` folder without writing into linked libraries, opening linked sheets, linking existing sheets, and excluding technical folders such as snapshots and backups). Internal PDFs exclusively use Obsidian’s native PDF viewer.
+- **Cleaner external tree**: hides OS metadata files (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`) without ever deleting them from disk.
+- **Known limitations**: Chromium’s public Web APIs do not expose the current page of an external PDF, so page memory relies on discreet manual saving for automatic `#page=N` restoration; for internal PDFs, Feuillets relies on Obsidian’s native PDF viewer (including `#page=N` subpaths when present in a link); integrated browsing and viewing of out-of-vault PDFs is desktop-only, while Source sheets and internal PDF Active Reading remain fully compatible with mobile.
+
 ## 4.3.0
 
 ### Français
