@@ -30,6 +30,8 @@ export const de = {
   "externalResearch.forgottenNotice": "Externes Stammverzeichnis „{name}“ vergessen.",
   "externalResearch.refresh": "Inhalt aktualisieren",
   "externalResearch.linkSheet": "Mit Quellennotiz „{name}“ verknüpfen",
+  "externalResearch.linkExistingSheet": "Mit vorhandener Quellennotiz verknüpfen…",
+  "externalResearch.chooseExistingSheet": "Quellennotiz zum Verknüpfen mit „{name}“ wählen",
   "externalResearch.linkedSheets": "Verknüpfte Quellennotizen",
   "externalResearch.openSheet": "Verknüpfte Quellennotiz öffnen",
   "externalResearch.createSheet": "Quellennotiz erstellen",

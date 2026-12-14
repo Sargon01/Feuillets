@@ -30,6 +30,8 @@ export const ptBR = {
   "externalResearch.forgottenNotice": "Raiz externa “{name}” esquecida.",
   "externalResearch.refresh": "Atualizar conteúdo",
   "externalResearch.linkSheet": "Vincular à ficha “{name}”",
+  "externalResearch.linkExistingSheet": "Associar a uma ficha de fonte existente…",
+  "externalResearch.chooseExistingSheet": "Escolher a ficha de fonte para associar a “{name}”",
   "externalResearch.linkedSheets": "Fichas vinculadas",
   "externalResearch.openSheet": "Abrir ficha vinculada",
   "externalResearch.createSheet": "Criar ficha de fonte",

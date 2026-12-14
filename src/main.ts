@@ -1,5 +1,7 @@
 import { ExternalResearch, removeExternalOwners, type ExternalWindow } from "./services/external-research.js";
-import { externalSourceFolders, isExternalSourceSheet } from "./services/external-research-sheets.js";
+import {
+  externalSourceFolders, externalSourcesDestination, isExternalSourceSheet, vaultAttachmentSheetContent,
+} from "./services/external-research-sheets.js";
 import { preparePacketOutputs, readPacketLetter, type EditorialPacketApi } from "./services/editorial-packet.js";
 import { EditorialPacketPreview } from "./ui/editorial-packet-preview.js";
 import { resolveEditorialDocument } from "./services/editorial-document.js";
@@ -55,8 +57,8 @@ import { PreviewView, openWithPreview } from "./views/preview-view.js";
 import { ScriveningsView, type ScriveningsEditorContext } from "./views/scrivenings-view.js";
 import { PresentationPreviewView, openPresentationPreview } from "./views/presentation-preview-view.js";
 import {
-  ExternalPdfView, addExternalPdfLinkMenuItems, disposeAllExternalPdfResources,
-  extractExternalPdfLinkAtOffset, extractExternalPdfLinkFromUrl,
+  ExternalPdfView, addExternalPdfLinkMenuItems, addInternalPdfLinkMenuItem, disposeAllExternalPdfResources,
+  extractExternalPdfLinkAtOffset, extractExternalPdfLinkFromUrl, extractInternalPdfLinkAtOffset, resolveInternalPdfLink,
 } from "./views/external-pdf-viewer.js";
 import { resolvePresentationMarkdownContext, ensurePresentationMarkdownLeaf } from "./utils/presentation-command-context.js";
 import { exportPresentationPdf, exportPresentationPlanPdf, exportPresentationHandoutPdf } from "./services/presentation-pdf-export.js";
@@ -69,7 +71,6 @@ import {
   resolveCitationCandidates,
   resolveAttachmentCandidate,
   getFileBaseName,
-  buildSourceSheetContent,
   CITABLE_ATTACHMENT_EXTENSIONS,
 } from "./services/citation-candidates.js";
 import { uniqueFileName } from "./services/canvas-bridge.js";
@@ -2862,14 +2863,21 @@ class FeuilletsPlugin extends Plugin {
     );
   }
 
-  /** Context menu items for external PDF Markdown links inside Source sheets
-   * (standard Markdown editor via `editor-menu` + rendered links via `url-menu`). */
+  /** Context menu items for external and internal PDF links inside Source sheets
+   * (standard Markdown editor via `editor-menu`, rendered external links via `url-menu`,
+   * and rendered internal links via `file-menu`). */
   registerExternalPdfLinkContextMenus(): void {
-    const linkFromTarget = (target: EventTarget | null) => {
+    const externalLinkFromTarget = (target: EventTarget | null) => {
       if (!(target instanceof HTMLElement)) return null;
       const anchor = target.closest<HTMLAnchorElement>("a[href]");
       const href = anchor?.getAttribute("href");
       return href ? extractExternalPdfLinkFromUrl(href) : null;
+    };
+    const internalLinkFromTarget = (target: EventTarget | null, sourcePath: string) => {
+      if (!(target instanceof HTMLElement)) return null;
+      const anchor = target.closest<HTMLElement>("a.internal-link, a[data-href]");
+      const href = anchor?.getAttribute("data-href") ?? anchor?.getAttribute("href");
+      return href ? resolveInternalPdfLink(this.app, href, sourcePath) : null;
     };
     this.registerEvent(
       this.app.workspace.on("url-menu", (menu, url) => {
@@ -2889,22 +2897,50 @@ class FeuilletsPlugin extends Plugin {
       })
     );
     this.registerEvent(
+      this.app.workspace.on("file-menu", (menu, targetFile) => {
+        if (!(targetFile instanceof TFile) || targetFile.extension.toLowerCase() !== "pdf") return;
+        const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+        const sheet = activeView?.file;
+        if (!sheet || !isExternalSourceSheet(sheet, externalSourceFolders(this.app, this.settings))) return;
+        const targetNode = this._lastContextMenuTarget;
+        if (!(targetNode instanceof Node) || !activeView.contentEl.contains(targetNode)) return;
+        const domMatch = internalLinkFromTarget(targetNode, sheet.path);
+        const subpath = domMatch && domMatch.file.path === targetFile.path ? domMatch.subpath : "";
+        addInternalPdfLinkMenuItem(menu, this.app, { file: targetFile, subpath }, {
+          sheet,
+          sheetLeaf: activeView.leaf,
+        });
+      })
+    );
+    this.registerEvent(
       this.app.workspace.on("editor-menu", (menu, editor, info) => {
-        const service = this.getExternalResearch();
-        if (!service) return;
         const file = info.file;
         if (!file || !isExternalSourceSheet(file, externalSourceFolders(this.app, this.settings))) return;
         const cursor = editor.getCursor();
-        const link = linkFromTarget(this._lastContextMenuTarget)
-          ?? extractExternalPdfLinkAtOffset(editor.getLine(cursor.line), cursor.ch);
-        if (!link) return;
+        const lineText = editor.getLine(cursor.line);
         const mdView = info instanceof MarkdownView ? info : this.app.workspace.getActiveViewOfType(MarkdownView);
-        addExternalPdfLinkMenuItems(menu, this.app, service, link, {
-          sheet: file,
-          sheetLeaf: mdView?.file?.path === file.path ? mdView.leaf : undefined,
-          anchorEl: mdView?.contentEl ?? null,
-          anchorPoint: this._lastContextMenuCoords,
-        });
+        const sheetLeaf = mdView?.file?.path === file.path ? mdView.leaf : undefined;
+
+        const service = this.getExternalResearch();
+        if (service) {
+          const extLink = externalLinkFromTarget(this._lastContextMenuTarget)
+            ?? extractExternalPdfLinkAtOffset(lineText, cursor.ch);
+          if (extLink) {
+            addExternalPdfLinkMenuItems(menu, this.app, service, extLink, {
+              sheet: file,
+              sheetLeaf,
+              anchorEl: mdView?.contentEl ?? null,
+              anchorPoint: this._lastContextMenuCoords,
+            });
+            return;
+          }
+        }
+
+        const internalLink = internalLinkFromTarget(this._lastContextMenuTarget, file.path)
+          ?? extractInternalPdfLinkAtOffset(this.app, lineText, cursor.ch, file.path);
+        if (internalLink) {
+          addInternalPdfLinkMenuItem(menu, this.app, internalLink, { sheet: file, sheetLeaf });
+        }
       })
     );
   }
@@ -3684,23 +3720,35 @@ class FeuilletsPlugin extends Plugin {
         item.setTitle(t("editorMenu.captureIdea")).setIcon("pen-line").onClick(() => this.openCaptureIdeaModal())
       );
     }
-    const extService = this.getExternalResearch();
-    if (extService && isExternalSourceSheet(context.segment.file, externalSourceFolders(this.app, this.settings))) {
-      const targetAnchor = event.target instanceof HTMLElement ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+    if (isExternalSourceSheet(context.segment.file, externalSourceFolders(this.app, this.settings))) {
+      const targetAnchor = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>("a[href], a[data-href]") : null;
       const fullText = editorView.state.doc.toString();
       const lineStart = fullText.lastIndexOf("\n", Math.max(0, context.compositeOffset - 1)) + 1;
       const rawEnd = fullText.indexOf("\n", context.compositeOffset);
       const lineText = fullText.slice(lineStart, rawEnd === -1 ? fullText.length : rawEnd);
+      const lineOffset = context.compositeOffset - lineStart;
       const href = targetAnchor?.getAttribute("href");
-      const pdfLink = (href ? extractExternalPdfLinkFromUrl(href) : null)
-        ?? extractExternalPdfLinkAtOffset(lineText, context.compositeOffset - lineStart);
-      if (pdfLink) {
+      const extService = this.getExternalResearch();
+      const pdfLink = extService
+        ? ((href ? extractExternalPdfLinkFromUrl(href) : null) ?? extractExternalPdfLinkAtOffset(lineText, lineOffset))
+        : null;
+      if (extService && pdfLink) {
         addExternalPdfLinkMenuItems(menu, this.app, extService, pdfLink, {
           sheet: context.segment.file,
           sheetLeaf: view.leaf,
           anchorEl: view.contentEl,
           anchorPoint: { x: event.clientX, y: event.clientY },
         });
+      } else {
+        const dataHref = targetAnchor?.getAttribute("data-href") ?? href;
+        const internalLink = (dataHref ? resolveInternalPdfLink(this.app, dataHref, context.segment.file.path) : null)
+          ?? extractInternalPdfLinkAtOffset(this.app, lineText, lineOffset, context.segment.file.path);
+        if (internalLink) {
+          addInternalPdfLinkMenuItem(menu, this.app, internalLink, {
+            sheet: context.segment.file,
+            sheetLeaf: view.leaf,
+          });
+        }
       }
     }
     menu.addSeparator();
@@ -4637,10 +4685,39 @@ class FeuilletsPlugin extends Plugin {
     const parent = attachmentFile.parent;
     if (!parent) return;
 
+    const projectRoot = getProjectFolder(this.app, this.settings);
+    const workspace = this.getWorkspaceFolder();
+    const projectResearchRoot = projectRoot ? getResearchRoot(this.app, this.settings) : null;
+    const linkedPaths = Object.values(
+      projectRoot ? (this.settings.projectMeta?.[projectRoot.path]?.researchFolderLinks ?? {}) : {},
+    ).map((p) => normalizePath(p));
+    const isInLinkedFolder = linkedPaths.some(
+      (lp) => parent.path === lp || parent.path.startsWith(`${lp}/`),
+    );
+    const sourceTarget = !workspace ? projectResearchRoot?.path : undefined;
+    const canonicalDestination = projectRoot
+      ? externalSourcesDestination(this.app, this.settings, projectRoot, workspace?.path ?? projectRoot.path, sourceTarget)
+      : null;
+    const insideCanonicalSources = !!canonicalDestination && !isInLinkedFolder && (
+      parent.path === canonicalDestination || parent.path.startsWith(`${canonicalDestination}/`)
+    );
+    let destinationPath = parent.path;
+    if (!insideCanonicalSources && canonicalDestination) {
+      const hasProjectResearch = !!projectRoot && (
+        isInLinkedFolder
+        || this.app.vault.getAbstractFileByPath(canonicalDestination) instanceof TFolder
+        || projectResearchRoot !== null
+      );
+      if (hasProjectResearch) {
+        destinationPath = canonicalDestination;
+        await ensureFolder(this.app, destinationPath);
+      }
+    }
+
     const baseName = getFileBaseName(attachmentFile);
     const destPath = uniqueFileName(
       (p) => !!this.app.vault.getAbstractFileByPath(p),
-      parent.path,
+      destinationPath,
       baseName,
       "md"
     );
@@ -4648,7 +4725,7 @@ class FeuilletsPlugin extends Plugin {
     const opLocale = getLocale();
     const finalBaseName = destPath.split("/").pop()?.replace(/\.md$/, "") || baseName;
     const template = await getResearchTemplate(this.app, this.settings, "sources", finalBaseName, opLocale);
-    const content = buildSourceSheetContent(template, finalBaseName, finalBaseName, attachmentFile.path);
+    const content = vaultAttachmentSheetContent(template, finalBaseName, finalBaseName, attachmentFile);
 
     const file = await this.app.vault.create(destPath, content);
     void openFileActivating(this.app, this.app.workspace.getLeaf(false), file);

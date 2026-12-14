@@ -1,4 +1,9 @@
 import { ExternalResearchPanel } from "./external-research-panel.js";
+import { ReadingSheetPickerModal, disambiguateSheetLabels, openVaultPdfActiveReading } from "./external-pdf-viewer.js";
+import {
+  createVaultSourceSheet, externalSourcesDestination, findVaultAttachmentSourceSheets, isCitableVaultAttachment,
+  isExternalSourceSheet, linkVaultAttachmentToSheet, listVaultSourceSheets, vaultSourceFoldersForContext,
+} from "../services/external-research-sheets.js";
 import { sheetProgressState } from "../services/sheet-filters.js";
 import { VIEW_SCRIVENINGS } from "../constants.js";
 import { workspaceTolerance, workspaceWordGoalDefault } from "../services/folder-workspaces.js";
@@ -8,7 +13,7 @@ import { refreshSearchIndex } from "../utils/search-index.js";
 import { AppearancesModal, FolderGoalModal, TagsModal, SaveResearchFilterModal, ManageSavedFiltersModal } from "../ui/entity-modals.js";
 import { TextInputModal } from "../scenes-editor.js";
 import { FmFieldModal } from "../ui/fm-field-modal.js";
-import { NewFolderModal, RenameBinderItemModal, RenameFolderModal, NewResearchFileModal, RenameFileModal } from "../ui/basic-modals.js";
+import { ConfirmModal, NewFolderModal, RenameBinderItemModal, RenameFolderModal, NewResearchFileModal, RenameFileModal } from "../ui/basic-modals.js";
 import { renderCollapsibleHead, openFileActivating } from "../utils/dom.js";
 import { getResearchTemplate } from "../services/research-templates.js";
 import { promptForPage } from "../ui/citation-modal.js";
@@ -407,6 +412,14 @@ export abstract class BaseFeuilletsView extends ItemView {
   _selectedTextFile?: string;
   researchFilterActive?: boolean;
   private externalPanel?: ExternalResearchPanel;
+  private recentVaultSheet?: { project: TFolder; file: TFile };
+  private researchSourceContext?: {
+    project: TFolder;
+    target: TFolder | TFile;
+    sourceTarget?: string;
+    linkedFolders: readonly { folder: TFolder }[];
+    activeWorkspace?: TFolder | null;
+  };
   private hiddenResearchFolders = new Set<string>();
   private researchLinkOwners = new Map<string, TAbstractFile[]>();
 
@@ -1205,6 +1218,13 @@ export abstract class BaseFeuilletsView extends ItemView {
     const externalContext = { project: root, target: activeExternalTarget, owners: externalOwners, sourceTarget: newSourceSheetTarget };
     const refreshAssociations = () => { void this.render(true); };
     const linkedFolders = this.scopedLinkedResearchFolders(options, ownerInScope);
+    this.researchSourceContext = {
+      project: root,
+      target: activeExternalTarget,
+      sourceTarget: newSourceSheetTarget,
+      linkedFolders,
+      activeWorkspace: options.workspaceActive ? options.workspaceFolder : null,
+    };
     this.researchLinkOwners = new Map(linkedFolders.map(({ folder, binderNodes }) => [folder.path, binderNodes]));
     this.hiddenResearchFolders = options.documentContext.mode === "workspace"
       ? new Set(this.plugin.getLinkedResearchFolders().map(({ folder }) => folder.path)
@@ -2426,6 +2446,9 @@ export abstract class BaseFeuilletsView extends ItemView {
     fileActionsBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       this.showResearchFileContextMenu(e, f, external, (menu) => {
+        if (isCitableVaultAttachment(f)) {
+          this.addVaultAttachmentSourceActions(menu, f, !!external);
+        }
         if (!isAttachment || rowAction) menu.addSeparator();
         if (!isAttachment) {
           menu.addItem((item) =>
@@ -2444,6 +2467,165 @@ export abstract class BaseFeuilletsView extends ItemView {
     row.setAttr("data-path", f.path);
     row.setAttr("data-search", foldAccents(this.plugin.titleFor(f)));
     row.setAttr("data-tags", this.plugin.tagsOf(f).map(foldAccents).join(","));
+  }
+
+  /** Parity with external documents: Source sheet management & Active Reading for citable vault attachments
+   * (Project Research, Workspace Research, and Linked Research folders inside the vault). */
+  private addVaultAttachmentSourceActions(menu: Menu, attachmentFile: TFile, external: boolean): void {
+    const ctx = this.researchSourceContext;
+    if (!ctx) return;
+    const sourceFolders = vaultSourceFoldersForContext(
+      this.app,
+      this.plugin.settings,
+      ctx.project,
+      ctx.linkedFolders,
+      ctx.activeWorkspace,
+    );
+    const sheets = findVaultAttachmentSourceSheets(attachmentFile, sourceFolders, (file) => this.plugin.fmOf(file));
+    const labels = disambiguateSheetLabels(sheets, (sheet) => this.plugin.titleFor(sheet));
+    const isPdf = attachmentFile.extension.toLowerCase() === "pdf";
+    const destination = externalSourcesDestination(
+      this.app,
+      this.plugin.settings,
+      ctx.project,
+      ctx.target.path,
+      ctx.sourceTarget,
+    );
+
+    const createSheet = async (): Promise<TFile> => {
+      const fromLinked = external || ctx.linkedFolders.some(
+        ({ folder }) => attachmentFile.path === folder.path || attachmentFile.path.startsWith(`${folder.path}/`),
+      );
+      const sheet = await createVaultSourceSheet(
+        this.app,
+        this.plugin.settings,
+        ctx.project,
+        ctx.target.path,
+        attachmentFile,
+        ctx.sourceTarget,
+        fromLinked,
+      );
+      this.recentVaultSheet = { project: ctx.project, file: sheet };
+      new Notice(t("modal.citation.sourceSheetCreatedNotice"));
+      return sheet;
+    };
+
+    const openActive = async (sheet: TFile): Promise<void> => {
+      this.recentVaultSheet = { project: ctx.project, file: sheet };
+      await openVaultPdfActiveReading(this.app, { pdfFile: attachmentFile, sheet });
+    };
+
+    if (isPdf) {
+      menu.addItem((item) => item
+        .setTitle(t("externalResearch.openActiveReading"))
+        .setIcon("book-open")
+        .onClick(() => {
+          void (async () => {
+            if (sheets.length === 1) {
+              await openActive(sheets[0]);
+              return;
+            }
+            if (sheets.length > 1) {
+              new ReadingSheetPickerModal(
+                this.app,
+                sheets,
+                labels,
+                t("externalResearch.chooseReadingSheet", { name: attachmentFile.name }),
+                (chosen) => { void openActive(chosen).catch(() => new Notice(t("externalResearch.failed"))); },
+              ).open();
+              return;
+            }
+            if (!destination) {
+              new Notice(t("externalResearch.unavailable"));
+              return;
+            }
+            new ConfirmModal(
+              this.app,
+              t("externalResearch.createReadingSheetTitle"),
+              t("externalResearch.createReadingSheetMessage", { name: attachmentFile.name }),
+              t("externalResearch.createSheet"),
+              async () => {
+                const sheet = await createSheet();
+                await openActive(sheet);
+              },
+            ).open();
+          })().catch(() => new Notice(t("externalResearch.failed")));
+        }));
+    }
+
+    if (sheets.length > 0) {
+      menu.addSeparator();
+      if (sheets.length > 1) {
+        menu.addItem((item) => {
+          item.setTitle(t("externalResearch.linkedSheets"));
+          if (typeof item.setIsLabel === "function") item.setIsLabel(true);
+        });
+      }
+      for (const sheet of sheets) {
+        menu.addItem((item) => item
+          .setTitle(labels.get(sheet) ?? this.plugin.titleFor(sheet))
+          .setIcon("file-text")
+          .onClick(() => {
+            this.recentVaultSheet = { project: ctx.project, file: sheet };
+            void openFileActivating(this.app, this.app.workspace.getLeaf(false), sheet);
+          }));
+      }
+    }
+
+    const active = this.app.workspace.getActiveFile();
+    const recent = this.recentVaultSheet?.project === ctx.project ? this.recentVaultSheet.file : null;
+    const quickLinkSheet = active && isExternalSourceSheet(active, sourceFolders) ? active : recent;
+    const canQuickLink = !!quickLinkSheet
+      && isExternalSourceSheet(quickLinkSheet, sourceFolders)
+      && !sheets.some((s) => s.path === quickLinkSheet.path)
+      && this.app.vault.getAbstractFileByPath(quickLinkSheet.path) === quickLinkSheet;
+
+    const allSheets = listVaultSourceSheets(sourceFolders);
+    const unlinkedSheets = allSheets.filter((sheet) => !sheets.some((linked) => linked.path === sheet.path));
+
+    if (canQuickLink || unlinkedSheets.length > 0 || destination) {
+      menu.addSeparator();
+    }
+
+    if (canQuickLink && quickLinkSheet) {
+      menu.addItem((item) => item
+        .setTitle(t("externalResearch.linkSheet", { name: this.plugin.titleFor(quickLinkSheet) }))
+        .setIcon("link")
+        .onClick(() => {
+          void linkVaultAttachmentToSheet(this.app, quickLinkSheet, attachmentFile)
+            .catch(() => new Notice(t("externalResearch.failed")));
+        }));
+    } else if (unlinkedSheets.length > 0) {
+      const unlinkedLabels = disambiguateSheetLabels(unlinkedSheets, (sheet) => this.plugin.titleFor(sheet));
+      menu.addItem((item) => item
+        .setTitle(t("externalResearch.linkExistingSheet"))
+        .setIcon("link")
+        .onClick(() => {
+          new ReadingSheetPickerModal(
+            this.app,
+            unlinkedSheets,
+            unlinkedLabels,
+            t("externalResearch.chooseExistingSheet", { name: attachmentFile.name }),
+            (chosen) => {
+              this.recentVaultSheet = { project: ctx.project, file: chosen };
+              void linkVaultAttachmentToSheet(this.app, chosen, attachmentFile)
+                .catch(() => new Notice(t("externalResearch.failed")));
+            },
+          ).open();
+        }));
+    }
+
+    if (destination) {
+      menu.addItem((item) => item
+        .setTitle(t(sheets.length ? "externalResearch.anotherSheet" : "externalResearch.createSheet"))
+        .setIcon("file-plus")
+        .onClick(() => {
+          void (async () => {
+            const sheet = await createSheet();
+            await openFileActivating(this.app, this.app.workspace.getLeaf(false), sheet);
+          })().catch(() => new Notice(t("externalResearch.failed")));
+        }));
+    }
   }
 
   /** Affiche récursivement un sous-dossier de recherche avec son chevron,

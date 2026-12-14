@@ -31,6 +31,8 @@ export const fr = {
   "externalResearch.forgottenNotice": "Racine externe « {name} » oubliée.",
   "externalResearch.refresh": "Actualiser le contenu",
   "externalResearch.linkSheet": "Relier à la fiche « {name} »",
+  "externalResearch.linkExistingSheet": "Associer à une fiche de source existante…",
+  "externalResearch.chooseExistingSheet": "Choisir la fiche de source à associer à « {name} »",
   "externalResearch.linkedSheets": "Fiches associées",
   "externalResearch.openSheet": "Ouvrir la fiche associée",
   "externalResearch.createSheet": "Créer une fiche de source",

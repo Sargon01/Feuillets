@@ -34,6 +34,8 @@ export const en = {
   "externalResearch.forgottenNotice": "External root “{name}” forgotten.",
   "externalResearch.refresh": "Refresh contents",
   "externalResearch.linkSheet": "Link to source note “{name}”",
+  "externalResearch.linkExistingSheet": "Link to an existing source note…",
+  "externalResearch.chooseExistingSheet": "Choose a source note to link to “{name}”",
   "externalResearch.linkedSheets": "Linked source notes",
   "externalResearch.openSheet": "Open linked source note",
   "externalResearch.createSheet": "Create source note",

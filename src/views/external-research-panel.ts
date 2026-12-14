@@ -1,4 +1,4 @@
-import { FuzzySuggestModal, Menu, Notice, TFile, TFolder, setIcon, setTooltip, type App, type Editor } from "obsidian";
+import { Menu, Notice, TFile, TFolder, setIcon, setTooltip, type App, type Editor } from "obsidian";
 import { t } from "../i18n/index.js";
 import {
   associateExternal, canonicalExternalUrl, createExternalPdfBlobUrl, detachExternal, externalAssociations, externalFileUrl,
@@ -8,8 +8,8 @@ import {
   type ExternalState, type ExternalWindow,
 } from "../services/external-research.js";
 import {
-  openExternalPdfActiveReading, openExternalPdfSideBySide, toggleExternalPdfPreview,
-  type ExternalPdfLoadResult, type ExternalPdfLoader, type ExternalPdfReadingMemory,
+  ReadingSheetPickerModal, disambiguateSheetLabels, openExternalPdfActiveReading, openExternalPdfSideBySide,
+  toggleExternalPdfPreview, type ExternalPdfLoadResult, type ExternalPdfLoader, type ExternalPdfReadingMemory,
 } from "./external-pdf-viewer.js";
 import {
   createExternalSourceSheet, externalSheetContent, externalSourceFolders, externalSourcesDestination, findExternalSourceSheets, isExternalSourceSheet,
@@ -35,31 +35,6 @@ const keys = {
 
 function canInsertLink(editor: CitationInsertionEditor): editor is CitationInsertionEditor & Pick<Editor, "replaceSelection"> {
   return "replaceSelection" in editor && typeof editor.replaceSelection === "function";
-}
-
-class ExternalReadingSheetPickerModal extends FuzzySuggestModal<TFile> {
-  constructor(
-    app: App,
-    private readonly sheets: readonly TFile[],
-    private readonly labels: ReadonlyMap<TFile, string>,
-    placeholder: string,
-    private readonly onChoose: (sheet: TFile) => void,
-  ) {
-    super(app);
-    this.setPlaceholder(placeholder);
-  }
-
-  getItems(): TFile[] {
-    return [...this.sheets];
-  }
-
-  getItemText(file: TFile): string {
-    return this.labels.get(file) ?? file.basename;
-  }
-
-  onChooseItem(file: TFile): void {
-    this.onChoose(file);
-  }
 }
 
 export class ExternalResearchPanel {
@@ -545,22 +520,6 @@ export class ExternalResearchPanel {
     });
   }
 
-  private sheetLabels(sheets: readonly TFile[]): Map<TFile, string> {
-    const titles = sheets.map((sheet) => this.plugin.titleFor(sheet));
-    const labels = new Map<TFile, string>();
-    for (const [index, sheet] of sheets.entries()) {
-      const title = titles[index];
-      const peers = sheets.filter((other, i) => other !== sheet && titles[i] === title);
-      const ancestors = sheet.path.split("/").slice(0, -1).reverse();
-      const distinction = ancestors.find((part, depth) =>
-        peers.every((other) => other.path.split("/").slice(0, -1).reverse()[depth] !== part));
-      const contextName = distinction ?? (peers.some((other) => other.basename === sheet.basename)
-        ? String(index + 1) : sheet.basename);
-      labels.set(sheet, peers.length && contextName !== title ? `${title} · ${contextName}` : title);
-    }
-    return labels;
-  }
-
   private async openActiveReading(
     context: BrowseContext,
     name: string,
@@ -588,8 +547,8 @@ export class ExternalResearchPanel {
     }
 
     if (sheets.length > 1) {
-      const labels = this.sheetLabels(sheets);
-      new ExternalReadingSheetPickerModal(
+      const labels = disambiguateSheetLabels(sheets, (sheet) => this.plugin.titleFor(sheet));
+      new ReadingSheetPickerModal(
         this.app,
         sheets,
         labels,

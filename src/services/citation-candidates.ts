@@ -1,4 +1,35 @@
 import { TFile, TFolder, normalizePath, type TAbstractFile } from "obsidian";
+import { SUPPORTED_LOCALES } from "../i18n/index.js";
+import { projectCreationNames } from "../i18n/project-creation.js";
+import { isRewriteHistoryPath } from "./rewrite-history-store.js";
+
+export const TECHNICAL_RESEARCH_FOLDERS: ReadonlySet<string> = new Set([
+  ".trash",
+  "rewritehistory",
+  "snapshots",
+  "backups",
+  "sauvegarde",
+  "sauvegardes",
+  "instantanés",
+  "instantanes",
+  ...SUPPORTED_LOCALES.flatMap((locale) => {
+    const { snapshots, backups } = projectCreationNames(locale).auxiliary;
+    return [
+      snapshots.toLowerCase(),
+      snapshots.toLowerCase().replace(/^_/, ""),
+      backups.toLowerCase(),
+      backups.toLowerCase().replace(/^_/, ""),
+    ];
+  }),
+]);
+
+export function isTechnicalResearchPath(path: string): boolean {
+  if (isRewriteHistoryPath(path)) return true;
+  return path.split("/").slice(0, -1).some((part) => {
+    const lower = part.toLowerCase();
+    return TECHNICAL_RESEARCH_FOLDERS.has(lower) || TECHNICAL_RESEARCH_FOLDERS.has(lower.replace(/^_/, ""));
+  });
+}
 
 export type SourceSheetCitationCandidate = {
   kind: "source-sheet";
@@ -65,11 +96,13 @@ export function collectCitationFiles(folders: readonly TFolder[], excludedFolder
 
     if (item instanceof TFolder) {
       if (excludedFolders?.has(item.path)) continue;
+      const lowerName = item.name.toLowerCase();
+      if (TECHNICAL_RESEARCH_FOLDERS.has(lowerName) || TECHNICAL_RESEARCH_FOLDERS.has(lowerName.replace(/^_/, "")) || isRewriteHistoryPath(item.path)) continue;
       for (const child of item.children) {
         stack.push(child);
       }
     } else if (item instanceof TFile) {
-      if (seenPaths.has(item.path)) continue;
+      if (seenPaths.has(item.path) || isTechnicalResearchPath(item.path)) continue;
       seenPaths.add(item.path);
 
       const ext = (item.extension || "").toLowerCase();

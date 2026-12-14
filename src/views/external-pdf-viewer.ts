@@ -1,4 +1,7 @@
-import { ItemView, MarkdownView, Notice, setIcon, setTooltip, type App, type Menu, type TFile, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import {
+  FuzzySuggestModal, ItemView, MarkdownView, Notice, TFile, setIcon, setTooltip,
+  type App, type Menu, type ViewStateResult, type WorkspaceLeaf,
+} from "obsidian";
 import { VIEW_EXTERNAL_PDF } from "../constants.js";
 import { t } from "../i18n/index.js";
 import {
@@ -6,6 +9,110 @@ import {
   validExternalPdfPage, type ExternalResearch,
 } from "../services/external-research.js";
 import { promptText } from "../ui/basic-modals.js";
+
+/** Disambiguate homonymous Source sheet titles using their nearest distinct ancestor folder. */
+export function disambiguateSheetLabels(sheets: readonly TFile[], titleFor: (file: TFile) => string): Map<TFile, string> {
+  const titles = sheets.map((sheet) => titleFor(sheet));
+  const labels = new Map<TFile, string>();
+  for (const [index, sheet] of sheets.entries()) {
+    const title = titles[index];
+    const peers = sheets.filter((other, i) => other !== sheet && titles[i] === title);
+    const ancestors = sheet.path.split("/").slice(0, -1).reverse();
+    const distinction = ancestors.find((part, depth) =>
+      peers.every((other) => other.path.split("/").slice(0, -1).reverse()[depth] !== part));
+    const contextName = distinction ?? (peers.some((other) => other.basename === sheet.basename)
+      ? String(index + 1) : sheet.basename);
+    labels.set(sheet, peers.length && contextName !== title ? `${title} · ${contextName}` : title);
+  }
+  return labels;
+}
+
+/** Shared FuzzySuggestModal picker for choosing among multiple Source sheets. */
+export class ReadingSheetPickerModal extends FuzzySuggestModal<TFile> {
+  constructor(
+    app: App,
+    private readonly sheets: readonly TFile[],
+    private readonly labels: ReadonlyMap<TFile, string>,
+    placeholder: string,
+    private readonly onChoose: (sheet: TFile) => void,
+  ) {
+    super(app);
+    this.setPlaceholder(placeholder);
+  }
+
+  getItems(): TFile[] {
+    return [...this.sheets];
+  }
+
+  getItemText(file: TFile): string {
+    return this.labels.get(file) ?? file.basename;
+  }
+
+  onChooseItem(file: TFile): void {
+    this.onChoose(file);
+  }
+}
+
+export type InternalPdfLinkMatch = {
+  file: TFile;
+  subpath: string;
+};
+
+/** Resolve a vault wikilink or Markdown link target to an internal TFile PDF (plus optional `#page=N` subpath). */
+export function resolveInternalPdfLink(
+  app: App,
+  rawTarget: string,
+  sourcePath: string,
+): InternalPdfLinkMatch | null {
+  const trimmed = rawTarget.trim();
+  if (!trimmed || /^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return null;
+  let decoded = trimmed;
+  try {
+    decoded = decodeURIComponent(trimmed);
+  } catch {
+    decoded = trimmed;
+  }
+  const hashIndex = decoded.indexOf("#");
+  const linkPath = (hashIndex >= 0 ? decoded.slice(0, hashIndex) : decoded).trim();
+  const subpath = hashIndex >= 0 ? decoded.slice(hashIndex) : "";
+  if (!linkPath) return null;
+  const dest = app.metadataCache.getFirstLinkpathDest(linkPath, sourcePath);
+  if (!(dest instanceof TFile) || dest.extension.toLowerCase() !== "pdf") return null;
+  return { file: dest, subpath };
+}
+
+/**
+ * Find an internal wikilink `[[...pdf]]` or Markdown link `[label](...pdf)` spanning `offset`
+ * in a single Markdown line, and resolve it to a vault TFile PDF.
+ */
+export function extractInternalPdfLinkAtOffset(
+  app: App,
+  line: string,
+  offset: number,
+  sourcePath: string,
+): InternalPdfLinkMatch | null {
+  if (!line || offset < 0 || offset > line.length) return null;
+  const wiki = /!?\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g;
+  let match: RegExpExecArray | null;
+  while ((match = wiki.exec(line)) !== null) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (offset >= start && offset <= end) {
+      const resolved = resolveInternalPdfLink(app, match[1], sourcePath);
+      if (resolved) return resolved;
+    }
+  }
+  const mdLink = /!?\[(?:\\.|[^\]])*\]\((?:<([^>]+)>|([^)\s]+))\)/g;
+  while ((match = mdLink.exec(line)) !== null) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (offset >= start && offset <= end) {
+      const resolved = resolveInternalPdfLink(app, match[1] ?? match[2] ?? "", sourcePath);
+      if (resolved) return resolved;
+    }
+  }
+  return null;
+}
 
 export type ExternalPdfLinkMatch = {
   url: string;
@@ -493,20 +600,17 @@ export type ExternalPdfActiveReadingOptions = {
   sheetLeaf?: WorkspaceLeaf;
 };
 
-/**
- * Active Reading (Umberto Eco method): opens the external PDF on the left
- * and its editable Source sheet on the right, reusing existing panes whenever
- * possible without overwriting an unrelated document currently being edited.
- * Focuses the editable Source sheet.
- */
-export async function openExternalPdfActiveReading(
+async function openPdfWithSourceSheetLayout(
   app: App,
-  options: ExternalPdfActiveReadingOptions,
+  params: {
+    existingPdfLeaf: WorkspaceLeaf | undefined;
+    sheet: TFile;
+    sheetLeaf?: WorkspaceLeaf;
+    openPdfInLeaf: (pdfLeaf: WorkspaceLeaf, reused: boolean) => Promise<boolean>;
+  },
 ): Promise<{ pdfLeaf: WorkspaceLeaf; sheetLeaf: WorkspaceLeaf } | null> {
-  const { name, documentKey, load, readingMemory, sheet } = options;
-  const existingPdfLeaf = app.workspace.getLeavesOfType(VIEW_EXTERNAL_PDF)
-    .find((leaf) => leaf.view instanceof ExternalPdfView && leaf.view.getDocumentKey() === documentKey);
-  const existingSheetLeaf = options.sheetLeaf ?? app.workspace.getLeavesOfType("markdown")
+  const { existingPdfLeaf, sheet, openPdfInLeaf } = params;
+  const existingSheetLeaf = params.sheetLeaf ?? app.workspace.getLeavesOfType("markdown")
     .find((leaf) => (leaf.view as { file?: TFile | null })?.file?.path === sheet.path);
 
   let pdfLeaf: WorkspaceLeaf;
@@ -534,20 +638,11 @@ export async function openExternalPdfActiveReading(
   }
 
   try {
-    if (!existingPdfLeaf) {
-      await pdfLeaf.setViewState({
-        type: VIEW_EXTERNAL_PDF,
-        active: false,
-        state: { name, documentKey },
-      });
-    }
-    if (!(pdfLeaf.view instanceof ExternalPdfView)) {
+    const pdfOk = await openPdfInLeaf(pdfLeaf, !!existingPdfLeaf);
+    if (!pdfOk) {
       if (createdPdfLeaf) pdfLeaf.detach();
       if (createdSheetLeaf) sheetLeaf.detach();
       return null;
-    }
-    if (!existingPdfLeaf || !pdfLeaf.view.hasLoadedDocument()) {
-      await pdfLeaf.view.setDocument(name, load, { documentKey, readingMemory });
     }
     if (!existingSheetLeaf) {
       await sheetLeaf.openFile(sheet, { active: true, state: { mode: "source" } });
@@ -562,6 +657,103 @@ export async function openExternalPdfActiveReading(
     if (createdSheetLeaf) sheetLeaf.detach();
     throw error;
   }
+}
+
+/**
+ * Active Reading (Umberto Eco method): opens the external PDF on the left
+ * and its editable Source sheet on the right, reusing existing panes whenever
+ * possible without overwriting an unrelated document currently being edited.
+ * Focuses the editable Source sheet.
+ */
+export async function openExternalPdfActiveReading(
+  app: App,
+  options: ExternalPdfActiveReadingOptions,
+): Promise<{ pdfLeaf: WorkspaceLeaf; sheetLeaf: WorkspaceLeaf } | null> {
+  const { name, documentKey, load, readingMemory, sheet, sheetLeaf } = options;
+  const existingPdfLeaf = app.workspace.getLeavesOfType(VIEW_EXTERNAL_PDF)
+    .find((leaf) => leaf.view instanceof ExternalPdfView && leaf.view.getDocumentKey() === documentKey);
+  return openPdfWithSourceSheetLayout(app, {
+    existingPdfLeaf,
+    sheet,
+    sheetLeaf,
+    openPdfInLeaf: async (pdfLeaf, reused) => {
+      if (!reused) {
+        await pdfLeaf.setViewState({
+          type: VIEW_EXTERNAL_PDF,
+          active: false,
+          state: { name, documentKey },
+        });
+      }
+      if (!(pdfLeaf.view instanceof ExternalPdfView)) return false;
+      if (!reused || !pdfLeaf.view.hasLoadedDocument()) {
+        await pdfLeaf.view.setDocument(name, load, { documentKey, readingMemory });
+      }
+      return true;
+    },
+  });
+}
+
+export type VaultPdfActiveReadingOptions = {
+  pdfFile: TFile;
+  sheet: TFile;
+  sheetLeaf?: WorkspaceLeaf;
+  subpath?: string;
+};
+
+/**
+ * Active Reading for internal vault PDFs: uses exclusively Obsidian's native PDF viewer
+ * (never ExternalPdfView or Blob URLs) on the left and the editable Source sheet on the right,
+ * reusing existing panes without overwriting unrelated edited documents.
+ */
+export async function openVaultPdfActiveReading(
+  app: App,
+  options: VaultPdfActiveReadingOptions,
+): Promise<{ pdfLeaf: WorkspaceLeaf; sheetLeaf: WorkspaceLeaf } | null> {
+  const { pdfFile, sheet, sheetLeaf, subpath } = options;
+  const existingPdfLeaf = app.workspace.getLeavesOfType("pdf")
+    .find((leaf) => (leaf.view as { file?: TFile | null })?.file?.path === pdfFile.path);
+  return openPdfWithSourceSheetLayout(app, {
+    existingPdfLeaf,
+    sheet,
+    sheetLeaf,
+    openPdfInLeaf: async (pdfLeaf, reused) => {
+      if (!reused || subpath) {
+        await pdfLeaf.openFile(pdfFile, {
+          active: false,
+          ...(subpath ? { eState: { subpath } } : {}),
+        });
+      }
+      return true;
+    },
+  });
+}
+
+/**
+ * Append a single non-redundant Active Reading action to a context menu for an internal PDF
+ * link inside a Source sheet: opens the native PDF viewer on the left while keeping the
+ * current Source sheet open and focused on the right.
+ */
+export function addInternalPdfLinkMenuItem(
+  menu: Menu,
+  app: App,
+  match: InternalPdfLinkMatch,
+  options: { sheet: TFile; sheetLeaf?: WorkspaceLeaf },
+): boolean {
+  if (populatedLinkMenus.has(menu)) return false;
+  populatedLinkMenus.add(menu);
+  menu.addSeparator();
+  menu.addItem((item) => item
+    .setTitle(t("externalResearch.openSplit"))
+    .setIcon("columns-2")
+    .onClick(() => {
+      void openVaultPdfActiveReading(app, {
+        pdfFile: match.file,
+        sheet: options.sheet,
+        sheetLeaf: options.sheetLeaf,
+        subpath: match.subpath || undefined,
+      }).catch(() => new Notice(t("externalResearch.failed")));
+    }));
+  return true;
 }
 
 /**

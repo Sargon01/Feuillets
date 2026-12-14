@@ -1,10 +1,11 @@
 import { getGenuineSourcesRoots } from "./workspace-research-context.js";
-import { projectCreationNames } from "../i18n/project-creation.js";
-import { isRewriteHistoryPath } from "./rewrite-history-store.js";
 import { TFolder, parseYaml, type App, type TFile } from "obsidian";
-import { getLocale, SUPPORTED_LOCALES } from "../i18n/index.js";
+import { getLocale } from "../i18n/index.js";
 import { RESEARCH_FOLDERS, researchFolderNames, researchFolderNewName } from "../utils/project-modes.js";
-import { applySourceSheetTitle, collectCitationFiles } from "./citation-candidates.js";
+import {
+  CITABLE_ATTACHMENT_EXTENSIONS, applySourceSheetTitle, buildSourceSheetContent, collectCitationFiles,
+  getCompatibilityAttachments, getFileBaseName, isTechnicalResearchPath, parseAttachmentLinks, resolveAttachmentLink,
+} from "./citation-candidates.js";
 import { uniqueFileName } from "./canvas-bridge.js";
 import { externalContextPaths, canonicalExternalUrl, externalMarkdownLink } from "./external-research.js";
 import { getResearchTemplate } from "./research-templates.js";
@@ -46,13 +47,6 @@ export function externalSheetContent(template: string, name: string, url: string
   return `---\n${frontmatter.trim()}\n---\n${body}`;
 }
 
-const technicalFolders = new Set([".trash", "rewritehistory", "snapshots", "backups",
-  ...SUPPORTED_LOCALES.flatMap((locale) => {
-    const { snapshots, backups } = projectCreationNames(locale).auxiliary;
-    return [snapshots.toLowerCase(), backups.toLowerCase()];
-  }),
-]);
-
 export function externalSourceFolders(app: App, settings: FeuilletsSettings): TFolder[] {
   const projects = new Set([...Object.keys(settings.projectMeta ?? {}), ...(settings.projects ?? [])]);
   if (settings.projectFolder) projects.add(settings.projectFolder);
@@ -67,10 +61,142 @@ export function externalSourceFolders(app: App, settings: FeuilletsSettings): TF
   return [...roots.values()].filter((folder) => folder.path !== app.vault.configDir && !folder.path.startsWith(`${app.vault.configDir}/`));
 }
 
+/** Resolve genuine Sources folders scoped to a specific project and optional active workspace. */
+export function vaultSourceFoldersForContext(
+  app: App,
+  settings: FeuilletsSettings,
+  project: TFolder,
+  linkedFolders: readonly { folder: TFolder }[] = [],
+  activeWorkspace?: TFolder | null,
+): TFolder[] {
+  const roots = getGenuineSourcesRoots(
+    app,
+    { ...settings, projectFolder: project.path },
+    linkedFolders,
+    activeWorkspace,
+  );
+  return roots.filter((folder) => folder.path !== app.vault.configDir && !folder.path.startsWith(`${app.vault.configDir}/`));
+}
+
 export function isExternalSourceSheet(file: TFile, folders: readonly TFolder[]): boolean {
-  return file.extension === "md" && !isRewriteHistoryPath(file.path)
-    && !file.path.split("/").slice(0, -1).some((part) => technicalFolders.has(part.toLowerCase()))
+  return file.extension === "md" && !isTechnicalResearchPath(file.path)
     && folders.some((folder) => file.path.startsWith(`${folder.path}/`));
+}
+
+export function isCitableVaultAttachment(file: TFile): boolean {
+  return CITABLE_ATTACHMENT_EXTENSIONS.has((file.extension || "").toLowerCase());
+}
+
+/**
+ * Find all Source sheets associated with a vault attachment (TFile) across the given Sources folders.
+ * Uses exact path / relative path matching (never global basename) so homonyms in distinct folders
+ * never collide, and works seamlessly when the attachment lives in a linked folder outside Sources.
+ */
+export function findVaultAttachmentSourceSheets(
+  attachmentFile: TFile,
+  folders: readonly TFolder[],
+  getFrontmatter: (file: TFile) => Record<string, unknown>,
+): TFile[] {
+  const markdownFiles = collectCitationFiles(folders).markdownFiles.filter((file) => isExternalSourceSheet(file, folders));
+  const explicitMatches: TFile[] = [];
+  const sheetsWithExplicitKey = new Set<string>();
+
+  for (const sheet of markdownFiles) {
+    const fm = getFrontmatter(sheet) || {};
+    if ("attachments" in fm && fm.attachments !== undefined) {
+      sheetsWithExplicitKey.add(sheet.path);
+    }
+    const links = parseAttachmentLinks(fm.attachments);
+    if (links.some((link) => resolveAttachmentLink(link, sheet, [attachmentFile]) !== null)) {
+      explicitMatches.push(sheet);
+    }
+  }
+  if (explicitMatches.length > 0) return explicitMatches;
+
+  // Same compatibility fallback as resolveCitationCandidates: same folder + same base name when unlinked explicitly.
+  const compatMatches: TFile[] = [];
+  for (const sheet of markdownFiles) {
+    if (sheetsWithExplicitKey.has(sheet.path)) continue;
+    if (getCompatibilityAttachments(sheet, [attachmentFile]).length > 0) {
+      compatMatches.push(sheet);
+    }
+  }
+  return compatMatches;
+}
+
+/** Collect all valid Source sheets inside the provided Sources folders (excluding snapshots/backups/technical). */
+export function listVaultSourceSheets(folders: readonly TFolder[]): TFile[] {
+  return collectCitationFiles(folders).markdownFiles.filter((file) => isExternalSourceSheet(file, folders));
+}
+
+function appendVaultAttachmentBodyLink(content: string, attachmentFile: TFile): string {
+  const match = content.match(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/);
+  const head = match ? content.slice(0, match[0].length) : "";
+  const body = match ? content.slice(match[0].length) : content;
+  const escapedPath = attachmentFile.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const alreadyLinked = new RegExp(`\\[\\[${escapedPath}(?:[|#][^\\]]*)?\\]\\]|\\(${escapedPath}(?:#[^)]*)?\\)`).test(body);
+  if (alreadyLinked) return content;
+  const wikilink = `[[${attachmentFile.path}|${attachmentFile.name}]]`;
+  const trimmedBody = body.trimEnd();
+  return `${head}${trimmedBody ? `${trimmedBody}\n\n` : "\n"}${wikilink}\n`;
+}
+
+/**
+ * Build or update a Source sheet for a vault TFile: keeps the `attachments` YAML property
+ * (never `external_documents`), preserves custom templates and comments, and ensures a clickable
+ * internal wikilink in the body for bidirectional Active Reading.
+ */
+export function vaultAttachmentSheetContent(
+  templateOrExisting: string,
+  defaultName: string,
+  baseName: string,
+  attachmentFile: TFile,
+): string {
+  const updated = buildSourceSheetContent(templateOrExisting, defaultName, baseName, attachmentFile.path);
+  return appendVaultAttachmentBodyLink(updated, attachmentFile);
+}
+
+/**
+ * Create a Source sheet for a vault attachment in the canonical Sources destination of the active
+ * project or workspace (matching external documents outside the vault).
+ * A linked folder named "Sources" (or containing a subfolder named "Sources") is never treated as a
+ * legitimate destination purely by name: only a folder strictly inside the canonical Sources
+ * destination keeps its local subfolder placement.
+ */
+export async function createVaultSourceSheet(
+  app: App,
+  settings: FeuilletsSettings,
+  project: TFolder,
+  ownerPath: string,
+  attachmentFile: TFile,
+  sourceTarget?: string,
+  fromLinkedSection = false,
+): Promise<TFile> {
+  const canonicalDestination = externalSourcesDestination(app, settings, project, ownerPath, sourceTarget);
+  if (!canonicalDestination) throw new Error("Missing Sources folder");
+  const parentPath = attachmentFile.parent?.path ?? "";
+  const insideCanonicalSources = !fromLinkedSection && !!parentPath && (
+    parentPath === canonicalDestination || parentPath.startsWith(`${canonicalDestination}/`)
+  );
+  const destination = insideCanonicalSources ? parentPath : canonicalDestination;
+  await ensureFolder(app, destination);
+  const locale = getLocale();
+  const baseName = getFileBaseName(attachmentFile).replace(/[:<>|?*#"^[\]\\/]/g, "-").trim()
+    || researchFolderNewName("sources", locale);
+  const path = uniqueFileName((candidate) => !!app.vault.getAbstractFileByPath(candidate), destination, baseName, "md");
+  const title = path.slice(path.lastIndexOf("/") + 1, -3);
+  const template = await getResearchTemplate(app, { ...settings, projectFolder: project.path }, "sources", title, locale);
+  return app.vault.create(path, vaultAttachmentSheetContent(template, title, title, attachmentFile));
+}
+
+/** Link a vault attachment to an existing Source sheet without altering its custom title or existing attachments. */
+export async function linkVaultAttachmentToSheet(
+  app: App,
+  sheet: TFile,
+  attachmentFile: TFile,
+): Promise<void> {
+  await app.vault.process(sheet, (content) =>
+    vaultAttachmentSheetContent(content, "", sheet.basename, attachmentFile));
 }
 
 export function findExternalSourceSheets(app: App, url: string, folders: readonly TFolder[]): TFile[] {

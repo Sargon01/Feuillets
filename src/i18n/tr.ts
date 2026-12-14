@@ -30,6 +30,8 @@ export const tr = {
   "externalResearch.forgottenNotice": "Harici kök “{name}” unutuldu.",
   "externalResearch.refresh": "İçeriği yenile",
   "externalResearch.linkSheet": "“{name}” kaynak notuna bağla",
+  "externalResearch.linkExistingSheet": "Mevcut bir kaynak notuna bağla…",
+  "externalResearch.chooseExistingSheet": "“{name}” belgesine bağlanacak kaynak notunu seçin",
   "externalResearch.linkedSheets": "Bağlı kaynak notları",
   "externalResearch.openSheet": "Bağlı kaynak notunu aç",
   "externalResearch.createSheet": "Kaynak notu oluştur",
