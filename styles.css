@@ -13478,3 +13478,74 @@ body.feuillets-writing-colors .workspace-leaf-content[data-type="feuillets-scriv
 .feuillets-external-filtered {
   display: none;
 }
+
+.feuillets-external-pdf-popover {
+  position: fixed;
+  z-index: var(--layer-popover, 30);
+  display: flex;
+  flex-direction: column;
+  background-color: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-l);
+  overflow: hidden;
+}
+
+.feuillets-external-pdf-popover-head {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  padding: var(--size-4-1) var(--size-4-2);
+  background-color: var(--background-secondary);
+  border-bottom: 1px solid var(--background-modifier-border);
+  min-height: 28px;
+}
+
+.feuillets-external-pdf-popover-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-medium);
+  color: var(--text-normal);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.feuillets-external-pdf-popover-bookmark,
+.feuillets-external-pdf-popover-close {
+  flex: 0 0 auto;
+}
+
+.feuillets-external-pdf-popover-body,
+.feuillets-external-pdf-view {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.feuillets-external-pdf-surface {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.feuillets-external-pdf-embed {
+  display: block;
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  border: 0;
+}
+
+.feuillets-external-pdf-status {
+  padding: var(--size-4-4);
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}

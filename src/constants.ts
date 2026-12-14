@@ -24,6 +24,7 @@ export const VIEW_SCRIVENINGS = "feuillets-scrivenings";
  * dédiée à la projection : deux onglets quasi identiques faisaient doublon,
  * et la projection est désormais un MODE de cette vue, pas un autre onglet. */
 export const VIEW_PRESENTATION_PREVIEW = "feuillets-presentation-preview";
+export const VIEW_EXTERNAL_PDF = "feuillets-external-pdf";
 
 /** Statuts : entièrement personnalisables (nom + couleur), comme les
  * labels — plus de liste figée ni de couleur déterminée par la position.

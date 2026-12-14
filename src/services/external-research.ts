@@ -15,6 +15,9 @@ type Directory = FileSystemDirectoryHandle & ExternalSelection & {
 export type ExternalRoot = { id: string; path: string; handle: ExternalSelection; normalized?: true };
 export type ExternalState = "ready" | "permission" | "denied" | "unavailable";
 export type ExternalRead = { state: ExternalState; entries?: ExternalReference[] };
+export type ExternalFileHandleResult =
+  | { state: "ready"; handle: FileSystemFileHandle }
+  | { state: Exclude<ExternalState, "ready"> };
 
 type PickerOptions = { mode: "read"; startIn?: FileSystemHandle };
 export type ExternalWindow = Window & {
@@ -23,6 +26,37 @@ export type ExternalWindow = Window & {
 };
 
 const readOnly = { mode: "read" } as const;
+const IGNORED_SYSTEM_FILES = new Set([".ds_store", "thumbs.db", "desktop.ini"]);
+
+/** Hide OS metadata files (.DS_Store, Thumbs.db, desktop.ini, AppleDouble ._*) from external listings without touching disk. */
+export function isHiddenExternalSystemFile(name: string): boolean {
+  const lower = name.toLowerCase();
+  return IGNORED_SYSTEM_FILES.has(lower) || lower.startsWith("._");
+}
+
+export function isExternalPdfName(name: string): boolean {
+  return /\.pdf$/i.test(name);
+}
+
+/** Validate a positive integer PDF page index (>= 1). */
+export function validExternalPdfPage(value: unknown): number | null {
+  if (typeof value === "number") return Number.isSafeInteger(value) && value >= 1 ? value : null;
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (!/^[1-9]\d*$/.test(text)) return null;
+  const page = Number(text);
+  return Number.isSafeInteger(page) ? page : null;
+}
+
+/** Obtain a temporary Blob URL for a PDF exclusively on explicit user action (no copy, no base64). */
+export async function createExternalPdfBlobUrl(
+  handle: Pick<FileSystemFileHandle, "getFile">,
+): Promise<{ url: string; size: number }> {
+  const file = await handle.getFile();
+  if (!file.size) throw new Error("EMPTY_PDF");
+  const blob = file.type === "application/pdf" ? file : file.slice(0, file.size, "application/pdf");
+  return { url: URL.createObjectURL(blob), size: file.size };
+}
 
 function validPart(part: string): boolean {
   return !!part && part !== "." && part !== ".." && !part.includes("/") && !part.split("\\").some((piece) => piece === "." || piece === "..")
@@ -276,8 +310,12 @@ export class ExternalResearch {
 
   private open(): Promise<IDBDatabase> {
     return this.database ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const request = this.storage.open("feuillets-external-research", 1);
-      request.onupgradeneeded = () => { request.result.createObjectStore("roots"); };
+      const request = this.storage.open("feuillets-external-research", 2);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames?.contains("roots")) db.createObjectStore("roots");
+        if (!db.objectStoreNames?.contains("readingPositions")) db.createObjectStore("readingPositions");
+      };
       request.onsuccess = () => {
         const db = request.result;
         if (this.disposed) {
@@ -295,12 +333,16 @@ export class ExternalResearch {
     });
   }
 
-  private async store<T>(mode: IDBTransactionMode, operation: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  private async store<T>(
+    mode: IDBTransactionMode,
+    operation: (store: IDBObjectStore) => IDBRequest<T>,
+    storeName: "roots" | "readingPositions" = "roots",
+  ): Promise<T> {
     const db = await this.open();
     if (this.disposed) throw new Error("External research disposed");
     return new Promise<T>((resolve, reject) => {
-      const tx = db.transaction("roots", mode);
-      const request = operation(tx.objectStore("roots"));
+      const tx = db.transaction(storeName, mode);
+      const request = operation(tx.objectStore(storeName));
       tx.oncomplete = () => resolve(request.result);
       tx.onabort = () => reject(tx.error ?? new Error("External research storage transaction aborted"));
     });
@@ -374,11 +416,60 @@ export class ExternalResearch {
     return null;
   }
 
+  async getReadingPage(documentKey: string): Promise<number | null> {
+    if (!documentKey || this.disposed) return null;
+    try {
+      const record = await this.store<unknown>(
+        "readonly",
+        (store) => store.get([this.scope, documentKey]),
+        "readingPositions",
+      );
+      if (record && typeof record === "object" && "page" in record) {
+        return validExternalPdfPage((record as { page?: unknown }).page);
+      }
+      return validExternalPdfPage(record);
+    } catch {
+      return null;
+    }
+  }
+
+  async saveReadingPage(documentKey: string, page: number, rootId?: string): Promise<number> {
+    const valid = validExternalPdfPage(page);
+    if (!documentKey || valid === null) throw new Error("Invalid PDF page");
+    await this.store(
+      "readwrite",
+      (store) => store.put({ page: valid, rootId }, [this.scope, documentKey]),
+      "readingPositions",
+    );
+    return valid;
+  }
+
   async deleteRoot(id: string): Promise<void> {
     await this.store("readwrite", (store) => store.delete([this.scope, id]));
     if (this.disposed) return;
     (await this.loadRoots()).delete(id);
     this.invalidate(id);
+    try {
+      const db = await this.open();
+      if (this.disposed || !db.objectStoreNames?.contains("readingPositions")) return;
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction("readingPositions", "readwrite");
+        const request = tx.objectStore("readingPositions").openCursor(
+          IDBKeyRange.bound([this.scope], [this.scope, []]),
+        );
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor) return;
+          const value = cursor.value as { rootId?: unknown } | null;
+          if (value && value.rootId === id) cursor.delete();
+          cursor.continue();
+        };
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error ?? new Error("Reading position cleanup aborted"));
+      });
+    } catch {
+      // Ignore cleanup failure when storage does not expose cursors or readingPositions yet.
+    }
   }
 
   async saveRoot(root: ExternalRoot, expectedKind = root.handle.kind): Promise<ExternalReference> {
@@ -441,11 +532,39 @@ export class ExternalResearch {
       const entries: ExternalReference[] = [];
       for await (const entry of directory.values() as AsyncIterable<FileSystemHandle>) {
         if (this.disposed) return { state: "unavailable" };
-        if (validPart(entry.name)) entries.push({ ...reference, parts: [...reference.parts, entry.name], kind: entry.kind });
+        if (validPart(entry.name) && !(entry.kind === "file" && isHiddenExternalSystemFile(entry.name))) {
+          entries.push({ ...reference, parts: [...reference.parts, entry.name], kind: entry.kind });
+        }
       }
       const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
       entries.sort((a, b) => a.kind.localeCompare(b.kind) || collator.compare(externalName(a), externalName(b)));
       return { state: "ready", entries };
+    } catch (error) {
+      return { state: error instanceof DOMException && error.name === "NotAllowedError" ? "permission" : "unavailable" };
+    }
+  }
+
+  async resolveFileHandle(
+    root: ExternalRoot | undefined,
+    reference: ExternalReference,
+    requestAccess = false,
+  ): Promise<ExternalFileHandleResult> {
+    if (!root || this.disposed || reference.kind !== "file") return { state: "unavailable" };
+    let state = await this.state(root);
+    if (state === "permission" && requestAccess) state = await this.authorize(root);
+    if (state !== "ready") return { state };
+    if (!reference.parts.length) {
+      if (root.handle.kind !== "file") return { state: "unavailable" };
+      return { state: "ready", handle: root.handle as unknown as FileSystemFileHandle };
+    }
+    if (root.handle.kind !== "directory" || !reference.parts.every(validPart)) return { state: "unavailable" };
+    try {
+      let directory = root.handle as Directory;
+      for (const part of reference.parts.slice(0, -1)) directory = await directory.getDirectoryHandle(part) as Directory;
+      const name = reference.parts[reference.parts.length - 1];
+      if (!name) return { state: "unavailable" };
+      const handle = await directory.getFileHandle(name);
+      return { state: "ready", handle };
     } catch (error) {
       return { state: error instanceof DOMException && error.name === "NotAllowedError" ? "permission" : "unavailable" };
     }

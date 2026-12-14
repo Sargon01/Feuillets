@@ -1,4 +1,5 @@
 import { ExternalResearch, removeExternalOwners, type ExternalWindow } from "./services/external-research.js";
+import { externalSourceFolders, isExternalSourceSheet } from "./services/external-research-sheets.js";
 import { preparePacketOutputs, readPacketLetter, type EditorialPacketApi } from "./services/editorial-packet.js";
 import { EditorialPacketPreview } from "./ui/editorial-packet-preview.js";
 import { resolveEditorialDocument } from "./services/editorial-document.js";
@@ -23,7 +24,7 @@ import { runExportWorkflow } from "./services/export-workflow.js";
 import { DEFAULT_SETTINGS, type DefaultSettings } from "./default-settings.js";
 import { type CompileScope, compileScopesEqual, createProjectScope, createFolderScope, createFileScope, createSelectionScope } from "./services/compile-scope.js";
 import type { ScriveningsScrollAnchor } from "./utils/cm-scrivenings-scroll.js";
-import { VIEW_SIDEBAR, VIEW_BOARD, VIEW_NOTES, VIEW_PROPERTIES, VIEW_RESEARCH, VIEW_JOURNAL, VIEW_PROJECT, VIEW_DOCX_REVIEW, VIEW_SIDEBAR_FEUILLETS, VIEW_PREVIEW, VIEW_SCRIVENINGS, VIEW_PRESENTATION_PREVIEW, HIDEABLE_PANELS } from "./constants.js";
+import { VIEW_SIDEBAR, VIEW_BOARD, VIEW_NOTES, VIEW_PROPERTIES, VIEW_RESEARCH, VIEW_JOURNAL, VIEW_PROJECT, VIEW_DOCX_REVIEW, VIEW_SIDEBAR_FEUILLETS, VIEW_PREVIEW, VIEW_SCRIVENINGS, VIEW_PRESENTATION_PREVIEW, VIEW_EXTERNAL_PDF, HIDEABLE_PANELS } from "./constants.js";
 import { migrateLegacyProjectTypes, migrateLegacyTaxonomyEntries } from "./services/project-settings.js";
 import { countWords, escapeRegExp, todayKey, parseStoryDate, compactLineBreaks, isValidHexColor } from "./utils/core.js";
 import { createLiveTypographyExtension } from "./utils/cm-live-typography.js";
@@ -53,6 +54,10 @@ import { ProjectView } from "./views/project-view.js";
 import { PreviewView, openWithPreview } from "./views/preview-view.js";
 import { ScriveningsView, type ScriveningsEditorContext } from "./views/scrivenings-view.js";
 import { PresentationPreviewView, openPresentationPreview } from "./views/presentation-preview-view.js";
+import {
+  ExternalPdfView, addExternalPdfLinkMenuItems, disposeAllExternalPdfResources,
+  extractExternalPdfLinkAtOffset, extractExternalPdfLinkFromUrl,
+} from "./views/external-pdf-viewer.js";
 import { resolvePresentationMarkdownContext, ensurePresentationMarkdownLeaf } from "./utils/presentation-command-context.js";
 import { exportPresentationPdf, exportPresentationPlanPdf, exportPresentationHandoutPdf } from "./services/presentation-pdf-export.js";
 import { PresentationPdfExportModal } from "./ui/presentation-pdf-export-modal.js";
@@ -891,6 +896,7 @@ class FeuilletsPlugin extends Plugin {
     this.registerAnnotationCommands();
     this.registerCrossReferenceCommand();
     this.registerAnnotationContextMenu();
+    this.registerExternalPdfLinkContextMenus();
     this.registerParagraphReorderCommand();
     this.registerParagraphReorderContextMenu();
     this.registerFormattingMarksContextMenu();
@@ -1072,6 +1078,7 @@ class FeuilletsPlugin extends Plugin {
     // pour ouvrir cette vue (voir views/scrivenings-view.ts).
     this.registerView(VIEW_SCRIVENINGS, (leaf) => new ScriveningsView(leaf, this));
     this.registerView(VIEW_PRESENTATION_PREVIEW, (leaf) => new PresentationPreviewView(leaf, this));
+    this.registerView(VIEW_EXTERNAL_PDF, (leaf) => new ExternalPdfView(leaf));
   }
 
   registerRibbonIcons() {
@@ -2827,10 +2834,12 @@ class FeuilletsPlugin extends Plugin {
    * décrirait l'ancienne position du curseur, et non le titre/l'image/le
    * callout réellement visé (voir AnnotationEditorController). */
   _lastContextMenuCoords: { x: number; y: number } | null = null;
+  _lastContextMenuTarget: EventTarget | null = null;
 
   registerAnnotationContextMenu(): void {
     this.registerDomEvent(document, "contextmenu", (event: MouseEvent) => {
       this._lastContextMenuCoords = { x: event.clientX, y: event.clientY };
+      this._lastContextMenuTarget = event.target;
     }, true);
     this.registerEvent(
       this.app.workspace.on("editor-menu", (menu, editor, view) => {
@@ -2849,6 +2858,53 @@ class FeuilletsPlugin extends Plugin {
             item.setTitle(t("editorMenu.captureIdea")).setIcon("pen-line").onClick(() => this.openCaptureIdeaModal())
           );
         }
+      })
+    );
+  }
+
+  /** Context menu items for external PDF Markdown links inside Source sheets
+   * (standard Markdown editor via `editor-menu` + rendered links via `url-menu`). */
+  registerExternalPdfLinkContextMenus(): void {
+    const linkFromTarget = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return null;
+      const anchor = target.closest<HTMLAnchorElement>("a[href]");
+      const href = anchor?.getAttribute("href");
+      return href ? extractExternalPdfLinkFromUrl(href) : null;
+    };
+    this.registerEvent(
+      this.app.workspace.on("url-menu", (menu, url) => {
+        const service = this.getExternalResearch();
+        if (!service) return;
+        const link = extractExternalPdfLinkFromUrl(url);
+        if (!link) return;
+        const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+        const file = activeView?.file;
+        if (!file || !isExternalSourceSheet(file, externalSourceFolders(this.app, this.settings))) return;
+        addExternalPdfLinkMenuItems(menu, this.app, service, link, {
+          sheet: file,
+          sheetLeaf: activeView.leaf,
+          anchorEl: activeView.contentEl,
+          anchorPoint: this._lastContextMenuCoords,
+        });
+      })
+    );
+    this.registerEvent(
+      this.app.workspace.on("editor-menu", (menu, editor, info) => {
+        const service = this.getExternalResearch();
+        if (!service) return;
+        const file = info.file;
+        if (!file || !isExternalSourceSheet(file, externalSourceFolders(this.app, this.settings))) return;
+        const cursor = editor.getCursor();
+        const link = linkFromTarget(this._lastContextMenuTarget)
+          ?? extractExternalPdfLinkAtOffset(editor.getLine(cursor.line), cursor.ch);
+        if (!link) return;
+        const mdView = info instanceof MarkdownView ? info : this.app.workspace.getActiveViewOfType(MarkdownView);
+        addExternalPdfLinkMenuItems(menu, this.app, service, link, {
+          sheet: file,
+          sheetLeaf: mdView?.file?.path === file.path ? mdView.leaf : undefined,
+          anchorEl: mdView?.contentEl ?? null,
+          anchorPoint: this._lastContextMenuCoords,
+        });
       })
     );
   }
@@ -3198,6 +3254,7 @@ class FeuilletsPlugin extends Plugin {
   }
 
   onunload() {
+    disposeAllExternalPdfResources();
     this.externalResearch?.dispose();
     disposePdfExports(this.app);
     void this.rewriteHistory?.dispose();
@@ -3626,6 +3683,25 @@ class FeuilletsPlugin extends Plugin {
       menu.addItem((item) =>
         item.setTitle(t("editorMenu.captureIdea")).setIcon("pen-line").onClick(() => this.openCaptureIdeaModal())
       );
+    }
+    const extService = this.getExternalResearch();
+    if (extService && isExternalSourceSheet(context.segment.file, externalSourceFolders(this.app, this.settings))) {
+      const targetAnchor = event.target instanceof HTMLElement ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+      const fullText = editorView.state.doc.toString();
+      const lineStart = fullText.lastIndexOf("\n", Math.max(0, context.compositeOffset - 1)) + 1;
+      const rawEnd = fullText.indexOf("\n", context.compositeOffset);
+      const lineText = fullText.slice(lineStart, rawEnd === -1 ? fullText.length : rawEnd);
+      const href = targetAnchor?.getAttribute("href");
+      const pdfLink = (href ? extractExternalPdfLinkFromUrl(href) : null)
+        ?? extractExternalPdfLinkAtOffset(lineText, context.compositeOffset - lineStart);
+      if (pdfLink) {
+        addExternalPdfLinkMenuItems(menu, this.app, extService, pdfLink, {
+          sheet: context.segment.file,
+          sheetLeaf: view.leaf,
+          anchorEl: view.contentEl,
+          anchorPoint: { x: event.clientX, y: event.clientY },
+        });
+      }
     }
     menu.addSeparator();
     menu.addItem((item) => {

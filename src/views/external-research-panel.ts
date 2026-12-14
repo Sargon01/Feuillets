@@ -1,12 +1,16 @@
-import { Menu, Notice, TFile, TFolder, setIcon, type App, type Editor } from "obsidian";
+import { FuzzySuggestModal, Menu, Notice, TFile, TFolder, setIcon, setTooltip, type App, type Editor } from "obsidian";
 import { t } from "../i18n/index.js";
 import {
-  associateExternal, canonicalExternalUrl, detachExternal, externalAssociations, externalFileUrl,
-  externalMarkdownLink, externalName, externalPathMatches, externalReferenceKey, listExternalRootAssociations,
+  associateExternal, canonicalExternalUrl, createExternalPdfBlobUrl, detachExternal, externalAssociations, externalFileUrl,
+  externalMarkdownLink, externalName, externalPathMatches, externalReferenceKey, isExternalPdfName, listExternalRootAssociations,
   parseDropPathCandidate, referenceForRoot, removeExternalRootAssociations,
   type ExternalResearch, type ExternalReference, type ExternalRoot, type ExternalSelection,
   type ExternalState, type ExternalWindow,
 } from "../services/external-research.js";
+import {
+  openExternalPdfActiveReading, openExternalPdfSideBySide, toggleExternalPdfPreview,
+  type ExternalPdfLoadResult, type ExternalPdfLoader, type ExternalPdfReadingMemory,
+} from "./external-pdf-viewer.js";
 import {
   createExternalSourceSheet, externalSheetContent, externalSourceFolders, externalSourcesDestination, findExternalSourceSheets, isExternalSourceSheet,
 } from "../services/external-research-sheets.js";
@@ -31,6 +35,31 @@ const keys = {
 
 function canInsertLink(editor: CitationInsertionEditor): editor is CitationInsertionEditor & Pick<Editor, "replaceSelection"> {
   return "replaceSelection" in editor && typeof editor.replaceSelection === "function";
+}
+
+class ExternalReadingSheetPickerModal extends FuzzySuggestModal<TFile> {
+  constructor(
+    app: App,
+    private readonly sheets: readonly TFile[],
+    private readonly labels: ReadonlyMap<TFile, string>,
+    placeholder: string,
+    private readonly onChoose: (sheet: TFile) => void,
+  ) {
+    super(app);
+    this.setPlaceholder(placeholder);
+  }
+
+  getItems(): TFile[] {
+    return [...this.sheets];
+  }
+
+  getItemText(file: TFile): string {
+    return this.labels.get(file) ?? file.basename;
+  }
+
+  onChooseItem(file: TFile): void {
+    this.onChoose(file);
+  }
 }
 
 export class ExternalResearchPanel {
@@ -460,12 +489,142 @@ export class ExternalResearchPanel {
     if (entry.owner) void this.service.documentState(root, reference).then(setState);
     label.addEventListener("click", open);
     this.keyboardActivate(label, open);
+
+    const isPdf = isExternalPdfName(name);
+    const documentKey = url ?? focusKey;
+    const readingMemory: ExternalPdfReadingMemory | undefined = isPdf && root ? {
+      getPage: () => this.service.getReadingPage(documentKey),
+      savePage: (page) => this.service.saveReadingPage(documentKey, page, root.id),
+    } : undefined;
+    const loadPdf = async (): Promise<ExternalPdfLoadResult> => {
+      const resolved = await this.service.resolveFileHandle(root, reference, true);
+      setState(resolved.state);
+      if (resolved.state !== "ready") return { status: resolved.state };
+      try {
+        const { url: blobUrl, size } = await createExternalPdfBlobUrl(resolved.handle);
+        return { status: "ready", url: blobUrl, size };
+      } catch (error) {
+        if (error instanceof Error && error.message === "EMPTY_PDF") return { status: "empty" };
+        if (error instanceof DOMException && error.name === "NotAllowedError") {
+          setState("permission");
+          return { status: "permission" };
+        }
+        if (error instanceof DOMException && error.name === "NotFoundError") {
+          setState("unavailable");
+          return { status: "unavailable" };
+        }
+        return { status: "error" };
+      }
+    };
+    if (isPdf && root) {
+      const previewBtn = header.createEl("button", {
+        cls: "clickable-icon feuillets-research-item-eye",
+        attr: { type: "button", "data-external-focus": `${focusKey}:preview` },
+      });
+      setIcon(previewBtn, "eye");
+      setTooltip(previewBtn, t("shared.previewTooltip"));
+      previewBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        toggleExternalPdfPreview(previewBtn, focusKey, name, loadPdf, this.app, readingMemory);
+      });
+    }
+
     this.menuButton(header, `${focusKey}:menu`, (menu) => {
       if (url && state === "ready") this.action(menu, t("externalResearch.open"), "external-link", open);
+      if (isPdf && root) {
+        this.action(menu, t("externalResearch.openSplit"), "columns-2", () =>
+          openExternalPdfSideBySide(this.app, name, loadPdf, { documentKey, readingMemory }).then(() => undefined));
+        if (url) {
+          this.action(menu, t("externalResearch.openActiveReading"), "book-open", () =>
+            this.openActiveReading(context, name, url, documentKey, loadPdf, readingMemory));
+        }
+      }
       if (url) this.addDocumentActions(menu, context, name, url);
       this.addContextActions(menu, context, entry);
       if (entry.owner || state !== "ready") this.recoveryActions(menu, entry, state, context.refresh);
     });
+  }
+
+  private sheetLabels(sheets: readonly TFile[]): Map<TFile, string> {
+    const titles = sheets.map((sheet) => this.plugin.titleFor(sheet));
+    const labels = new Map<TFile, string>();
+    for (const [index, sheet] of sheets.entries()) {
+      const title = titles[index];
+      const peers = sheets.filter((other, i) => other !== sheet && titles[i] === title);
+      const ancestors = sheet.path.split("/").slice(0, -1).reverse();
+      const distinction = ancestors.find((part, depth) =>
+        peers.every((other) => other.path.split("/").slice(0, -1).reverse()[depth] !== part));
+      const contextName = distinction ?? (peers.some((other) => other.basename === sheet.basename)
+        ? String(index + 1) : sheet.basename);
+      labels.set(sheet, peers.length && contextName !== title ? `${title} · ${contextName}` : title);
+    }
+    return labels;
+  }
+
+  private async openActiveReading(
+    context: BrowseContext,
+    name: string,
+    url: string,
+    documentKey: string,
+    loadPdf: ExternalPdfLoader,
+    readingMemory?: ExternalPdfReadingMemory,
+  ): Promise<void> {
+    const folders = externalSourceFolders(this.app, this.plugin.settings);
+    const sheets = findExternalSourceSheets(this.app, url, folders);
+    const openWithSheet = async (sheet: TFile) => {
+      this.recentSheet = { project: context.project, file: sheet };
+      await openExternalPdfActiveReading(this.app, {
+        name,
+        documentKey,
+        load: loadPdf,
+        readingMemory,
+        sheet,
+      });
+    };
+
+    if (sheets.length === 1) {
+      await openWithSheet(sheets[0]);
+      return;
+    }
+
+    if (sheets.length > 1) {
+      const labels = this.sheetLabels(sheets);
+      new ExternalReadingSheetPickerModal(
+        this.app,
+        sheets,
+        labels,
+        t("externalResearch.chooseReadingSheet", { name }),
+        (chosen) => {
+          void openWithSheet(chosen).catch((error: unknown) => this.notifyFailure(error));
+        },
+      ).open();
+      return;
+    }
+
+    if (!externalSourcesDestination(this.app, this.plugin.settings, context.project, context.target.path, context.sourceTarget)) {
+      new Notice(t("externalResearch.unavailable"));
+      return;
+    }
+    new ConfirmModal(
+      this.app,
+      t("externalResearch.createReadingSheetTitle"),
+      t("externalResearch.createReadingSheetMessage", { name }),
+      t("externalResearch.createSheet"),
+      async () => {
+        if (!this.canAssociate(context)) return;
+        const sheet = await createExternalSourceSheet(
+          this.app,
+          this.plugin.settings,
+          context.project,
+          context.target.path,
+          name,
+          url,
+          context.sourceTarget,
+        );
+        new Notice(t("modal.citation.sourceSheetCreatedNotice"));
+        await openWithSheet(sheet);
+      },
+    ).open();
   }
 
   private addDocumentActions(menu: Menu, context: BrowseContext, name: string, url: string): void {
