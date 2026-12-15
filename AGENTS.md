@@ -2,7 +2,9 @@
 
 ## Contrat d’interface et discipline UI (Feuillets)
 
-Avant toute modification touchant `styles.css`, `src/views/`, `src/ui/`, `src/settings/` ou `src/carnet/`, lire `docs/UI-CONTRACT.md` et appliquer sans exception les règles suivantes :
+Avant toute modification touchant `styles.css`, `src/views/`, `src/ui/`, `src/settings/` ou `src/carnet/`, lire `docs/UI-CONTRACT.md` et respecter le contrat d’interface, y compris ses exceptions documentées.
+
+Le contrat et les règles ci-dessous s’appliquent aux nouvelles modifications. Celles-ci ne doivent ni introduire de nouveaux écarts ni aggraver les écarts existants. La mise en conformité du code historique peut s’effectuer progressivement, en résorbant les écarts recensés dans la baseline selon l’ordre de maintenance ci-dessous.
 
 1. **Préserver l’identité existante sans ajout d’outillage.** Aucun redesign, aucune nouvelle dépendance, aucun framework graphique supplémentaire et aucun enrichissement fonctionnel hors périmètre. Réutiliser les variables natives Obsidian (`--size-4-*`, `--font-ui-*`, `--radius-*`, `--text-*`, `--background-*`, `--interactive-accent`, `--font-interface`) et les composants de référence documentés dans `docs/UI-CONTRACT.md`.
 2. **Grammaires unifiées et arbitrages verrouillés.**
