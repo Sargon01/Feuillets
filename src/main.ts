@@ -65,7 +65,7 @@ import { exportPresentationPdf, exportPresentationPlanPdf, exportPresentationHan
 import { PresentationPdfExportModal } from "./ui/presentation-pdf-export-modal.js";
 import type { ScriveningsAdapterEditorView } from "./utils/scrivenings-editor-adapter.js";
 import { formatScriveningsStats } from "./utils/scrivenings-stats.js";
-import { rewriteComparisonWritingLeaf, activeComparisonContext, closeFeuilletsComparison } from "./views/comparison-view.js";
+import { rewriteComparisonWritingLeaf, activeComparisonContext, closeFeuilletsComparison, HistoryComparisonView, VIEW_HISTORY_COMPARISON } from "./views/comparison-view.js";
 import { CitationSourceModal, CitationAmbiguousSheetModal, promptForPage } from "./ui/citation-modal.js";
 import {
   resolveCitationCandidates,
@@ -1080,6 +1080,12 @@ class FeuilletsPlugin extends Plugin {
     this.registerView(VIEW_SCRIVENINGS, (leaf) => new ScriveningsView(leaf, this));
     this.registerView(VIEW_PRESENTATION_PREVIEW, (leaf) => new PresentationPreviewView(leaf, this));
     this.registerView(VIEW_EXTERNAL_PDF, (leaf) => new ExternalPdfView(leaf));
+    this.registerView(VIEW_HISTORY_COMPARISON, (leaf) => new HistoryComparisonView(leaf));
+    this.app.workspace.onLayoutReady(() => {
+      for (const leaf of this.app.workspace.getLeavesOfType(VIEW_HISTORY_COMPARISON)) {
+        if (leaf.view instanceof HistoryComparisonView && !leaf.view.statePath) leaf.detach();
+      }
+    });
   }
 
   registerRibbonIcons() {
@@ -1226,6 +1232,11 @@ class FeuilletsPlugin extends Plugin {
       id: "open-journal",
       name: t("main.cmd.openJournal"),
       callback: () => { void this.activateJournal(); },
+    });
+    this.addCommand({
+      id: "retry-rewrite-history",
+      name: t("rewriteHistory.retry"),
+      callback: () => { void this.rewriteHistory?.retry(); },
     });
     this.addCommand({
       id: "open-project",

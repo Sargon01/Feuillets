@@ -209,3 +209,23 @@ test("a ZIP from before Continu has no Continu preference update", async () => {
   assert.equal(Object.hasOwn(backup.filters, "continu"), false);
   assert.equal(backup.filters.board.active.status, "draft");
 });
+
+test("project backup copies both rewrite history formats byte for byte", async () => {
+  const root = new TFolder("Projet");
+  const { vault } = createFakeVault([root]);
+  const history = "Projet/_Feuillets/RewriteHistory";
+  for (const folder of ["Projet/_Feuillets", history, history + "/states"]) await vault.createFolder(folder);
+  const files = {
+    [history + "/states/legacy.md"]: "\uFEFFAvant\r\n",
+    [history + "/states/state.json"]: JSON.stringify({ text: "Après\r\n" }),
+    [history + "/index.json"]: '{"version":1,"sheets":[]}',
+  };
+  for (const [path, content] of Object.entries(files)) {
+    await vault.createBinary(path, new TextEncoder().encode(content));
+  }
+  const path = await createProjectBackup({ vault }, root, {});
+  const zip = await JSZip.loadAsync(vault.getAbstractFileByPath(path).content);
+  for (const [name, content] of Object.entries(files)) {
+    assert.deepEqual(await zip.file(name).async("uint8array"), new TextEncoder().encode(content));
+  }
+});

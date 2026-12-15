@@ -1491,3 +1491,18 @@ test("Phase 1D : import titre AKSAK → fichier physique Front/Page de titre.md 
   assert.equal(titleFor(app, titleFile), "Page de titre", "titleFor affiche Page de titre dans le Binder");
   assert.equal(shortTitleFor(app, titleFile), "Page de titre", "shortTitleFor affiche Page de titre dans le Binder");
 });
+
+test("duplicateProjectFolder excludes legacy and JSON rewrite history of an adopted project", async () => {
+  const root = new TFolder("Projet");
+  const { vault } = createFakeVault([root]);
+  await vault.create("Projet/Scène.md", "Texte du manuscrit");
+  const aux = "Projet/_Feuillets";
+  const history = aux + "/RewriteHistory";
+  for (const folder of [aux, history, history + "/states"]) await vault.createFolder(folder);
+  await vault.create(history + "/states/legacy.md", "Avant");
+  await vault.create(history + "/states/state.json", JSON.stringify({ text: "Après" }));
+  const duplicate = await duplicateProjectFolder({ vault }, root, "copie");
+  assert.equal(await vault.read(vault.getAbstractFileByPath(duplicate + "/Scène.md")), "Texte du manuscrit");
+  assert.equal(vault.getAbstractFileByPath(duplicate + "/_Feuillets"), null);
+  assert.deepEqual(vault.getAbstractFileByPath(history + "/states").children.map((file) => file.extension).sort(), ["json", "md"]);
+});

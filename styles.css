@@ -13549,3 +13549,38 @@ body.feuillets-writing-colors .workspace-leaf-content[data-type="feuillets-scriv
   font-size: var(--font-ui-small);
   color: var(--text-muted);
 }
+
+.feuillets-history-comparison.markdown-source-view {
+  padding: 0;
+  overflow: hidden;
+}
+.feuillets-history-comparison > .cm-editor {
+  box-sizing: border-box;
+  height: 100%;
+  padding-inline: var(--size-4-4);
+  color: var(--text-normal);
+  font-family: var(--font-text);
+  font-size: var(--font-text-size);
+}
+.feuillets-history-comparison .cm-scroller {
+  font-family: inherit;
+}
+.feuillets-history-comparison .cm-content {
+  box-sizing: border-box;
+  max-width: var(--file-line-width);
+  width: 100%;
+  margin-inline: auto;
+  padding: var(--size-4-3) max(var(--file-margins, 0px), var(--size-4-4)) 7rem;
+  line-height: var(--line-height-normal);
+}
+.feuillets-history-comparison-view .feuillets-comparison-toolbar-group {
+  flex-wrap: wrap;
+}
+.feuillets-history-comparison-view .feuillets-comparison-title {
+  white-space: normal;
+}
+
+.feuillets-rewrite-entry button[aria-disabled="true"] {
+  opacity: var(--icon-opacity, 0.45);
+  cursor: default;
+}

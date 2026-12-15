@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { TFile, TFolder } from "obsidian";
 import { createFakeVault } from "./helpers/fake-vault.js";
+import { hashReviewText } from "../src/services/native-review-package.js";
 import { RewriteHistory } from "../src/services/rewrite-history.js";
 import { RewriteHistoryStore, rewriteHistoryPath } from "../src/services/rewrite-history-store.js";
 import { ScriveningsSession } from "../src/views/scrivenings-view.js";
@@ -14,12 +15,15 @@ function fixture(paths = ["Projet/A.md", "Projet/Partie/A.md", "Projet/C.md"]) {
   const files = paths.map((path, i) => { const file = new TFile(path, "Un texte"); file.stat = { ctime: i + 1, mtime: 100, size: 8 }; file.parent = path.includes("Partie/") ? part : root; return file; });
   root.children = [part, ...files.filter((f) => f.parent === root)]; part.children = files.filter((f) => f.parent === part);
   const { vault, fileManager } = createFakeVault([root, part, ...files]);
+  const binary = vault.readBinary;
+  vault.readBinary = async (file) => new TextEncoder().encode(await binary(file)).buffer;
   const app = { vault }; let time = 1000; const errors = [];
   const options = { now: () => time, inactivityMs: () => 600000, onError: (error) => errors.push(error) };
   const history = new RewriteHistory(new RewriteHistoryStore(app, root), options);
   return { app, root, files, vault, fileManager, errors, history, options, setTime: (value) => { time = value; }, restart: () => new RewriteHistory(new RewriteHistoryStore(app, root), options) };
 }
-async function content(history, hash) { return history.store.app.vault.read(await history.store.state(hash)); }
+function entries(history) { return Promise.all(history.store.eventPaths().map((path) => history.store.loadEntry(path))); }
+async function content(history, hash) { return (await history.store.state(hash)).text; }
 
 test("history: opening and listing do not create folders or snapshots", async () => {
   const f = fixture(); await f.history.list(f.files[0]);
@@ -32,7 +36,7 @@ test("history: first edit retains exact pre-edit source before the source is sav
   f.history.observe(file, before, "Le texte réécrit", "markdown-editor");
   file.content = "Une autre sauvegarde";
   await f.history.drain();
-  const pending = (await f.history.store.entries())[0];
+  const pending = (await entries(f.history))[0];
   assert.equal(await content(f.history, pending.before), before);
   assert.equal(pending.status, "pending");
   assert.equal((await f.history.list(file)).length, 0);
@@ -45,7 +49,7 @@ test("history: nearby edits coalesce, preserve start time and use the final cont
   const f = fixture(); const file = f.files[0];
   f.history.observe(file, "A", "A B", "markdown-editor");
   f.setTime(2000); f.history.observe(file, "A B", "A B C", "markdown-editor");
-  await f.history.tick(); assert.equal((await f.history.store.entries()).length, 1);
+  await f.history.tick(); assert.equal((await entries(f.history)).length, 1);
   f.setTime(602001); await f.history.tick();
   const [entry] = await f.history.list();
   assert.equal(entry.startedAt, 1000); assert.equal(entry.endedAt, 2000);
@@ -85,7 +89,7 @@ test("history: deletions have signed negative deltas and net-zero rewrites are r
 test("history: metadata-only edits and undo back to the initial body produce no entry", async () => {
   const f = fixture(); const file = f.files[0];
   f.history.observe(file, "---\ntitle: A\n---\nTexte", "---\ntitle: B\n---\nTexte", "markdown-editor");
-  await f.history.close(); assert.equal((await f.history.store.entries()).length, 0);
+  await f.history.close(); assert.equal((await entries(f.history)).length, 0);
   f.history.observe(file, "Texte", "Réécrit", "markdown-editor");
   f.history.observe(file, "Réécrit", "---\ntitle: C\n---\nTexte", "markdown-editor");
   await f.history.close(); assert.equal((await f.history.list()).length, 0);
@@ -138,11 +142,11 @@ test("history: persistence failure keeps the exact initial state for ordered ret
   f.history.observe(f.files[0], "Avant", "Après", "continu"); await f.history.drain();
   assert.equal(f.history.hasError, true); assert.equal(f.errors.length, 1);
   f.history.observe(f.files[0], "Après", "Après encore", "continu");
-  fail = false; await f.history.close();
+  fail = false; f.setTime(16000); await f.history.close();
   assert.equal(f.history.hasError, false); const [entry] = await f.history.list();
   assert.equal(await content(f.history, entry.before), "Avant");
   assert.equal(await content(f.history, entry.after), "Après encore");
-  assert.equal((await f.history.store.entries()).length, 1);
+  assert.equal((await entries(f.history)).length, 1);
 });
 
 test("history: concurrent JSON changes are preserved and a failed write is reported", async () => {
@@ -155,8 +159,9 @@ test("history: concurrent JSON changes are preserved and a failed write is repor
 
 test("history: malformed index and missing or modified states fail safely", async () => {
   const f = fixture(); f.history.observe(f.files[0], "A", "B", "continu"); await f.history.close();
-  const [entry] = await f.history.list(); const state = await f.history.store.state(entry.before);
-  state.content = "altered"; await assert.rejects(() => f.history.store.state(entry.before), /changed/);
+  const [entry] = await f.history.list(); const stored = await f.history.store.state(entry.before);
+  const state = f.vault.getAbstractFileByPath(stored.path);
+  state.content = JSON.stringify({ text: "altered" }); await assert.rejects(() => f.history.store.state(entry.before), /changed/);
   await f.vault.delete(state); await assert.rejects(() => f.history.store.state(entry.before), /missing/);
   const index = f.vault.getAbstractFileByPath(`${f.history.store.path}/index.json`); index.content = "{";
   const restarted = f.restart(); assert.deepEqual(await restarted.list(), []); assert.ok(restarted.hasError);
@@ -214,9 +219,9 @@ test("history: configured inactivity and simultaneous flushes keep one durable e
 test("history: a failed final-state write leaves a restartable checkpoint", async () => {
   const f = fixture(); f.history.observe(f.files[0], "Avant", "Après", "continu"); await f.history.drain();
   const create = f.vault.create;
-  f.vault.create = async (path, text) => { if (path.endsWith(".md")) throw new Error("disk full"); return create(path, text); };
+  f.vault.create = async (path, text) => { if (path.includes("/states/")) throw new Error("disk full"); return create(path, text); };
   await f.history.close(); assert.ok(f.history.hasError);
-  const pending = await f.history.store.entries(); assert.equal(pending[0].status, "pending");
+  const pending = await entries(f.history); assert.equal(pending[0].status, "pending");
   f.vault.create = create; const restarted = f.restart(); const [entry] = await restarted.list();
   assert.ok(entry.recovered); assert.equal(await content(restarted, entry.before), "Avant");
   assert.equal(await content(restarted, entry.after), "Après");
@@ -250,4 +255,134 @@ test("history: a sheet named after the history namespace keeps its manual snapsh
   assert.ok(f.history.store.path.endsWith("_Feuillets/RewriteHistory"));
   assert.equal((await f.history.list(file)).length, 1);
   assert.equal(await f.vault.read(manual[0]), "Un texte");
+});
+
+test("history states hash the original text and use strict JSON precedence over legacy Markdown", async () => {
+  const f = fixture();
+  const original = "\uFEFF# Auteur\r\nCafe\u0301\r\n";
+  const hash = (await hashReviewText(original)).slice(7);
+  const legacyPath = `${f.history.store.path}/states/${hash}.md`;
+  await f.vault.createFolder(f.history.store.path + "/states");
+  const legacy = await f.vault.create(legacyPath, original);
+  assert.deepEqual(await f.history.store.state(hash), { path: legacyPath, text: original });
+  assert.equal(await f.history.store.retain(original), hash);
+  const jsonPath = legacyPath.replace(/\.md$/, ".json");
+  const json = f.vault.getAbstractFileByPath(jsonPath);
+  assert.deepEqual(JSON.parse(json.content), { text: original });
+  assert.deepEqual(await f.history.store.state(hash), { path: jsonPath, text: original });
+
+  legacy.content = "wrong legacy";
+  assert.equal(await content(f.history, hash), original);
+  legacy.content = original;
+  json.content = JSON.stringify({ text: "wrong JSON" });
+  await assert.rejects(() => f.history.store.state(hash), { kind: "integrity", path: jsonPath });
+  await assert.rejects(() => f.history.store.retain(original), { kind: "integrity", path: jsonPath });
+  assert.equal(legacy.content, original);
+  assert.equal(JSON.parse(json.content).text, "wrong JSON");
+});
+
+test("history recovery skips bad pending and malformed events, saves new captures and retries the repaired file", async () => {
+  const f = fixture();
+  const [, , fresh] = f.files;
+  const before = "Avant [[Ancien/Cible]]";
+  const edited = "Avant [[Nouveau/Cible]]";
+  f.history.observe(f.files[0], before, edited, "external-or-other");
+  f.history.observe(f.files[1], "Texte", "Texte intact", "continu");
+  await f.history.drain();
+  const pending = await entries(f.history);
+  const badEntry = pending.find((entry) => entry.path === f.files[0].path);
+  const healthyEntry = pending.find((entry) => entry.path === f.files[1].path);
+  const badFile = f.vault.getAbstractFileByPath(f.history.store.eventPath(badEntry.id));
+  const pendingBytes = badFile.content;
+  const retained = await f.history.store.state(badEntry.before);
+  await f.vault.delete(f.vault.getAbstractFileByPath(retained.path));
+  const legacy = await f.vault.create(retained.path.replace(/\.json$/, ".md"), edited);
+  const malformed = await f.vault.create(f.history.store.eventPath("malformed"), "{");
+  const restarted = f.restart();
+
+  assert.deepEqual((await restarted.list()).map(({ id }) => id), [healthyEntry.id]);
+  assert.equal(badFile.content, pendingBytes);
+  assert.equal(malformed.content, "{");
+  assert.ok(f.errors.some((issue) => issue.eventId === "malformed" && issue.path === malformed.path));
+  const diagnostic = f.errors.find((issue) => issue.eventId === badEntry.id);
+  assert.deepEqual([diagnostic.projectPath, diagnostic.projectId, diagnostic.role, diagnostic.path, diagnostic.expectedHash, diagnostic.actualHash],
+    [f.root.path, badEntry.projectId, "before", legacy.path, badEntry.before, (await hashReviewText(edited)).slice(7)]);
+  const errorCount = f.errors.length;
+  f.setTime(120000);
+  await restarted.tick();
+  assert.equal(f.errors.length, errorCount);
+  restarted.observe(fresh, "Original", "Nouvelle capture", "markdown-editor");
+  await f.vault.modify(fresh, "Nouvelle capture");
+  await restarted.close();
+  assert.equal((await restarted.list(fresh)).length, 1);
+  assert.equal(badFile.content, pendingBytes);
+  assert.equal(legacy.content, edited);
+  assert.equal(fresh.content, "Nouvelle capture");
+
+  legacy.content = before;
+  restarted.retryPath(legacy.path);
+  const [recovered] = await restarted.list(f.files[0]);
+  assert.equal(recovered.id, badEntry.id);
+  assert.equal(recovered.recovered, true);
+  assert.equal(await content(restarted, recovered.after), edited);
+});
+
+test("a missing synced state retries with backoff and eventually waits for a vault change", async () => {
+  const f = fixture();
+  f.history.observe(f.files[0], "Avant", "Après", "continu");
+  await f.history.drain();
+  const [entry] = await entries(f.history);
+  const state = await f.history.store.state(entry.before);
+  await f.vault.delete(f.vault.getAbstractFileByPath(state.path));
+  const restarted = f.restart();
+  let attempts = 0;
+  const readState = restarted.store.state.bind(restarted.store);
+  restarted.store.state = async (hash) => { attempts++; return readState(hash); };
+  await restarted.drain();
+  await restarted.tick();
+  assert.equal(attempts, 1);
+  for (const time of [16000, 46000, 106000, 180000]) {
+    f.setTime(time);
+    await restarted.tick();
+  }
+  assert.equal(attempts, 4);
+  assert.equal(f.errors.length, 1);
+  await f.vault.create(state.path, JSON.stringify({ text: state.text }));
+  restarted.retryPath(state.path);
+  assert.equal((await restarted.list())[0].id, entry.id);
+  assert.equal(restarted.hasError, false);
+});
+
+test("a corrupt canonical state blocks only its capture and never overwrites it", async () => {
+  const f = fixture();
+  await f.history.drain();
+  const text = "Before";
+  const hash = await f.history.store.retain(text);
+  const state = f.vault.getAbstractFileByPath((await f.history.store.state(hash)).path);
+  state.content = JSON.stringify({ text: "Externally changed" });
+  f.history.observe(f.files[0], text, "After", "markdown-editor");
+  f.history.observe(f.files[1], "Independent", "Independent edit", "markdown-editor");
+  await f.history.close();
+  assert.equal((await f.history.list(f.files[0])).length, 0);
+  assert.equal((await f.history.list(f.files[1])).length, 1);
+  assert.equal(f.errors[0].role, "before");
+  assert.equal(JSON.parse(state.content).text, "Externally changed");
+});
+
+test("a missing shared index with synced states is not replaced by a new project identity", async () => {
+  const f = fixture();
+  f.history.observe(f.files[0], "Before", "After", "markdown-editor");
+  await f.history.close();
+  const index = f.vault.getAbstractFileByPath(f.history.store.indexPath);
+  const indexText = index.content;
+  for (const eventPath of f.history.store.eventPaths()) await f.vault.delete(f.vault.getAbstractFileByPath(eventPath));
+  await f.vault.delete(index);
+  const restarted = f.restart();
+  restarted.observe(f.files[1], "Different", "New capture", "markdown-editor");
+  await restarted.close();
+  assert.equal(f.vault.getAbstractFileByPath(index.path), null);
+  assert.equal(f.errors[0].kind, "missing");
+  await f.vault.create(index.path, indexText);
+  await restarted.retry();
+  assert.equal((await restarted.list(f.files[1]))[0].projectId, JSON.parse(indexText).projectId);
 });

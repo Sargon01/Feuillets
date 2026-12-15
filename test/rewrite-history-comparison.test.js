@@ -19,16 +19,16 @@ test("history comparison: both retained states are locked in Changes and Version
   const workspace = new FakeWorkspace(); const app = { vault, workspace };
   const manuscriptLeaf = workspace.add(); await manuscriptLeaf.openFile(manuscript);
   workspace.getLeaf = (newLeaf) => newLeaf ? workspace.add() : manuscriptLeaf;
-  const session = await openFeuilletsComparison(app, { app, settings: {} }, { kind: "snapshot", sourcePath: after.path, snapshotPath: before.path, allowRestore: false, retainedPair: true });
+  const session = await openFeuilletsComparison(app, { app, settings: {} }, { kind: "snapshot", sourcePath: after.path, history: { before: { path: before.path, text: before.content }, after: { path: after.path, text: after.content } } });
   assert.ok(session); await settle();
-  const views = columns(workspace).filter((view) => view.file !== manuscript); assert.deepEqual(views.map((view) => view.file.path), [before.path, after.path]);
-  assert.ok(views.every((view) => readOnlyOf(view.cm) === true));
+  const views = columns(workspace).filter((view) => view.file !== manuscript); assert.deepEqual(views.map((view) => view.statePath), [before.path, after.path]);
+  assert.ok(views.every((view) => view.editorView.state.extensions.some((ext) => ext?.facet === "readOnly" && ext.value)));
   const modeButton = allElements(barOf(workspace, before.path)).filter((element) => element.classes.has("feuillets-comparison-mode-button"))[1];
   modeButton.events.get("click")({ stopPropagation() {} });
   assert.equal(session.viewMode, "versions");
   assert.equal(manuscript.content, "Texte actuel indépendant.");
-  assert.ok(views.every((view) => readOnlyOf(view.cm) === true));
-  await session.close(); assert.ok(views.every((view) => readOnlyOf(view.cm) === false));
+  assert.ok(views.every((view) => view.editorView.state.extensions.some((ext) => ext?.facet === "readOnly" && ext.value)));
+  await session.close();
   assert.deepEqual(workspace.leaves, [manuscriptLeaf]);
   assert.equal(manuscriptLeaf.view.file, manuscript);
   assert.equal(after.content, "Le chien dort."); assert.equal(before.content, "Le chat dort.");
@@ -51,6 +51,7 @@ async function journalFixture() {
   const root = new TFolder("Projet"); const file = new TFile("Projet/A.md", "Notes de travail"); file.stat = { ctime: 1 };
   file.parent = root; root.children = [file];
   const { vault, fileManager } = createFakeVault([root, file]);
+  vault.readBinary = async (file) => new TextEncoder().encode(file.content).buffer;
   const app = { vault, fileManager, metadataCache: { getFileCache: () => ({ frontmatter: { title: "Editorial title" } }) } };
   let time = 1000;
   const history = new RewriteHistory(new RewriteHistoryStore(app, root), { now: () => time++, inactivityMs: () => 600000, onError: (error) => { throw error; } });
@@ -163,7 +164,7 @@ test("Journal closed groups scale with sheets, never read historical Markdown an
     for (let i = 0; i < 40; i++) entries.push({ id: `${sheet}-${i}`, sheetId: String(sheet), projectId: "project", path: file.path, startedAt: i, endedAt: i + 1, initialWords: 1, finalWords: 2, delta: 1, before: "unused", after: "unused", origins: [], status: "complete" });
   }
   let listings = 0;
-  f.plugin.rewriteHistory.forRoot = () => ({ async list() { listings++; return entries; }, currentPath(entry) { resolutions++; return entry.path; }, store: { state() { throw Error("Historical Markdown read during display"); } } });
+  f.plugin.rewriteHistory.forRoot = () => ({ async list() { listings++; return entries; }, currentPath(entry) { resolutions++; return entry.path; }, comparisonUnavailable: () => false, readState() { throw Error("Historical state read during display"); } });
   f.app.vault.getFiles = () => { throw Error("Global vault scan during display"); };
   f.app.vault.read = () => { throw Error("Disk read during metadata display"); };
   const start = performance.now(); await f.view.render();
@@ -228,8 +229,8 @@ test("intervention buttons open one comparison each with the correct historical 
   primary.events.get("click")();
   await settle();
   const retained = ComparisonSession.current;
-  assert.deepEqual(retained.spec, { kind: "snapshot", sourcePath: after.path, snapshotPath: before.path, allowRestore: false, retainedPair: true });
-  assert.deepEqual(columns(workspace).filter((view) => view !== original.view).map((view) => view.file.path), [before.path, after.path]);
+  assert.deepEqual(retained.spec, { kind: "snapshot", sourcePath: after.path, history: { before, after } });
+  assert.deepEqual(columns(workspace).filter((view) => view !== original.view).map((view) => view.statePath), [before.path, after.path]);
   await retained.close(true);
   assert.equal(returnedFocus, true);
   current.events.get("click")();
@@ -237,9 +238,8 @@ test("intervention buttons open one comparison each with the correct historical 
   const withCurrent = ComparisonSession.current;
   assert.notEqual(withCurrent, retained);
   assert.equal(withCurrent.spec.sourcePath, f.file.path);
-  assert.equal(withCurrent.spec.snapshotPath, after.path);
-  assert.equal(withCurrent.spec.allowRestore, false);
-  assert.deepEqual(columns(workspace).map((view) => view.file.path), [after.path, f.file.path]);
+  assert.deepEqual(withCurrent.spec.history.before, after);
+  assert.deepEqual(columns(workspace).map((view) => view.statePath ?? view.file.path), [after.path, f.file.path]);
   assert.equal(original.view.editor.getValue(), "Unsaved manuscript");
   await withCurrent.close();
   assert.deepEqual(workspace.leaves, [original]);
@@ -257,15 +257,15 @@ test("history/current compares the unsaved Markdown buffer and keeps the writing
   let wrote = false;
   vault.modify = () => { wrote = true; };
   const session = await openFeuilletsComparison(app, { app, settings: {} }, {
-    kind: "snapshot", sourcePath: manuscript.path, snapshotPath: retained.path, allowRestore: false,
-    historyCurrent: { date: "22/11/2026" },
+    kind: "snapshot", sourcePath: manuscript.path, history: { before: { path: retained.path, text: retained.content }, date: "22/11/2026" },
   });
   assert.ok(session);
   await settle();
   const [before, after] = workspace.leaves;
   assert.equal(after, original);
   assert.equal(rewriteComparisonWritingLeaf(before), original);
-  assert.ok(columns(workspace).every((view) => readOnlyOf(view.cm)));
+  assert.ok(before.view.editorView.state.extensions.some((ext) => ext?.facet === "readOnly" && ext.value));
+  assert.equal(readOnlyOf(after.view.cm), true);
   const bar = barOf(workspace, retained.path);
   assert.ok(allElements(bar).some((element) => element.text === t("rewriteHistory.editorText")));
   assert.ok(allElements(bar).some((element) => element.text.includes("22/11/2026")));
@@ -286,11 +286,10 @@ test("history/current with a Continu writing leaf labels the saved fallback and 
   continu.view = { getViewType: () => "feuillets-scrivenings" };
   workspace.getMostRecentLeaf = () => continu;
   const session = await openFeuilletsComparison(app, { app, settings: {} }, {
-    kind: "snapshot", sourcePath: manuscript.path, snapshotPath: retained.path, allowRestore: false,
-    historyCurrent: { date: "22/11/2026" },
+    kind: "snapshot", sourcePath: manuscript.path, history: { before: { path: retained.path, text: retained.content }, date: "22/11/2026" },
   });
   assert.ok(session);
-  const before = workspace.leaves.find((leaf) => leaf.view.file === retained);
+  const before = workspace.leaves.find((leaf) => leaf.view.statePath === retained.path);
   const after = workspace.leaves.find((leaf) => leaf.view.file === manuscript);
   assert.equal(rewriteComparisonWritingLeaf(before), continu);
   assert.equal(rewriteComparisonWritingLeaf(after), continu);

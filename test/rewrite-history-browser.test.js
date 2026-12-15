@@ -56,11 +56,12 @@ test("rewrite history: real CodeMirror transactions retain pre-edit source throu
   const root = new TFolder("Projet"); const files = [new TFile("Projet/A.md"), new TFile("Projet/B.md")];
   files.forEach((file, i) => { file.stat = { ctime: i + 1 }; });
   const { vault } = createFakeVault([root, ...files]);
+  vault.readBinary = async (file) => new TextEncoder().encode(file.content).buffer;
   const history = new RewriteHistory(new RewriteHistoryStore({ vault }, root), { inactivityMs: () => 600000, onError: (error) => { throw error; } });
   for (const change of result.changes) history.observe(files.find((file) => file.path === change.path), change.before, change.after, change.origin);
   await history.close(); assert.equal((await history.list()).length, 2);
   const [entry] = await history.list(files[0]); assert.equal(entry.delta, 0);
-  assert.equal(await vault.read(await history.store.state(entry.before)), result.changes[0].before);
+  assert.equal((await history.store.state(entry.before)).text, result.changes[0].before);
   assert.deepEqual(errors, []);
 });
 
@@ -94,7 +95,7 @@ test("history actions adapt to a narrow sidebar and preserve keyboard focus duri
     const host = document.querySelector("#history");
     window.activations = [];
     host.addEventListener("click", (event) => window.activations.push(event.target.closest("button").className));
-    const history = { store: { state: () => new Promise(() => {}) } };
+    const history = { comparisonUnavailable: () => false, readState: () => new Promise(() => {}) };
     const entries = Array.from({ length: 40 }, (_, i) => ({ ...entry, id: String(i) }));
     const render = window.HistoryActions.mountRewriteHistoryEntries(host, history, { app: {} });
     render(entries);

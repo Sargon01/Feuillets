@@ -5,10 +5,8 @@ import type { ComparisonDecoration } from "../services/comparison-plan.js";
 import { t } from "../i18n/index.js";
 
 /**
- * Couche CodeMirror d'une comparaison — la SEULE chose que Feuillets ajoute
- * aux deux textes. Les deux côtés sont de vraies vues Markdown d'Obsidian :
- * c'est lui qui rend le texte, avec son thème, sa police, sa largeur, ses
- * alinéas et ses extensions. Ici, rien que des décorations temporaires,
+ * Décorations communes aux vues Markdown et aux panneaux historiques :
+ *
  * jamais du Markdown : marques de différence, libellés de déplacement et
  * cartouche de décision. Rien d'autre — pas de fantôme qui dupliquerait un
  * passage déjà visible en face, pas de cale d'alignement.
@@ -235,12 +233,12 @@ function notify(path: string, index: number, action: ComparisonClickAction, rect
  * bouton (décision ou fermeture) intercepte réellement — c'est un contrôle,
  * pas du texte.
  */
-export function comparisonClickExtension(): unknown {
+export function comparisonClickExtension(retainedPath?: string): unknown {
   return EditorViewTyped.domEventHandlers({
     click: (event, view) => {
       const source = event.target;
       if (!(source instanceof HTMLElement)) return false;
-      const path = pathOf(view);
+      const path = retainedPath ?? pathOf(view);
       if (!path) return false;
       const close = source.closest("[data-comparison-close]");
       if (close) { notify(path, NO_INDEX, "dismiss"); return true; }
@@ -266,7 +264,7 @@ export function comparisonClickExtension(): unknown {
     dblclick: (event, view) => {
       const source = event.target;
       if (!(source instanceof HTMLElement)) return false;
-      const path = pathOf(view);
+      const path = retainedPath ?? pathOf(view);
       if (!path) return false;
       if (source.closest("[data-comparison-action],[data-comparison-close]")) return false;
       const target = source.closest("[data-comparison-change]");
@@ -281,7 +279,7 @@ export function comparisonClickExtension(): unknown {
      * recherche, par exemple). */
     keydown: (event, view) => {
       if ((event as KeyboardEvent).key !== "Escape") return false;
-      const path = pathOf(view);
+      const path = retainedPath ?? pathOf(view);
       if (!path) return false;
       notify(path, NO_INDEX, "dismiss");
       return false;

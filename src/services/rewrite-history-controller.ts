@@ -44,9 +44,14 @@ export class RewriteHistoryController {
   forRoot(root: TFolder): RewriteHistory {
     let history = this.projects.get(root);
     if (!history) {
+      let warned = false;
       history = new RewriteHistory(new RewriteHistoryStore(this.app, root), {
         inactivityMs: () => this.inactivityMs(),
-        onError: (error) => { console.error("Feuillets: rewrite history persistence failed", error); new Notice(t("rewriteHistory.error")); },
+        onError: (diagnostic) => {
+          if (this.disposed) return;
+          console.error("Feuillets: rewrite history failed", diagnostic);
+          if (!warned) { warned = true; new Notice(t("rewriteHistory.error")); }
+        },
         onChange: () => { if (!this.disposed) this.host.refreshRewriteHistoryViews(root); },
       });
       this.projects.set(root, history);
@@ -91,16 +96,23 @@ export class RewriteHistoryController {
       for (const file of flattenFiles(this.app, this.host.settings, root)) if (!this.observed.has(file)) await this.read(file, false);
     }
   }
+  private historyChanged(path: string): void {
+    for (const history of this.projects.values()) history.retryPath(path);
+  }
   install(): void {
     this.host.registerEditorExtension(createRewriteHistoryExtension(this.observe, (file) => { void this.close(file); }, (file) => !this.disposed && this.host.settings.automaticRewriteHistory && this.rootFor(file) !== null));
-    this.host.registerEvent(this.app.vault.on("modify", (file) => { if (file instanceof TFile) void this.read(file, true); }));
-    this.host.registerEvent(this.app.vault.on("create", (file) => { if (isRewriteHistoryPath(file.path)) return; this.membership.clear(); if (file instanceof TFile) void this.read(file, false); }));
+    this.host.registerEvent(this.app.vault.on("modify", (file) => { if (isRewriteHistoryPath(file.path)) this.historyChanged(file.path); else if (file instanceof TFile) void this.read(file, true); }));
+    this.host.registerEvent(this.app.vault.on("create", (file) => { if (isRewriteHistoryPath(file.path)) { this.historyChanged(file.path); return; } this.membership.clear(); if (file instanceof TFile) void this.read(file, false); }));
     this.host.registerEvent(this.app.vault.on("delete", (file) => {
+      if (isRewriteHistoryPath(file.path)) { this.historyChanged(file.path); return; }
       this.membership.clear();
       for (const history of this.projects.values()) history.remove(file.path);
       if (file instanceof TFile) this.observed.delete(file);
     }));
     this.host.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+      if (isRewriteHistoryPath(oldPath) && isRewriteHistoryPath(file.path)) {
+        this.historyChanged(oldPath); this.historyChanged(file.path); return;
+      }
       this.membership.clear();
       for (const history of this.projects.values()) history.rename(oldPath, file.path);
     }));
@@ -110,6 +122,7 @@ export class RewriteHistoryController {
     this.app.workspace.onLayoutReady(() => { void this.refresh(); });
     this.timer = window.setInterval(() => { void this.tick(); }, 15000);
   }
+  async retry(): Promise<void> { for (const history of this.projects.values()) await history.retry(); }
   async tick(): Promise<void> { for (const history of this.projects.values()) await history.tick(); }
   async close(file?: TFile): Promise<void> { for (const history of this.projects.values()) await history.close(file?.path); }
   async dispose(): Promise<void> {

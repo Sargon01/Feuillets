@@ -349,11 +349,12 @@ test("automatic rewrite history is excluded from structured and adopted .feuil e
     const f = fixture({ adopted });
     const base = `${f.project.path}/_Feuillets`;
     const retained = file(`${base}/Snapshots/Manual/old.md`, new Uint8Array([1]));
-    const secret = file(`${base}/RewriteHistory/states/secret.md`, new Uint8Array([2]));
+    const legacy = file(`${base}/RewriteHistory/states/secret.md`, new Uint8Array([2]));
+    const retainedJson = file(`${base}/RewriteHistory/states/next.json`, new TextEncoder().encode('{"text":"history"}'));
     const snapshots = folder(`${base}/Snapshots`, [folder(`${base}/Snapshots/Manual`, [retained])]);
     let aux = f.project.children.find((child) => child.path === base);
     if (!aux) { aux = folder(base); f.project.children.push(aux); aux.parent = f.project; }
-    const history = folder(`${base}/RewriteHistory`, [folder(`${base}/RewriteHistory/states`, [secret])]);
+    const history = folder(`${base}/RewriteHistory`, [folder(`${base}/RewriteHistory/states`, [legacy, retainedJson])]);
     aux.children.push(snapshots, history); snapshots.parent = aux; history.parent = aux;
     const plan = await buildFeuilProjectExportPlan(f.app, f.settings, "v", "p", "2026-08-21T00:00:00Z");
     assert.ok(Object.keys(plan.files).some((path) => path.endsWith("Snapshots/Manual/old.md")));

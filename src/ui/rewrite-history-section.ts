@@ -31,8 +31,6 @@ export function rewriteHistorySummary(count: number, last: number): string {
 async function compare(history: RewriteHistory, plugin: HistorySectionHost, entry: RewriteEntry, current: boolean, trigger: HTMLButtonElement): Promise<void> {
   const { app } = plugin;
   try {
-    if (!entry.after) throw new Error("History after-state missing");
-    const after = await history.store.state(entry.after);
     if (current) {
       const path = history.currentPath(entry);
       const file = path ? app.vault.getAbstractFileByPath(path) : null;
@@ -40,21 +38,19 @@ async function compare(history: RewriteHistory, plugin: HistorySectionHost, entr
         new Notice(t("rewriteHistory.sourceUnavailable"));
         return;
       }
+      const after = await history.readState(entry, "after");
       await openFeuilletsComparison(app, plugin, {
-        kind: "snapshot", sourcePath: file.path, snapshotPath: after.path, allowRestore: false,
-        historyCurrent: { date: date(entry.endedAt) },
+        kind: "snapshot", sourcePath: file.path, history: { before: after, date: date(entry.endedAt) },
       }, trigger);
     } else {
-      const before = await history.store.state(entry.before);
-      await openFeuilletsComparison(app, plugin, { kind: "snapshot", sourcePath: after.path, snapshotPath: before.path, allowRestore: false, retainedPair: true }, trigger);
+      const after = await history.readState(entry, "after");
+      const before = await history.readState(entry, "before");
+      await openFeuilletsComparison(app, plugin, { kind: "snapshot", sourcePath: after.path, history: { before, after } }, trigger);
     }
-  } catch (error) {
-    console.error("Feuillets: history comparison unavailable", error);
-    new Notice(t("rewriteHistory.unavailable"));
-  }
+  } catch { /* readState reports the failure and refreshes the comparison controls. */ }
 }
 
-function renderEntry(parent: HTMLElement, history: RewriteHistory, plugin: HistorySectionHost, entry: RewriteEntry, withCurrent: boolean): HTMLElement {
+function renderEntry(parent: HTMLElement, history: RewriteHistory, plugin: HistorySectionHost, entry: RewriteEntry, withCurrent: boolean) {
   const item = parent.createDiv({ cls: "feuillets-rewrite-entry" });
   item.dataset.entryId = entry.id;
   const when = period(entry.startedAt, entry.endedAt);
@@ -72,18 +68,31 @@ function renderEntry(parent: HTMLElement, history: RewriteHistory, plugin: Histo
   primary.createSpan({ cls: "feuillets-notes-sub", text: when });
   primary.createSpan({ cls: "feuillets-notes-metadata-value", text: words });
   if (entry.recovered) primary.createSpan({ cls: "feuillets-notes-sub", text: t("rewriteHistory.recovered") });
-  primary.addEventListener("click", () => { void compare(history, plugin, entry, false, primary); });
+  const title = primary.getAttribute("title") ?? "";
+  primary.addEventListener("click", () => { if (!history.comparisonUnavailable(entry)) void compare(history, plugin, entry, false, primary); });
+  let current: HTMLButtonElement | undefined;
   if (withCurrent) {
     const label = t("rewriteHistory.compareCurrent");
-    const current = item.createEl("button", {
+    current = item.createEl("button", {
       cls: "feuillets-rewrite-current",
       attr: { type: "button", "aria-label": label, title: t("rewriteHistory.compareCurrentHint") },
     });
     current.createSpan({ cls: "feuillets-rewrite-current-full", text: label });
     current.createSpan({ cls: "feuillets-rewrite-current-short", text: t("rewriteHistory.compareCurrentShort"), attr: { "aria-hidden": "true" } });
-    current.addEventListener("click", () => { void compare(history, plugin, entry, true, current); });
+    const trigger = current;
+    current.addEventListener("click", () => { if (!history.comparisonUnavailable(entry, true)) void compare(history, plugin, entry, true, trigger); });
   }
-  return item;
+  const updateAvailability = (): void => {
+    const pairUnavailable = history.comparisonUnavailable(entry);
+    primary.setAttr("aria-disabled", String(pairUnavailable));
+    primary.setAttr("title", pairUnavailable ? t("rewriteHistory.unavailable") : title);
+    if (current) {
+      const currentUnavailable = history.comparisonUnavailable(entry, true);
+      current.setAttr("aria-disabled", String(currentUnavailable));
+      current.setAttr("title", t(currentUnavailable ? "rewriteHistory.unavailable" : "rewriteHistory.compareCurrentHint"));
+    }
+  };
+  return { item, updateAvailability };
 }
 
 /** Inserts new rows next to existing ones, without detaching the focused row. */
@@ -99,14 +108,14 @@ export function mountRewriteHistoryEntries(host: HTMLElement, history: RewriteHi
   const interventions = host.createDiv();
   const empty = host.createDiv({ cls: "feuillets-notes-sub", text: t("rewriteHistory.empty") });
   const more = host.createEl("button", { cls: "clickable-icon feuillets-rewrite-more", text: t("rewriteHistory.more") });
-  const rows = new Map<string, HTMLElement>();
+  const rows = new Map<string, ReturnType<typeof renderEntry>>();
   let limit = 30;
   let entries: RewriteEntry[] = [];
   let hasSource = true;
   const update = (next: RewriteEntry[], available = true): void => {
     entries = next;
     if (hasSource !== available) {
-      for (const row of rows.values()) row.remove();
+      for (const row of rows.values()) row.item.remove();
       rows.clear();
       hasSource = available;
     }
@@ -114,13 +123,14 @@ export function mountRewriteHistoryEntries(host: HTMLElement, history: RewriteHi
     const displayed = new Set(visible.map((entry) => entry.id));
     // Keep rows the user already paged to when new interventions arrive.
     for (const entry of entries) if (rows.has(entry.id)) displayed.add(entry.id);
-    for (const [id, row] of rows) if (!displayed.has(id)) { row.remove(); rows.delete(id); }
+    for (const [id, row] of rows) if (!displayed.has(id)) { row.item.remove(); rows.delete(id); }
     const ordered: HTMLElement[] = [];
     for (const entry of entries) {
       if (!displayed.has(entry.id)) continue;
       let row = rows.get(entry.id);
       if (!row) { row = renderEntry(interventions, history, plugin, entry, available); rows.set(entry.id, row); }
-      ordered.push(row);
+      row.updateAvailability();
+      ordered.push(row.item);
     }
     orderNodes(interventions, ordered);
     empty.hidden = entries.length > 0;

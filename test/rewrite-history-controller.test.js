@@ -18,6 +18,7 @@ function fixture() {
   const r = new TFile(research.path + "/Note.md", "Sources"); r.parent = research; research.children = [r];
   const v = new TFile(versions.path + "/Version.md", "Version"); v.parent = versions; versions.children = [v];
   const { vault } = createFakeVault([root, project, second, a, b, aux, research, versions, r, v]); wireVaultEvents(vault);
+  vault.readBinary = async (file) => new TextEncoder().encode(file.content).buffer;
   const app = { vault, metadataCache: { getFileCache: () => ({}) }, workspace: { onLayoutReady() {}, on() { return {}; } } };
   const settings = { projectFolder: root.path, projects: [second.path], orders: {}, folderPositions: {}, projectMeta: {}, automaticRewriteHistory: true, rewriteHistoryInactivityMinutes: 10 };
   const host = { app, settings, registerEditorExtension() {}, registerEvent() {}, refreshRewriteHistoryViews() {} };
@@ -62,7 +63,7 @@ test("history controller: known external changes keep the actually cached baseli
   f.a.content = "Externe"; f.vault.emit("modify", f.a); await settle();
   await f.controller.close(); const [entry] = await f.controller.forRoot(f.root).list(f.a);
   assert.deepEqual(entry.origins, ["external-or-other"]);
-  assert.equal(await f.vault.read(await f.controller.forRoot(f.root).store.state(entry.before)), "Avant");
+  assert.equal((await f.controller.forRoot(f.root).store.state(entry.before)).text, "Avant");
   f.controller.observe(f.a, "Externe", "Dans éditeur", "markdown-editor"); f.a.content = "Dans éditeur";
   f.vault.emit("modify", f.a); await settle(); await f.controller.close();
   assert.equal((await f.controller.forRoot(f.root).list(f.a)).length, 2);

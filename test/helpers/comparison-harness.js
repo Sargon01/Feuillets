@@ -1,4 +1,5 @@
 import { MarkdownView, TFile, editorInfoField } from "obsidian";
+import { HistoryComparisonView, VIEW_HISTORY_COMPARISON } from "../../src/views/comparison-view.js";
 import { comparisonClickExtension } from "../../src/utils/cm-comparison-decorations.js";
 
 /* Obsidian tourne dans un navigateur : la comparaison passe par
@@ -100,9 +101,16 @@ class FakeMarkdownView extends MarkdownView {
 }
 
 class FakeLeaf {
-  constructor(workspace) { this.workspace = workspace; this.view = null; this.detached = false; }
+  constructor(workspace) { this.workspace = workspace; this.view = null; this.contentEl = new FakeElement(); this.detached = false; }
   async openFile(file) { this.view = new FakeMarkdownView(file, this); }
-  detach() { this.detached = true; this.view = null; this.workspace.leaves = this.workspace.leaves.filter((leaf) => leaf !== this); }
+  async setViewState(state) {
+    if (state.type !== VIEW_HISTORY_COMPARISON) throw new Error("Unsupported view type in comparison harness");
+    this.view = new HistoryComparisonView(this);
+    this.view.containerEl = new FakeElement();
+  }
+  detach() {
+    void this.view?.onClose?.();
+    this.detached = true; this.view = null; this.workspace.leaves = this.workspace.leaves.filter((leaf) => leaf !== this); }
 }
 
 export class FakeWorkspace {
@@ -131,7 +139,7 @@ export const columnCms = (workspace) => columns(workspace).map((view) => view.cm
 
 /** Vue Markdown ouverte sur ce chemin, et sa vue CodeMirror. */
 export function viewFor(workspace, path) {
-  return workspace.leaves.find((leaf) => leaf.view?.file?.path === path)?.view ?? null;
+  return workspace.leaves.find((leaf) => (leaf.view?.file?.path ?? leaf.view?.statePath) === path)?.view ?? null;
 }
 export function cmFor(workspace, path) { return viewFor(workspace, path)?.cm ?? null; }
 /** Dernier recentrage demandé à CETTE vue (`{offset, offset, center}`), ou

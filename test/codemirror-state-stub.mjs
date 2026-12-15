@@ -98,7 +98,7 @@ export const EditorState = {
 
     return state;
   },
-  readOnly: { from: (field, get) => ({ facet: "readOnly", field, get }) },
+  readOnly: { of: (value) => ({ facet: "readOnly", value }), from: (field, get) => ({ facet: "readOnly", field, get }) },
   transactionFilter: { of: (fn) => ({ facet: "transactionFilter", fn }) },
 };
 

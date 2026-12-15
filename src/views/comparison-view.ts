@@ -1,6 +1,11 @@
-import { DropdownComponent, MarkdownView, Menu, Notice, TFile, TFolder, setIcon, type App, type EventRef, type Events, type WorkspaceLeaf } from "obsidian";
+import { EditorSelection, EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { createScriveningsMarkdownPlugin } from "../utils/cm-scrivenings-markdown.js";
+import { scriveningsBoundariesField } from "../utils/cm-scrivenings.js";
+import { DropdownComponent, ItemView, MarkdownView, Menu, Notice, TFile, TFolder, setIcon, type App, type EventRef, type Events, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { adjacentComparisonChange, comparisonChanges, nextPendingComparisonChange, type ComparisonChange } from "../services/comparison-model.js";
 import { comparisonBeforeRole, comparisonPlacements, comparisonPlan, shiftComparisonDecorations, type ComparisonMode, type ComparisonNoteSpan, type ComparisonPlacement } from "../services/comparison-plan.js";
+import type { RewriteState } from "../services/rewrite-history-store.js";
 import { stripFrontmatter } from "../services/frontmatter.js";
 import { listSnapshotFiles, snapshotFile } from "../services/project-files.js";
 import { decideNativeReviewAuthorGroup } from "../services/native-review-author-decisions.js";
@@ -11,7 +16,7 @@ import { ensureFolderPath } from "../services/native-review-session.js";
 import { nativeReviewLocationFromRoot, reviewSessionPaths } from "../services/native-review-storage.js";
 import { resolveNativeReviewThreadAnchor } from "../utils/cm-native-review-highlighter.js";
 import {
-  applyComparisonDecorations, clearComparisonDecorations, comparisonEditorCmView, onComparisonClick,
+  applyComparisonDecorations, clearComparisonDecorations, comparisonClickExtension, comparisonDecorationField, comparisonEditorCmView, onComparisonClick,
   setComparisonReadOnly, type ComparisonClickDetail, type ComparisonEditorView,
 } from "../utils/cm-comparison-decorations.js";
 import { findSourceScroller, scrollProgress, scrollTopForProgress, SCROLL_SYNC_SUSPEND_MS, type ScrollLike } from "./preview-scroll-sync.js";
@@ -35,7 +40,8 @@ function humanizeSnapshotStamp(stamp: string): string | null {
 }
 
 /**
- * Comparaison = DEUX vraies vues Markdown d'Obsidian, côte à côte.
+ * Comparaison de deux textes côte à côte. Les états historiques sont rendus
+ * en mémoire, les autres documents dans les vues Markdown d'Obsidian.
  *
  * Convention définitive, la même dans tous les modes :
  *
@@ -52,11 +58,8 @@ function humanizeSnapshotStamp(stamp: string): string | null {
  *   le SEUL que la comparaison écrive, sur action explicite ;
  * - le document comparé (`comparedPath`) est verrouillé en lecture seule.
  *
- * Feuillets ne rend jamais le texte : Obsidian rend les deux côtés, avec le
- * même thème, la même police, la même largeur, les mêmes alinéas et les
- * mêmes extensions. Cette classe n'ajoute que le diff et les actions —
- * uniquement sous forme de décorations temporaires, jamais de Markdown. À la
- * fermeture, les deux éditeurs redeviennent exactement ce qu'ils étaient.
+ * Les deux types de vue partagent les mêmes décorations de comparaison.
+ * La fermeture retire ces décorations et les verrous temporaires.
  *
  * Deux modes de consultation, non destructifs l'un envers l'autre :
  * - CHANGEMENTS (par défaut) — comprendre ce qui a changé. Décorations
@@ -89,7 +92,69 @@ export type ComparisonSpec =
   /** `sourcePath` : le vrai feuillet de l'utilisateur. Son CÔTÉ dépend du
    * mode (voir la convention ci-dessus) ; son rôle, lui, ne change jamais. */
   | { kind: "native-review"; sourcePath: string; reviewId: string; sessionsRootPath: string; documentId: string }
-  | { kind: "snapshot"; sourcePath: string; snapshotPath?: string; allowRestore?: boolean; retainedPair?: boolean; historyCurrent?: { date: string } };
+  | { kind: "snapshot"; sourcePath: string; snapshotPath?: string; allowRestore?: boolean; history?: HistoryComparison };
+
+type HistoryComparison = { before: RewriteState } & ({ after: RewriteState } | { date: string });
+export const VIEW_HISTORY_COMPARISON = "feuillets-history-comparison";
+
+interface HistoryEditor extends ComparisonEditorView {
+  state: { doc: { length: number; toString(): string } };
+  dispatch(spec: { effects: unknown }): void;
+  destroy(): void;
+}
+const HistoryEditorView = EditorView as {
+  new (config: { state: unknown; parent: HTMLElement }): HistoryEditor;
+  lineWrapping: unknown;
+  scrollIntoView(range: ReturnType<typeof EditorSelection.range>, options: { y: "center" }): unknown;
+};
+const HistoryEditorState = EditorState as {
+  create(config: { doc: string; extensions: unknown[] }): unknown;
+  readOnly: { of(value: boolean): unknown };
+};
+
+function retainedEditorText(state: RewriteState): string {
+  // CodeMirror represents every line break as one position in its document.
+  return state.text.replace(/\r\n?/g, "\n");
+}
+
+export class HistoryComparisonView extends ItemView {
+  private cm?: HistoryEditor;
+  private title?: string;
+  statePath?: string;
+
+  getViewType(): string { return VIEW_HISTORY_COMPARISON; }
+  getDisplayText(): string { return this.title ?? t("rewriteHistory.title"); }
+  async setState(state: { title?: string }, result: ViewStateResult): Promise<void> {
+    this.title = state.title;
+    await super.setState(state, result);
+  }
+  get text(): string { return this.cm?.state.doc.toString() ?? ""; }
+  get editorView(): ComparisonEditorView | null { return this.cm ?? null; }
+
+  show(state: RewriteState): void {
+    this.statePath = state.path;
+    this.containerEl.addClass("feuillets-history-comparison-view");
+    this.contentEl.addClass("markdown-source-view", "mod-cm6", "feuillets-history-comparison");
+    this.cm = new HistoryEditorView({
+      parent: this.contentEl,
+      state: HistoryEditorState.create({
+        doc: retainedEditorText(state),
+        extensions: [
+          HistoryEditorView.lineWrapping, HistoryEditorState.readOnly.of(true), comparisonDecorationField,
+          scriveningsBoundariesField, createScriveningsMarkdownPlugin(scriveningsBoundariesField), comparisonClickExtension(state.path),
+        ],
+      }),
+    });
+  }
+
+  reveal(from: number, to: number): void {
+    this.cm?.dispatch({ effects: HistoryEditorView.scrollIntoView(EditorSelection.range(from, to), { y: "center" }) });
+  }
+
+  protected async onClose(): Promise<void> { this.cm?.destroy(); }
+}
+
+type ComparisonPane = MarkdownView | HistoryComparisonView;
 
 export type ComparisonPlugin = {
   app: App;
@@ -212,7 +277,8 @@ export class ComparisonSession {
   private get beforePath(): string { return this.comparedIsBefore ? this.comparedPath : this.sourcePath; }
   private get afterPath(): string { return this.comparedIsBefore ? this.sourcePath : this.comparedPath; }
 
-  private get isHistory(): boolean { return this.spec.kind === "snapshot" && (!!this.spec.retainedPair || !!this.spec.historyCurrent); }
+  private get historical(): HistoryComparison | undefined { return this.spec.kind === "snapshot" ? this.spec.history : undefined; }
+  private get isHistory(): boolean { return !!this.historical; }
 
   writingLeafFor(leaf: WorkspaceLeaf | null | undefined): WorkspaceLeaf | undefined {
     if (!this.isHistory) return undefined;
@@ -225,33 +291,38 @@ export class ComparisonSession {
   static async open(app: App, plugin: ComparisonPlugin, spec: ComparisonSpec, returnFocusTo?: HTMLElement): Promise<ComparisonSession | null> {
     await ComparisonSession.current?.close();
     const source = app.vault.getAbstractFileByPath(spec.sourcePath);
-    if (!(source instanceof TFile)) { new Notice(t("nativeReview.notice.sourceMissing")); return null; }
     const session = new ComparisonSession(app, plugin, spec, "", returnFocusTo);
+    if (!(source instanceof TFile) && !(session.historical && "after" in session.historical)) {
+      new Notice(t("nativeReview.notice.sourceMissing")); return null;
+    }
     if (session.isHistory) {
       session.originLeaf = app.workspace.getMostRecentLeaf?.(app.workspace.rootSplit) ?? undefined;
       session.openingHistory = true;
       ComparisonSession.current = session;
     }
-    try { await session.start(source); }
+    try { await session.start(source instanceof TFile ? source : null); }
     catch (error) { await session.close(); new Notice(error instanceof Error ? error.message : String(error)); return null; }
     session.openingHistory = false;
     ComparisonSession.current = session;
     return session;
   }
 
-  private async start(source: TFile): Promise<void> {
-    const current = this.spec.kind === "snapshot" && this.spec.historyCurrent;
-    // Only the actual writing editor can supply a native unsaved buffer.
+  private async start(source: TFile | null): Promise<void> {
+    const historical = this.historical;
+    const retainedAfter = historical && "after" in historical ? historical.after : undefined;
+    const current = historical && !retainedAfter;
     const original = this.originLeaf?.view;
     const nativeSource = current && original instanceof MarkdownView && original.file === source && original.getMode?.() !== "preview";
-    let sourceLeaf: WorkspaceLeaf | undefined;
-    if (current) {
-      sourceLeaf = nativeSource ? this.originLeaf : this.app.workspace.getLeaf("tab");
-      if (sourceLeaf && !nativeSource) {
-        this.temporarySource = sourceLeaf;
+    const sourceLeaf = nativeSource && this.originLeaf ? this.originLeaf
+      : historical ? this.app.workspace.getLeaf("tab")
+      : this.markdownLeaves().find((leaf) => (leaf.view as MarkdownView).file?.path === source?.path) ?? this.app.workspace.getLeaf(false);
+    if (historical && !nativeSource) this.temporarySource = sourceLeaf;
+    if (retainedAfter) await this.openRetained(sourceLeaf, retainedAfter, t("rewriteHistory.after"));
+    if (current && source) {
+      if (!this.markdownViewOf(sourceLeaf, source.path)) {
         await sourceLeaf.openFile(source, { state: { mode: "source", source: false }, active: false });
       }
-      const view = this.viewOf(sourceLeaf ?? null, source.path);
+      const view = this.markdownViewOf(sourceLeaf, source.path);
       if (!view) throw new Error(t("rewriteHistory.sourceUnavailable"));
       this.historySourceView = view;
       const raw = view.editor.getValue();
@@ -268,41 +339,23 @@ export class ComparisonSession {
       }
     }
     this.data = await this.resolve();
-    const compared = await this.materializeCompared();
-    this.comparedPath = compared.path;
-    this.plugin.setComparisonDisplayTitle?.(this.comparedPath, this.data.title);
-    if (this.spec.kind === "snapshot" && this.spec.retainedPair) {
-      this.plugin.setComparisonDisplayTitle?.(this.sourcePath, t("rewriteHistory.after"));
-    }
+    const compared = historical ? null : await this.materializeCompared();
+    this.comparedPath = historical?.before.path ?? compared?.path ?? "";
+    if (compared) this.plugin.setComparisonDisplayTitle?.(this.comparedPath, this.data.title);
+    if (!historical && source && !this.markdownViewOf(sourceLeaf, source.path)) await sourceLeaf.openFile(source);
 
-    if (!sourceLeaf) {
-      if (this.isHistory) {
-        sourceLeaf = this.app.workspace.getLeaf("tab");
-        this.temporarySource = sourceLeaf;
-      } else {
-        sourceLeaf = this.markdownLeaves().find((leaf) => (leaf.view as MarkdownView).file?.path === source.path)
-          ?? this.app.workspace.getLeaf(false);
-      }
-      if (!this.viewOf(sourceLeaf, source.path)) await sourceLeaf.openFile(source);
-    }
-
-    // Le document comparé s'ouvre DU CÔTÉ que lui donne le sens de lecture :
-    // à gauche pour un snapshot (c'est l'avant), à droite pour une relecture
-    // (c'est la proposition). `before` du split place la nouvelle feuille
-    // avant la feuille de référence plutôt qu'après.
     const comparedLeaf = this.app.workspace.createLeafBySplit(sourceLeaf, "vertical", this.comparedIsBefore);
     this.beforeLeaf = this.comparedIsBefore ? comparedLeaf : sourceLeaf;
     this.afterLeaf = this.comparedIsBefore ? sourceLeaf : comparedLeaf;
-    await comparedLeaf.openFile(compared, { state: { mode: "source", source: false }, active: false });
+    if (historical) await this.openRetained(comparedLeaf, historical.before, this.data.title);
+    else if (compared) await comparedLeaf.openFile(compared, { state: { mode: "source", source: false }, active: false });
     void this.app.workspace.revealLeaf(sourceLeaf);
 
     this.unsubscribeClicks = onComparisonClick((detail) => this.onClick(detail));
     this.listen(this.app.vault, this.app.vault.on("modify", (file) => {
       if (!(file instanceof TFile)) return;
-      if (file.path === this.sourcePath || (file.path === this.comparedPath && !this.writing)) {
-        if (this.isHistory && (file.path === this.comparedPath || !current)) { new Notice(t("rewriteHistory.unavailable")); void this.close(); }
-        else void this.reload();
-      }
+      if (file.path === this.sourcePath && (!historical || current)) void this.reload();
+      else if (!historical && file.path === this.comparedPath && !this.writing) void this.reload();
     }));
     this.listen(this.app.workspace, this.app.workspace.on("active-leaf-change", () => { this.plugin.applyLiveTypoClasses?.(); this.plugin.applyIndentClass?.(); this.paint(); }));
     this.listen(this.app.workspace, this.app.workspace.on("layout-change", () => {
@@ -319,6 +372,12 @@ export class ComparisonSession {
     // déjà prêt) et à nouveau ensuite, sans jamais supposer l'un ni l'autre.
     this.paint();
     window.setTimeout(() => { if (!this.closing) this.paint(); }, 0);
+  }
+
+  private async openRetained(leaf: WorkspaceLeaf, state: RewriteState, title: string): Promise<void> {
+    await leaf.setViewState({ type: VIEW_HISTORY_COMPARISON, active: false, state: { title } });
+    if (!(leaf.view instanceof HistoryComparisonView)) throw new Error(t("rewriteHistory.unavailable"));
+    leaf.view.show(state);
   }
 
   /** Fermeture : plus une seule décoration, plus une seule classe, plus aucun
@@ -346,7 +405,7 @@ export class ComparisonSession {
     this.unsubscribeClicks?.(); this.unsubscribeClicks = null;
     for (const { owner, ref } of this.eventRefs) owner.offref(ref);
     this.eventRefs = [];
-    this.plugin.setComparisonDisplayTitle?.(this.comparedPath, null);
+    if (!this.isHistory) this.plugin.setComparisonDisplayTitle?.(this.comparedPath, null);
     // The manuscript editor stays open. Only comparison-owned tabs close.
     const compared = this.comparedLeaf();
     const temporary = this.temporarySource;
@@ -354,10 +413,9 @@ export class ComparisonSession {
     const returnToOrigin = this.isHistory && (active === compared || active === temporary || this.openingHistory);
     this.openingHistory = returnToOrigin;
     const focusEditor = !!focused && [compared, temporary].some((leaf) => leaf?.view.containerEl?.contains(focused));
-    if (this.spec.kind === "snapshot" && this.spec.retainedPair) this.plugin.setComparisonDisplayTitle?.(this.sourcePath, null);
     this.beforeLeaf = null; this.afterLeaf = null;
     compared?.detach();
-    if (temporary && this.viewOf(temporary, this.sourcePath)) temporary.detach();
+    if (temporary && (temporary.view instanceof HistoryComparisonView || this.markdownViewOf(temporary, this.sourcePath))) temporary.detach();
     if (returnToOrigin && this.originLeaf && this.originLeaf.getRoot?.() === this.app.workspace.rootSplit) {
       this.app.workspace.setActiveLeaf(this.originLeaf, { focus: focusEditor });
     }
@@ -396,14 +454,18 @@ export class ComparisonSession {
   private markdownLeaves(): WorkspaceLeaf[] {
     return this.app.workspace.getLeavesOfType("markdown").filter((leaf) => leaf.view instanceof MarkdownView);
   }
-  private viewOf(leaf: WorkspaceLeaf | null, path: string): MarkdownView | null {
+  private markdownViewOf(leaf: WorkspaceLeaf | null, path: string): MarkdownView | null {
     const view = leaf?.view;
     return view instanceof MarkdownView && view.file?.path === path ? view : null;
   }
-  private beforeView(): MarkdownView | null { return this.viewOf(this.beforeLeaf, this.beforePath); }
-  private afterView(): MarkdownView | null { return this.viewOf(this.afterLeaf, this.afterPath); }
-  private sourceView(): MarkdownView | null { return this.comparedIsBefore ? this.afterView() : this.beforeView(); }
-  private comparedView(): MarkdownView | null { return this.comparedIsBefore ? this.beforeView() : this.afterView(); }
+  private viewOf(leaf: WorkspaceLeaf | null, path: string): ComparisonPane | null {
+    const view = leaf?.view;
+    return view instanceof HistoryComparisonView && view.statePath === path ? view : this.markdownViewOf(leaf, path);
+  }
+  private beforeView(): ComparisonPane | null { return this.viewOf(this.beforeLeaf, this.beforePath); }
+  private afterView(): ComparisonPane | null { return this.viewOf(this.afterLeaf, this.afterPath); }
+  private sourceView(): ComparisonPane | null { return this.comparedIsBefore ? this.afterView() : this.beforeView(); }
+  private comparedView(): ComparisonPane | null { return this.comparedIsBefore ? this.beforeView() : this.afterView(); }
 
   /* --- Chargement ------------------------------------------------------ */
 
@@ -432,11 +494,18 @@ export class ComparisonSession {
   }
 
   private async loadSnapshot(spec: Extract<ComparisonSpec, { kind: "snapshot" }>): Promise<ComparisonData> {
+    if (spec.history) {
+      const historical = spec.history;
+      const comparedText = stripFrontmatter(retainedEditorText(historical.before));
+      const source = "after" in historical
+        ? stripFrontmatter(retainedEditorText(historical.after))
+        : await this.sourceText();
+      const changes = comparisonChanges(source, comparedText);
+      const title = "date" in historical ? t("rewriteHistory.datedState", { date: historical.date }) : t("rewriteHistory.before");
+      return { title, comparedText, changes, notes: [], pendingChanges: changes.length, pendingNotes: 0, snapshots: [] };
+    }
     const file = this.sourceFile(); if (!file) throw new Error(t("nativeReview.notice.sourceMissing"));
-    const historical = spec.retainedPair || spec.historyCurrent;
-    const retained = historical && spec.snapshotPath ? this.app.vault.getAbstractFileByPath(spec.snapshotPath) : null;
-    if (historical && (!(retained instanceof TFile) || spec.allowRestore !== false)) throw new Error(t("rewriteHistory.unavailable"));
-    const snapshots = retained instanceof TFile ? [retained] : listSnapshotFiles(this.app, file, this.plugin.getProjectFolder?.() ?? null);
+    const snapshots = listSnapshotFiles(this.app, file, this.plugin.getProjectFolder?.() ?? null);
     if (!snapshots.length) throw new Error(t("modal.diff.noSnapshotAvailable"));
     const chosen = snapshots.find((item) => item.path === spec.snapshotPath) ?? snapshots[0];
     // Le moteur reste basé sur le vrai fichier — c'est lui qui porte les
@@ -445,8 +514,7 @@ export class ComparisonSession {
     const comparedText = stripFrontmatter(await this.app.vault.read(chosen));
     const changes = comparisonChanges(await this.sourceText(), comparedText);
     return {
-      title: spec.historyCurrent ? t("rewriteHistory.datedState", { date: spec.historyCurrent.date })
-        : spec.retainedPair ? t("rewriteHistory.before") : t("comparison.snapshotPane", { name: humanizeSnapshotStamp(chosen.basename) ?? chosen.basename }),
+      title: t("comparison.snapshotPane", { name: humanizeSnapshotStamp(chosen.basename) ?? chosen.basename }),
       comparedText, changes, notes: [], pendingChanges: changes.length, pendingNotes: 0,
       snapshots, snapshotPath: chosen.path,
     };
@@ -493,9 +561,9 @@ export class ComparisonSession {
 
   /** Les positions du diff sont exprimées sans frontmatter ; l'éditeur, lui,
    * l'affiche. Même correction des deux côtés. */
-  private shiftOf(view: MarkdownView | null): number {
+  private shiftOf(view: ComparisonPane | null): number {
     if (!view) return 0;
-    const raw = view.editor.getValue();
+    const raw = view instanceof HistoryComparisonView ? view.text : view.editor.getValue();
     return raw.length - stripFrontmatter(raw).length;
   }
 
@@ -520,11 +588,15 @@ export class ComparisonSession {
    * En mode Versions, le plan reste VIDE des deux côtés : aucune décoration,
    * jamais un texte modifié pour autant — seule la pose est court-circuitée.
    */
+  private cmOf(view: ComparisonPane | null): ComparisonEditorView | null {
+    return view instanceof HistoryComparisonView ? view.editorView : comparisonEditorCmView(view?.editor);
+  }
+
   private paint(): void {
     const data = this.data; if (!data || this.closing) return;
     const before = this.beforeView(); const after = this.afterView();
-    const beforeCm = before ? comparisonEditorCmView(before.editor) : null;
-    const afterCm = after ? comparisonEditorCmView(after.editor) : null;
+    const beforeCm = this.cmOf(before);
+    const afterCm = this.cmOf(after);
     if (beforeCm !== this.decoratedBefore) { clearComparisonDecorations(this.decoratedBefore); this.decoratedBefore = beforeCm; }
     if (afterCm !== this.decoratedAfter) { clearComparisonDecorations(this.decoratedAfter); this.decoratedAfter = afterCm; }
     // Le verrou de lecture seule suit le document COMPARÉ, quel que soit son
@@ -549,7 +621,7 @@ export class ComparisonSession {
     const plan = this._viewMode === "changes"
       ? comparisonPlan({
           mode: this.mode, changes: data.changes, notes: this.noteSpans(), activeIndex: this.activeIndex,
-          allowRestore: this.spec.kind === "snapshot" ? this.spec.allowRestore !== false : true,
+          allowRestore: this.spec.kind === "snapshot" ? !this.isHistory && this.spec.allowRestore !== false : true,
         })
       : { before: [], after: [] };
     applyComparisonDecorations(beforeCm, shiftComparisonDecorations(plan.before, this.shiftOf(before), this.docLength(beforeCm)));
@@ -657,7 +729,7 @@ export class ComparisonSession {
       if (snapshotPicker) picker(titles); else title(titles, data.title);
       titles.createSpan({ cls: "feuillets-comparison-readonly", text: t("comparison.readOnly") });
       titles.createSpan({ cls: "feuillets-comparison-arrow", text: "→" });
-      title(titles, this.historySourceLabel ?? t(this.spec.kind === "snapshot" && this.spec.retainedPair ? "rewriteHistory.after" : "comparison.currentLabel"));
+      title(titles, this.historySourceLabel ?? t(this.isHistory ? "rewriteHistory.after" : "comparison.currentLabel"));
     } else {
       title(titles, t("comparison.yourText"));
       titles.createSpan({ cls: "feuillets-comparison-arrow", text: "→" });
@@ -768,11 +840,14 @@ export class ComparisonSession {
    * l'autre colonne. La sélection native n'est posée que dans le vrai
    * feuillet — le document comparé n'est pas modifiable, et une sélection y
    * ferait croire le contraire. */
-  private reveal(view: MarkdownView | null, placement: ComparisonPlacement, selectIt: boolean): void {
+  private reveal(view: ComparisonPane | null, placement: ComparisonPlacement, selectIt: boolean): void {
     if (!view || placement.start === undefined || placement.end === undefined) return;
     const shift = this.shiftOf(view);
-    const from = view.editor.offsetToPos(placement.start + shift);
-    const to = view.editor.offsetToPos(Math.max(placement.start, placement.end) + shift);
+    const start = placement.start + shift;
+    const end = Math.max(placement.start, placement.end) + shift;
+    if (view instanceof HistoryComparisonView) { view.reveal(start, end); return; }
+    const from = view.editor.offsetToPos(start);
+    const to = view.editor.offsetToPos(end);
     if (selectIt) view.editor.setSelection(from, to);
     view.editor.scrollIntoView({ from, to }, true);
   }
@@ -809,7 +884,7 @@ export class ComparisonSession {
    * la comparaison modifie jamais — après un instantané de sécurité pris une
    * seule fois par comparaison. */
   private async restore(change: ComparisonChange): Promise<void> {
-    if (this.spec.kind !== "snapshot" || this.spec.allowRestore === false) return;
+    if (this.spec.kind !== "snapshot" || this.isHistory || this.spec.allowRestore === false) return;
     const file = this.sourceFile(); const root = this.plugin.getProjectFolder?.() ?? null;
     if (!file || change.leftStart === undefined || change.leftEnd === undefined) return;
     const raw = await this.app.vault.read(file); const body = stripFrontmatter(raw);
@@ -862,7 +937,7 @@ export class ComparisonSession {
 
   private showMenu(event: MouseEvent): void {
     const menu = new Menu();
-    if (this.spec.kind === "snapshot" && this.spec.allowRestore !== false && this.data) {
+    if (this.spec.kind === "snapshot" && !this.isHistory && this.spec.allowRestore !== false && this.data) {
       menu.addItem((item) => item.setTitle(t("modal.diff.restoreSnapshot")).setIcon("history").onClick(() => this.confirmRestoreAll()));
     }
     menu.addItem((item) => item.setTitle(t("modal.close")).setIcon("x").onClick(() => void this.close(true)));
@@ -896,9 +971,8 @@ export class ComparisonSession {
 }
 
 /**
- * Ouvre la comparaison : la vraie feuille Markdown du feuillet à gauche, une
- * autre vraie feuille Markdown à droite. Obsidian rend les deux textes ;
- * Feuillets n'ajoute que le diff et les actions.
+ * Ouvre la comparaison dans l’ordre avant/après, avec des panneaux en
+ * mémoire pour les états historiques.
  */
 export async function openFeuilletsComparison(app: App, plugin: ComparisonPlugin, spec: ComparisonSpec, returnFocusTo?: HTMLElement): Promise<ComparisonSession | null> {
   return ComparisonSession.open(app, plugin, spec, returnFocusTo);
