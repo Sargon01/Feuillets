@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { builtinModules } from "node:module";
 import { build } from "esbuild";
 import { chromium } from "playwright";
 import { readFileSync } from "node:fs";
 import { Document, Packer } from "docx";
 import JSZip from "jszip";
+import { inspectPanel, PANEL_LOCALES, PANEL_THEMES, PANEL_WIDTHS, recordPanelCase } from "./helpers/ui-contract-browser.js";
 import { blockToParagraphs } from "../src/services/docx-blocks.js";
 
 test("Edition refresh and local interactions preserve mounted controls", async (t) => {
@@ -23,7 +25,7 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       export { ExportPanel } from "./src/ui/export-panel.ts";
       export { DEFAULT_SETTINGS } from "./src/default-settings.ts";
       export * from "./src/constants.ts";
-      export { t } from "./src/i18n/index.ts";
+      export { t, setLocale } from "./src/i18n/index.ts";
       export { createFakeVault } from "./test/helpers/fake-vault.ts";
       export { resolveExportTemplateV2, listExportTemplates } from "./src/services/export-templates-custom.ts";
       export { registerOuvrage } from "./src/services/editorial-roots.ts";
@@ -405,6 +407,58 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     }, local);
     return page;
   }
+
+  await t.test("Narrow Edition matrix uses production markup and CSS in Chromium", async (context) => {
+    const page = await open(context, "home");
+    await page.addStyleTag({ content: readFileSync("styles.css", "utf8") });
+    // Native theme tokens are provided by Obsidian in the live test.
+    await page.addStyleTag({ content: `body {
+      --font-interface: sans-serif; --font-ui-small: 13px; --font-ui-smaller: 12px;
+      --size-4-1: 4px; --size-4-2: 8px; --size-4-3: 12px; --size-4-4: 16px;
+      --text-normal: #222; --text-muted: #555; --background-secondary: #eee;
+    } body.theme-dark { --text-normal: #eee; --text-muted: #bbb; --background-secondary: #222; }
+    .feuillets-sidebar-container { color: var(--text-normal); background: var(--background-secondary); }` });
+    const panel = page.locator(".feuillets-sidebar-container");
+    const back = panel.locator(".feuillets-notes-back-bar button:visible");
+    const nav = panel.locator(".feuillets-sidebar-project .feuillets-notes-section-head.feuillets-clickable");
+    const findings = [];
+    await page.mouse.move(900, 600);
+    for (const locale of PANEL_LOCALES) for (const theme of PANEL_THEMES) for (const width of PANEL_WIDTHS) {
+      const scenario = `${locale}/${theme}/${width}`;
+      await page.evaluate(async ({ locale, theme, width }) => {
+        const f = window.fixture;
+        f.api.setLocale(locale);
+        f.container.style.width = `${width}px`;
+        document.body.className = `theme-${theme}`;
+        await f.sidebar.openEditionPage("home");
+      }, { locale, theme, width });
+      assert.equal(await panel.locator("#feuillets-tab-project").getAttribute("aria-label"), locale === "fr" ? "Édition" : "Edition");
+      assert.equal(await nav.count(), 2);
+      recordPanelCase(findings, `${scenario}/home`, await inspectPanel(panel, width));
+      await nav.first().click();
+      await back.waitFor();
+      await page.mouse.move(900, 600);
+      recordPanelCase(findings, `${scenario}/composition`, await inspectPanel(panel, width));
+      await back.press("Space");
+      await nav.first().waitFor();
+    }
+    // Keep individual scenario fingerprints so one fix cannot pay for a new regression.
+    const { inventory, assertWithinBaseline } = await import(pathToFileURL(resolve("scripts/ui-contract/baseline.mjs")).href);
+    const baseline = JSON.parse(readFileSync("scripts/ui-contract/chromium-baseline.json", "utf8"));
+    const actual = inventory(findings);
+    assertWithinBaseline(actual, baseline);
+    assertWithinBaseline(baseline, inventory(findings));
+    await panel.evaluate(root => {
+      const injected = document.createElement("div");
+      injected.style.minWidth = "1800px";
+      root.appendChild(injected);
+    });
+    const mutated = await inspectPanel(panel, PANEL_WIDTHS.at(-1));
+    assert.ok(mutated.some(finding => finding.name === "overflow" && finding.magnitude > 1000));
+    const mutation = [];
+    recordPanelCase(mutation, "controlled-mutation", mutated);
+    assert.throws(() => assertWithinBaseline(inventory([...findings, ...mutation]), baseline), /New violations/);
+  });
 
   await t.test("A: Structure typing survives the Vault debounce", async (context) => {
     const page = await open(context);

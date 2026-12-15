@@ -23,6 +23,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: feuillets
+          fetch-depth: 0
 
       - name: Require an explicit companion revision
         run: |
@@ -59,6 +60,15 @@ jobs:
 
       - name: Run linting & type checks
         run: npm run lint
+
+      - name: Check that UI baselines only shrink
+        if: github.event_name == 'pull_request'
+        env:
+          FEUILLETS_UI_BASE: ${{ github.event.pull_request.base.sha }}
+        run: npm run lint:ui -- --against-ref="$FEUILLETS_UI_BASE"
+
+      - name: Exercise the UI guardrails with controlled violations
+        run: npm run test:ui-guards
 
       - name: Run Obsidian review lint
         run: npm run lint:obsidian
