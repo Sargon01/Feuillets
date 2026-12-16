@@ -6,6 +6,7 @@ import { EditionCompositionContent } from "../src/ui/edition-composition-content
 import { contentVariantsFilePath, createContentVariant, selectedContentVariant } from "../src/services/content-variants.js";
 import { createContentExtraction, deleteContentExtraction, updateContentExtraction } from "../src/services/content-extractions.js";
 import { createContentCollection, deleteContentCollection, updateContentCollection } from "../src/services/content-collections.js";
+import { currentExportDerivation } from "../src/services/export-workflow.js";
 import { setLocale, t } from "../src/i18n/index.js";
 import { createFakeVault } from "./helpers/fake-vault.js";
 import { registerOuvrage } from "../src/services/editorial-roots.js";
@@ -219,7 +220,7 @@ test("EditionCompositionContent : composant DOM pur — aucune WorkspaceLeaf, au
 /* Passe ergonomique finale : plus de nav permanente à quatre
  * rubriques — Composition affiche trois groupes principaux (AVANT /
  * MANUSCRIT / APRÈS) ouvrant chacun une sous-page. */
-test("EditionCompositionContent : plus de nav permanente Contenu/Structure/Notes/Informations", async () => {
+test("EditionCompositionContent : plus de nav permanente Contenu/Structure/Notes/Informations ; trois groupes directement accessibles", async () => {
   const restoreDom = installDom();
   try {
     const { app, plugin } = buildPlugin();
@@ -233,14 +234,21 @@ test("EditionCompositionContent : plus de nav permanente Contenu/Structure/Notes
     assert.equal(contentEl.querySelector('[aria-label="Informations"]'), null, "Informations a disparu");
     assert.equal(contentEl.textContent.includes("Informations"), false, "Informations n'apparaît nulle part");
 
-    // Sommaire principal : trois entrées seulement
-    const mainRows = [...contentEl.querySelectorAll(".feuillets-project-row")];
-    assert.equal(mainRows.length, 3, "exactement trois entrées principales");
-    assert.ok(contentEl.textContent.includes("Avant le manuscrit"), "Avant le manuscrit présent");
-    assert.ok(contentEl.textContent.includes("Le manuscrit"), "Le manuscrit présent");
-    assert.ok(contentEl.textContent.includes("Après le manuscrit"), "Après le manuscrit présent");
+    // Les trois groupes sont directement affichés sur le sommaire de Composition
+    const groups = contentEl.querySelectorAll(".feuillets-edition-group-label").map((el) => el.textContent);
+    assert.deepEqual(groups, ["Avant le manuscrit", "Le manuscrit", "Après le manuscrit"]);
 
-    // Pas d'éléments détaillés dans le sommaire principal
+    // Cinq lignes de navigation directes : Première page, Pages liminaires, Contenu, Publication, Structure
+    const labels = contentEl.querySelectorAll(".feuillets-project-row").map((row) => row.querySelector(".feuillets-project-row-label")?.textContent);
+    assert.deepEqual(labels, [
+      "Première page",
+      "Pages liminaires",
+      "Contenu du manuscrit",
+      "Publication",
+      "Structure du manuscrit",
+    ]);
+
+    // Pas d'éléments détaillés des sous-pages dans le sommaire principal
     assert.ok(!contentEl.querySelector('[aria-label="Inclure la page de titre"]'), "pas de contenu Première page");
     assert.ok(!contentEl.querySelector('[aria-label="Renuméroter les notes dans le document compilé"]'), "pas de contenu Structure");
   } finally {
@@ -248,42 +256,35 @@ test("EditionCompositionContent : plus de nav permanente Contenu/Structure/Notes
   }
 });
 
-test("EditionCompositionContent : Le manuscrit expose Contenu, Variantes, Extractions, Collections puis Structure", async () => {
+test("EditionCompositionContent : Le manuscrit expose Contenu, Publication puis Structure sans statut superflu", async () => {
   const restoreDom = installDom();
   try {
     const { app, plugin } = buildPlugin();
     const contentEl = new FakeElement("div");
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
-    const manuscript = contentEl.querySelectorAll(".feuillets-project-row")[1];
-    manuscript.click();
-    await view.renderPromise;
-    const labels = contentEl.querySelectorAll(".feuillets-project-row").map((row) => row.querySelector(".feuillets-project-row-label")?.textContent);
-    assert.deepEqual(labels, ["Contenu du manuscrit", "Variantes de contenu", "Extractions de contenu", "Collections de contenu", "Structure du manuscrit"]);
-    const variantsRow = contentEl.querySelectorAll(".feuillets-project-row")[1];
-    assert.equal(variantsRow.textContent.includes("Complète"), false);
-    assert.equal(variantsRow.textContent.includes("Aucune"), false);
-    assert.equal(variantsRow.textContent.includes("Sans variante"), false);
+    const publicationRow = [...contentEl.querySelectorAll(".feuillets-project-row")].find((row) => row.textContent.includes("Publication"));
+    assert.ok(publicationRow);
+    assert.equal(publicationRow.textContent.includes("Complète"), false);
+    assert.equal(publicationRow.textContent.includes("Aucune"), false);
+    assert.equal(publicationRow.textContent.includes("Sans variante"), false);
   } finally {
     restoreDom();
   }
 });
 
-test("EditionCompositionContent : sous-page Collections vide, création, modification, suppression et retour", async () => {
+test("EditionCompositionContent : sous-page Publication — Collections vide, création, modification, suppression et retour", async () => {
   const restoreDom = installDom();
   try {
     const { app, plugin } = buildPlugin();
     const contentEl = new FakeElement("div");
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
-    contentEl.querySelectorAll(".feuillets-project-row")[1].click();
-    await view.renderPromise;
-    contentEl.querySelectorAll(".feuillets-project-row")[3].click();
+    openCompositionRow(contentEl, "Publication");
     await view.renderPromise;
     assert.ok(contentEl.textContent.includes("Facultatif. Regroupe certains rôles avec leur contexte de titres."));
     assert.ok(contentEl.textContent.includes("Aucune collection créée."));
-    assert.equal(contentEl.querySelectorAll(".feuillets-content-empty-state").length, 1);
-    assert.ok(contentEl.querySelector(".feuillets-composition-subpage-title")?.textContent.includes("Collections de contenu"));
+    assert.ok(contentEl.querySelector(".feuillets-composition-subpage-title")?.textContent.includes("Publication"));
     assert.ok(contentEl.querySelector(".feuillets-content-collections-hint")?.hasClass("feuillets-notes-sub"));
     assert.ok(contentEl.textContent.includes("Nouvelle collection…"));
     const collection = await createContentCollection(app, plugin.settings, "Dossier", ["source", "preuve"]);
@@ -298,35 +299,28 @@ test("EditionCompositionContent : sous-page Collections vide, création, modific
     const back = contentEl.querySelector(".feuillets-composition-back");
     back.click();
     await view.renderPromise;
-    assert.ok(contentEl.textContent.includes("Collections de contenu"));
-    assert.equal(contentEl.textContent.includes("collection active"), false);
+    assert.ok(contentEl.textContent.includes("Publication"));
   } finally {
     restoreDom();
   }
 });
 
-test("EditionCompositionContent : sous-page Extractions vide, création, modification, suppression et retour", async () => {
+test("EditionCompositionContent : sous-page Publication — Extractions vide, création, modification, suppression et retour", async () => {
   const restoreDom = installDom();
   try {
     const { app, plugin } = buildPlugin();
     const contentEl = new FakeElement("div");
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
-    contentEl.querySelectorAll(".feuillets-project-row")[1].click();
-    await view.renderPromise;
-    contentEl.querySelectorAll(".feuillets-project-row")[2].click();
+    openCompositionRow(contentEl, "Publication");
     await view.renderPromise;
     assert.ok(contentEl.textContent.includes("Facultatif. Extrait des sections à partir de leurs rôles."));
     assert.ok(contentEl.textContent.includes("Aucune extraction créée."));
-    assert.equal(contentEl.querySelectorAll(".feuillets-content-empty-state").length, 1);
-    assert.ok(contentEl.querySelector(".feuillets-composition-subpage-title")?.textContent.includes("Extractions de contenu"));
     assert.ok(contentEl.querySelector(".feuillets-content-extractions-hint")?.hasClass("feuillets-notes-sub"));
     assert.ok(contentEl.textContent.includes("Nouvelle extraction…"));
-    assert.equal(contentEl.textContent.includes("extraction active"), false);
     const extraction = await createContentExtraction(app, plugin.settings, "Activités", ["questions"]);
     await view.render();
     assert.ok(contentEl.textContent.includes("Activités"));
-    assert.equal(contentEl.textContent.includes("Sélectionner"), false);
     await updateContentExtraction(app, plugin.settings, extraction.id, { name: "Questions", triggerRoles: ["questions", "source"] });
     await view.render();
     assert.ok(contentEl.textContent.includes("Questions"));
@@ -336,14 +330,13 @@ test("EditionCompositionContent : sous-page Extractions vide, création, modific
     const back = contentEl.querySelector(".feuillets-composition-back");
     back.click();
     await view.renderPromise;
-    assert.ok(contentEl.textContent.includes("Variantes de contenu"));
-    assert.ok(contentEl.textContent.includes("Extractions de contenu"));
+    assert.ok(contentEl.textContent.includes("Publication"));
   } finally {
     restoreDom();
   }
 });
 
-test("EditionCompositionContent : extractions et collections utilisent des cartes verticales et résument les rôles", async () => {
+test("EditionCompositionContent : extractions et collections utilisent des cartes verticales et résument les rôles dans Publication", async () => {
   const restoreDom = installDom();
   try {
     const { app, plugin } = buildPlugin();
@@ -352,21 +345,16 @@ test("EditionCompositionContent : extractions et collections utilisent des carte
     const contentEl = new FakeElement("div");
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
-    contentEl.querySelectorAll(".feuillets-project-row")[1].click();
+    openCompositionRow(contentEl, "Publication");
     await view.renderPromise;
-    contentEl.querySelectorAll(".feuillets-project-row")[2].click();
-    await view.renderPromise;
-    const extraction = contentEl.querySelector(".feuillets-content-item");
-    assert.ok(extraction.querySelector(".feuillets-content-item-name"));
+    const items = contentEl.querySelectorAll(".feuillets-content-item");
+    const extraction = items.find((item) => item.querySelector(".feuillets-content-item-name")?.textContent === "Sélection");
+    assert.ok(extraction);
     assert.ok(extraction.querySelector(".feuillets-content-item-summary").textContent.includes("+2"));
     assert.ok(extraction.querySelector(".feuillets-content-item-actions"));
     assert.equal(extraction.querySelector(".feuillets-content-item-name").getAttribute("title"), "Sélection");
-    contentEl.querySelector(".feuillets-composition-back").click();
-    await view.renderPromise;
-    contentEl.querySelectorAll(".feuillets-project-row")[3].click();
-    await view.renderPromise;
-    const collection = contentEl.querySelector(".feuillets-content-item");
-    assert.ok(collection.querySelector(".feuillets-content-item-name"));
+    const collection = items.find((item) => item.querySelector(".feuillets-content-item-name")?.textContent === "Références");
+    assert.ok(collection);
     assert.ok(collection.querySelector(".feuillets-content-item-summary").textContent.includes("Preuve · Source · Citation"));
     assert.ok(collection.querySelector(".feuillets-content-item-actions"));
   } finally {
@@ -382,12 +370,10 @@ test("EditionCompositionContent : un fichier corrompu conserve Contenu et Struct
     const contentEl = new FakeElement("div");
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
-    contentEl.querySelectorAll(".feuillets-project-row")[1].click();
-    await view.renderPromise;
     assert.ok(contentEl.textContent.includes("Contenu du manuscrit"));
     assert.ok(contentEl.textContent.includes("Structure du manuscrit"));
     assert.ok(contentEl.textContent.includes("Erreur"));
-    contentEl.querySelectorAll(".feuillets-project-row")[1].click();
+    openCompositionRow(contentEl, "Publication");
     await view.renderPromise;
     assert.ok(contentEl.textContent.includes("Le fichier des variantes de contenu est invalide."));
     assert.equal(contentEl.querySelector("select"), null);
@@ -397,19 +383,17 @@ test("EditionCompositionContent : un fichier corrompu conserve Contenu et Struct
   }
 });
 
-test("EditionCompositionContent : aucune variante n'affiche ni sélecteur vide ni choix Sans variante", async () => {
+test("EditionCompositionContent : aucune variante ni dérivation n'affiche de sélecteur vide", async () => {
   const restoreDom = installDom();
   try {
     const { app, plugin } = buildPlugin();
     const contentEl = new FakeElement("div");
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
-    contentEl.querySelectorAll(".feuillets-project-row")[1].click();
-    await view.renderPromise;
-    contentEl.querySelectorAll(".feuillets-project-row")[1].click();
+    openCompositionRow(contentEl, "Publication");
     await view.renderPromise;
     assert.equal(contentEl.querySelector("select"), null);
-    assert.equal(contentEl.querySelectorAll(".feuillets-content-empty-state").length, 1);
+    assert.equal(contentEl.querySelectorAll(".feuillets-content-empty-state").length, 3);
     assert.ok(contentEl.querySelector(".feuillets-content-variants-hint")?.hasClass("feuillets-notes-sub"));
     assert.ok(contentEl.textContent.includes("Nouvelle variante…"));
     assert.equal(contentEl.textContent.includes("Sans variante"), false);
@@ -428,7 +412,7 @@ test("ContentVariantModal : vocabulaire des rôles et texte sans rôle sont loca
   setLocale("fr");
 });
 
-test("EditionCompositionContent : sous-page Variantes reste sous Le manuscrit et persiste la sélection", async () => {
+test("EditionCompositionContent : sous-page Publication persiste la sélection de variante et synchronise la liste", async () => {
   const restoreDom = installDom();
   try {
     const { app, plugin } = buildPlugin();
@@ -437,9 +421,7 @@ test("EditionCompositionContent : sous-page Variantes reste sous Le manuscrit et
     const contentEl = new FakeElement("div");
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
-    contentEl.querySelectorAll(".feuillets-project-row")[1].click();
-    await view.renderPromise;
-    contentEl.querySelectorAll(".feuillets-project-row")[1].click();
+    openCompositionRow(contentEl, "Publication");
     await view.renderPromise;
     assert.ok(contentEl.textContent.includes("Facultatif. Le texte sans rôle est toujours inclus."));
     assert.ok(contentEl.textContent.includes("Sans variante"));
@@ -467,7 +449,7 @@ test("EditionCompositionContent : sous-page Variantes reste sous Le manuscrit et
   }
 });
 
-test("EditionCompositionContent : Composition reste la section principale ; sommaire compact, trois entrées principales", async () => {
+test("EditionCompositionContent : Composition affiche directement les trois groupes et les cases d'inclusion sans niveau intermédiaire", async () => {
   const restoreDom = installDom();
   try {
     const { app, plugin } = buildPlugin();
@@ -477,31 +459,23 @@ test("EditionCompositionContent : Composition reste la section principale ; somm
     await view.render();
 
     assert.ok(contentEl.querySelector(".feuillets-composition-body"), "utilise le conteneur de sommaire dédié");
-
-    // Pas d'accordéon ni de détails ouverts
     assert.equal(contentEl.querySelectorAll("details").length, 0);
     assert.equal(contentEl.querySelectorAll("summary").length, 0);
-
-    // Aucun contenu détaillé dans le sommaire principal
     assert.equal(contentEl.querySelector('[aria-label="Inclure la page de titre"]'), null, "pas de contenu Première page");
     assert.equal(contentEl.querySelector('[aria-label="Renuméroter les notes dans le document compilé"]'), null, "pas de contenu Structure");
 
-    // Les cases pour Sommaire/TDM/Tables/etc n'apparaissent plus ici (elles sont
-    // dans les sous-pages Avant/Après). Le sommaire principal affiche uniquement les
-    // trois entrées (pas de checkboxes).
     const checkboxes = contentEl.querySelectorAll("input")
       .filter((node) => (node.getAttribute("aria-label") || "").startsWith("Inclure "));
-    assert.equal(checkboxes.length, 0, "aucune case dans le sommaire principal");
+    assert.equal(checkboxes.length, 5, "Sommaire, Tables, Table des matières, Bibliographie et Annexes accessibles directement");
 
-    // Les trois entrées principales
     const rows = [...contentEl.querySelectorAll(".feuillets-project-row")];
-    assert.equal(rows.length, 3, "trois entrées");
+    assert.equal(rows.length, 5, "cinq entrées de navigation directes");
   } finally {
     restoreDom();
   }
 });
 
-test("EditionCompositionContent : sous-page Première page — CONTENU (FirstPagePanel) + PRÉSENTATION (LayoutEditor), retour hiérarchique", async () => {
+test("EditionCompositionContent : sous-page Première page — CONTENU (FirstPagePanel) + PRÉSENTATION (LayoutEditor), retour direct", async () => {
   const restoreDom = installDom();
   try {
     const { app, plugin } = buildPlugin();
@@ -514,26 +488,15 @@ test("EditionCompositionContent : sous-page Première page — CONTENU (FirstPag
 
     assert.equal(contentEl.querySelector('[aria-label="Inclure la page de titre"]'), null, "absent tant que la sous-page n'est pas ouverte");
 
-    // Cliquer sur "Avant le manuscrit" pour ouvrir la sous-page
-    const beforeRow = [...contentEl.querySelectorAll(".feuillets-project-row")].find((row) => row.textContent.includes("Avant le manuscrit"));
-    beforeRow.click();
-    await view.renderPromise;
-
-    assert.ok(contentEl.querySelector(".feuillets-composition-subpage-title").textContent.includes("Avant le manuscrit"));
-
-    // Maintenant cliquer sur "Première page" dans cette sous-page
     const firstPageRow = [...contentEl.querySelectorAll(".feuillets-project-row")].find((row) => row.textContent.includes("Première page"));
     firstPageRow.click();
     await view.renderPromise;
 
-    // Sous-page "Première page" est ouverte
     assert.equal(contentEl.querySelectorAll(".feuillets-composition-nav-item").length, 0);
     assert.ok(contentEl.querySelector(".feuillets-composition-back"), "bouton de retour");
     assert.ok(contentEl.querySelector(".feuillets-composition-subpage-title").textContent.includes("Première page"));
 
-    // CONTENU (FirstPagePanel réutilisé)
     assert.ok(contentEl.querySelector('[aria-label="Inclure la page de titre"]'), "FirstPagePanel monté");
-    // PRÉSENTATION (LayoutEditor.renderStandaloneFirstPage réutilisé)
     for (const label of ["Masquer en-tête et pied", "Position du numéro"]) {
       assert.ok(contentEl.textContent.includes(label), `${label} présent`);
     }
@@ -541,22 +504,16 @@ test("EditionCompositionContent : sous-page Première page — CONTENU (FirstPag
     assert.equal(leafCalls, 0, "aucune leaf créée");
     assert.equal(changeCalls, 0, "aucun callback par navigation seule");
 
-    // Retour vers "Avant le manuscrit"
     contentEl.querySelector(".feuillets-composition-back").click();
     await view.renderPromise;
     assert.equal(contentEl.querySelector('[aria-label="Inclure la page de titre"]'), null, "Première page démontée");
-    assert.ok(contentEl.querySelector(".feuillets-composition-subpage-title").textContent.includes("Avant le manuscrit"), "de retour à Avant");
-
-    // Retour vers le sommaire
-    contentEl.querySelector(".feuillets-composition-back").click();
-    await view.renderPromise;
-    assert.ok([...contentEl.querySelectorAll(".feuillets-project-row")].some((row) => row.textContent.includes("Avant le manuscrit")), "Avant le manuscrit de retour");
+    assert.ok([...contentEl.querySelectorAll(".feuillets-project-row")].some((row) => row.textContent.includes("Première page")), "retour au sommaire Composition");
   } finally {
     restoreDom();
   }
 });
 
-test("EditionCompositionContent : sous-page Structure — Séparateur/presets + Notes de bas de page, retour hiérarchique", async () => {
+test("EditionCompositionContent : sous-page Structure — Séparateur/presets + Notes de bas de page, retour direct", async () => {
   const restoreDom = installDom();
   try {
     const { app, plugin } = buildPlugin();
@@ -564,14 +521,6 @@ test("EditionCompositionContent : sous-page Structure — Séparateur/presets + 
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
 
-    // Cliquer sur "Le manuscrit" pour ouvrir la sous-page
-    const manuscriptRow = [...contentEl.querySelectorAll(".feuillets-project-row")].find((row) => row.textContent.includes("Le manuscrit"));
-    manuscriptRow.click();
-    await view.renderPromise;
-
-    assert.ok(contentEl.querySelector(".feuillets-composition-subpage-title").textContent.includes("Le manuscrit"));
-
-    // Cliquer sur "Structure du manuscrit" dans cette sous-page
     const structureRow = [...contentEl.querySelectorAll(".feuillets-project-row")].find((row) => row.textContent.includes("Structure du manuscrit"));
     structureRow.click();
     await view.renderPromise;
@@ -580,23 +529,16 @@ test("EditionCompositionContent : sous-page Structure — Séparateur/presets + 
     for (const label of ["Séparateur", "Presets de compilation", "Ajouter un preset"]) {
       assert.ok(contentEl.textContent.includes(label), `${label} présent`);
     }
-    // Notes de bas de page est en bas de Structure
     assert.deepEqual(
       contentEl.querySelectorAll(".feuillets-edition-group-label").map((node) => node.textContent).slice(-1),
       ["Notes de bas de page"]
     );
     assert.ok(contentEl.querySelector('[aria-label="Renuméroter les notes dans le document compilé"]'));
 
-    // Retour vers "Le manuscrit"
     contentEl.querySelector(".feuillets-composition-back").click();
     await view.renderPromise;
     assert.equal(contentEl.querySelector('[aria-label="Renuméroter les notes dans le document compilé"]'), null, "Structure démontée");
-    assert.ok(contentEl.querySelector(".feuillets-composition-subpage-title").textContent.includes("Le manuscrit"));
-
-    // Retour vers le sommaire
-    contentEl.querySelector(".feuillets-composition-back").click();
-    await view.renderPromise;
-    assert.ok([...contentEl.querySelectorAll(".feuillets-project-row")].some((row) => row.textContent.includes("Le manuscrit")), "Le manuscrit de retour");
+    assert.ok([...contentEl.querySelectorAll(".feuillets-project-row")].some((row) => row.textContent.includes("Structure du manuscrit")), "retour au sommaire Composition");
   } finally {
     restoreDom();
   }
@@ -619,12 +561,6 @@ test("EditionCompositionContent : un changement de réglage Structure appelle re
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
 
-    // Naviguer vers "Le manuscrit"
-    const manuscriptRow = [...contentEl.querySelectorAll(".feuillets-project-row")].find((row) => row.textContent.includes("Le manuscrit"));
-    manuscriptRow.click();
-    await view.renderPromise;
-
-    // Puis naviguer vers "Structure du manuscrit"
     const structureRow = [...contentEl.querySelectorAll(".feuillets-project-row")].find((row) => row.textContent.includes("Structure du manuscrit"));
     structureRow.click();
     await view.renderPromise;
@@ -699,7 +635,7 @@ function openCompositionRow(container, label) {
   row.click();
 }
 
-test("MICRO composition §27.1+2 — avant : le Retour tient sa propre ligne, le titre vient EN DESSOUS", async () => {
+test("MICRO composition §27.1+2 — sous-page : le Retour tient sa propre ligne, le titre vient EN DESSOUS", async () => {
   const restoreDom = installDom();
   try {
     const { app, plugin } = buildPlugin();
@@ -707,18 +643,19 @@ test("MICRO composition §27.1+2 — avant : le Retour tient sa propre ligne, le
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
 
-    openCompositionRow(contentEl, "Avant le manuscrit");
+    openCompositionRow(contentEl, "Publication");
     await view.renderPromise;
 
     const header = contentEl.querySelector(".feuillets-composition-subpage-header");
     assert.ok(header, "en-tête de sous-page rendu");
     const children = [...header.children];
-    assert.equal(children.length, 2, "Retour + titre, deux frères");
-    assert.ok(children[0].classes.has("feuillets-composition-back"), "le Retour est le premier frère");
+    assert.equal(children.length, 2, "barre Retour + titre, deux frères");
+    assert.ok(children[0].classes.has("feuillets-notes-back-bar"), "la barre Retour est le premier frère");
+    assert.ok(children[0].querySelector(".feuillets-composition-back"), "bouton Retour dans la barre");
     assert.ok(children[1].classes.has("feuillets-composition-subpage-title"), "le titre est le SECOND frère");
     assert.ok(children[0].textContent.includes("Composition"), "le Retour pointe vers Composition (parent immédiat)");
-    assert.ok(children[1].textContent.includes("Avant le manuscrit"), "le titre est Avant le manuscrit");
-    assert.ok(!children[0].textContent.includes("Avant le manuscrit"), "jamais retour + titre sur la même ligne");
+    assert.ok(children[1].textContent.includes("Publication"), "le titre est Publication");
+    assert.ok(!children[0].textContent.includes("Publication"), "jamais retour + titre sur la même ligne");
   } finally {
     restoreDom();
   }
@@ -732,15 +669,13 @@ test("MICRO composition §27.3 — avant : Première page + status + chevron sur
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
 
-    openCompositionRow(contentEl, "Avant le manuscrit");
-    await view.renderPromise;
-
     const firstPageRow = compositionRows(contentEl).find((r) => r.textContent.includes("Première page"));
     assert.ok(firstPageRow, "ligne Première page présente");
     assert.ok(firstPageRow.querySelector(".feuillets-project-row-label"), "label Première page dans la row");
     const count = firstPageRow.querySelector(".feuillets-edition-count");
     assert.ok(count && count.textContent.trim() !== "", "status (Incluse/Exclue) sur la MÊME row");
-    assert.ok(firstPageRow.querySelector(".clickable-icon"), "chevron sur la MÊME row");
+    assert.ok(firstPageRow.querySelector(".feuillets-edition-row-chevron"), "chevron sur la MÊME row sans bouton imbriqué");
+    assert.equal(firstPageRow.querySelector("button"), null, "aucun bouton imbriqué dans role=button");
   } finally {
     restoreDom();
   }
@@ -753,9 +688,6 @@ test("MICRO composition §27.4+5 — avant : Sommaire et Tables ont leur checkbo
     const contentEl = new FakeElement("div");
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
-
-    openCompositionRow(contentEl, "Avant le manuscrit");
-    await view.renderPromise;
 
     const sommaireRow = [...contentEl.querySelectorAll(".feuillets-edition-row")].find((r) => r.textContent.includes("Sommaire"));
     assert.ok(sommaireRow, "ligne Sommaire présente");
@@ -779,15 +711,12 @@ test("MICRO composition §27.6 — le manuscrit : Contenu + décompte + chevron 
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
 
-    openCompositionRow(contentEl, "Le manuscrit");
-    await view.renderPromise;
-
     const contentRow = compositionRows(contentEl).find((r) => r.textContent.includes("Contenu du manuscrit"));
     assert.ok(contentRow, "ligne Contenu du manuscrit présente");
     assert.ok(contentRow.querySelector(".feuillets-project-row-label"), "label Contenu du manuscrit");
     const count = contentRow.querySelector(".feuillets-edition-count");
-    assert.ok(count && /^\d+\/\d+$/.test(count.textContent.trim()), "décompte 101/101 sur la MÊME row");
-    assert.ok(contentRow.querySelector(".clickable-icon"), "chevron sur la MÊME row");
+    assert.ok(count && /^\d+\/\d+$/.test(count.textContent.trim()), "décompte sur la MÊME row");
+    assert.ok(contentRow.querySelector(".feuillets-edition-row-chevron"), "chevron sur la MÊME row sans bouton imbriqué");
   } finally {
     restoreDom();
   }
@@ -800,9 +729,6 @@ test("MICRO composition §27.7 — après : Table des matières + contrôle sur 
     const contentEl = new FakeElement("div");
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
-
-    openCompositionRow(contentEl, "Après le manuscrit");
-    await view.renderPromise;
 
     const tdmRow = [...contentEl.querySelectorAll(".feuillets-edition-row")].find((r) => r.textContent.includes("Table des matières"));
     assert.ok(tdmRow, "ligne Table des matières présente");
@@ -821,13 +747,13 @@ test("MICRO composition §27.8 — aucun titre de page n'est placé dans la back
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
 
-    openCompositionRow(contentEl, "Avant le manuscrit");
+    openCompositionRow(contentEl, "Première page");
     await view.renderPromise;
 
     const back = contentEl.querySelector(".feuillets-composition-back");
     assert.ok(back, "bouton Retour présent");
     assert.equal(back.querySelector(".feuillets-composition-subpage-title"), null, "le titre ne vit JAMAIS dans le bouton Retour");
-    assert.equal(back.textContent.includes("Avant le manuscrit"), false, "le nom de la page courante n'est pas dans le Retour");
+    assert.equal(back.textContent.includes("Première page"), false, "le nom de la page courante n'est pas dans le Retour");
   } finally {
     restoreDom();
   }
@@ -841,13 +767,9 @@ test("MICRO composition §27.9 — en sous-page, « Retour à Édition » est ab
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
 
-    openCompositionRow(contentEl, "Avant le manuscrit");
-    await view.renderPromise;
-    assert.equal(contentEl.textContent.includes("Retour à Édition"), false, "aucun Retour global en sous-page");
-
     openCompositionRow(contentEl, "Première page");
     await view.renderPromise;
-    assert.equal(contentEl.textContent.includes("Retour à Édition"), false, "aucun Retour global en sous-page profonde");
+    assert.equal(contentEl.textContent.includes("Retour à Édition"), false, "aucun Retour global en sous-page");
     assert.ok(contentEl.querySelector(".feuillets-composition-subpage-title").textContent.includes("Première page"), "seul le titre local reste");
   } finally {
     restoreDom();
@@ -878,9 +800,9 @@ test("racine : EditionCompositionContent.notifie true sur le sommaire, false au 
     await view.render();
     assert.deepEqual(seen, [true], "sommaire = racine");
 
-    openCompositionRow(contentEl, "Le manuscrit");
+    openCompositionRow(contentEl, "Structure du manuscrit");
     await view.renderPromise;
-    assert.deepEqual(seen, [true, false], "Le manuscrit → hors racine");
+    assert.deepEqual(seen, [true, false], "Structure → hors racine");
 
     const back = contentEl.querySelector(".feuillets-composition-back");
     back.click();
@@ -899,8 +821,6 @@ test("Structure : libellés raccourcis (Rôle du premier niveau, Numérotation c
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
 
-    openCompositionRow(contentEl, "Le manuscrit");
-    await view.renderPromise;
     openCompositionRow(contentEl, "Structure du manuscrit");
     await view.renderPromise;
 
@@ -926,8 +846,6 @@ test("Structure : aucune ligne ne porte la classe compacte du LayoutEditor (100 
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
 
-    openCompositionRow(contentEl, "Le manuscrit");
-    await view.renderPromise;
     openCompositionRow(contentEl, "Structure du manuscrit");
     await view.renderPromise;
 
@@ -965,8 +883,6 @@ test("LOT 5B — Structure : NEFES affiche ses propres valeurs, jamais celles de
     const contentEl = new FakeElement("div");
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
-    openCompositionRow(contentEl, "Le manuscrit");
-    await view.renderPromise;
     openCompositionRow(contentEl, "Structure du manuscrit");
     await view.renderPromise;
 
@@ -1007,8 +923,6 @@ test("LOT 5B — « Utiliser les réglages du projet » n'apparaît que pour un 
     );
 
     // Matérialise une composition locale pour NEFES via la sous-page Structure.
-    openCompositionRow(contentEl, "Le manuscrit");
-    await view.renderPromise;
     openCompositionRow(contentEl, "Structure du manuscrit");
     await view.renderPromise;
     const separatorInput = [...contentEl.querySelectorAll("input")].find((i) => i.getAttribute("aria-label") === "Séparateur");
@@ -1017,8 +931,6 @@ test("LOT 5B — « Utiliser les réglages du projet » n'apparaît que pour un 
     await Promise.resolve(); await Promise.resolve();
 
     // Retour au sommaire de Composition.
-    contentEl.querySelector(".feuillets-composition-back").click();
-    await view.renderPromise;
     contentEl.querySelector(".feuillets-composition-back").click();
     await view.renderPromise;
 
@@ -1054,8 +966,6 @@ test("LOT 5B — Appliquer un preset sur NEFES copie sa composition locale sans 
     const contentEl = new FakeElement("div");
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
-    openCompositionRow(contentEl, "Le manuscrit");
-    await view.renderPromise;
     openCompositionRow(contentEl, "Structure du manuscrit");
     await view.renderPromise;
 
@@ -1090,8 +1000,6 @@ test("LOT 5B — Appliquer un preset sur WARPI garde le comportement historique 
     const contentEl = new FakeElement("div");
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
-    openCompositionRow(contentEl, "Le manuscrit");
-    await view.renderPromise;
     openCompositionRow(contentEl, "Structure du manuscrit");
     await view.renderPromise;
 
@@ -1164,8 +1072,6 @@ test("RECTIFICATION UI LOT 5B — 3. première modification dans NEFES : passe i
     const contentEl = new FakeElement("div");
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
-    openCompositionRow(contentEl, "Le manuscrit");
-    await view.renderPromise;
     openCompositionRow(contentEl, "Structure du manuscrit");
     await view.renderPromise;
 
@@ -1195,8 +1101,6 @@ test("RECTIFICATION UI LOT 5B — 4. clic sur « Utiliser les réglages du proje
     const contentEl = new FakeElement("div");
     const view = new EditionCompositionContent(app, plugin, contentEl);
     await view.render();
-    openCompositionRow(contentEl, "Le manuscrit");
-    await view.renderPromise;
     openCompositionRow(contentEl, "Structure du manuscrit");
     await view.renderPromise;
     const separatorInput = [...contentEl.querySelectorAll("input")].find((i) => i.getAttribute("aria-label") === "Séparateur");
@@ -1227,21 +1131,60 @@ test("RECTIFICATION UI LOT 5B — 5. le bloc de contexte reste présent et uniqu
     await view.render();
     assert.equal(contextBlocks(contentEl).length, 1, "sommaire");
 
-    openCompositionRow(contentEl, "Avant le manuscrit");
+    openCompositionRow(contentEl, "Première page");
     await view.renderPromise;
-    assert.equal(contextBlocks(contentEl).length, 1, "Avant le manuscrit");
+    assert.equal(contextBlocks(contentEl).length, 1, "Première page");
     assert.ok(contextBlocks(contentEl)[0].textContent.includes("Ouvrage : NEFES"));
 
     contentEl.querySelector(".feuillets-composition-back").click();
     await view.renderPromise;
-    openCompositionRow(contentEl, "Le manuscrit");
+    openCompositionRow(contentEl, "Publication");
     await view.renderPromise;
-    assert.equal(contextBlocks(contentEl).length, 1, "Le manuscrit");
+    assert.equal(contextBlocks(contentEl).length, 1, "Publication");
 
+    contentEl.querySelector(".feuillets-composition-back").click();
+    await view.renderPromise;
     openCompositionRow(contentEl, "Structure du manuscrit");
     await view.renderPromise;
     assert.equal(contextBlocks(contentEl).length, 1, "Structure du manuscrit");
     assert.ok(contextBlocks(contentEl)[0].textContent.includes("Ouvrage : NEFES"));
+  } finally {
+    restoreDom();
+  }
+});
+
+test("EditionCompositionContent : sous-page Publication synchronise le sélecteur Contenu produit avec les cartes Extractions et Collections", async () => {
+  const restoreDom = installDom();
+  try {
+    const { app, plugin } = buildPlugin();
+    const extraction = await createContentExtraction(app, plugin.settings, "Questions", ["questions"]);
+    const collection = await createContentCollection(app, plugin.settings, "Définitions", ["definition"]);
+    const contentEl = new FakeElement("div");
+    const view = new EditionCompositionContent(app, plugin, contentEl, { initialSection: "publication" });
+    await view.render();
+
+    const derivationSelect = contentEl.querySelectorAll("select")
+      .find((el) => el.getAttribute("aria-label") === t("contentDerivation.select"));
+    assert.ok(derivationSelect, "sélecteur Contenu produit présent");
+    assert.equal(derivationSelect.value, "full");
+
+    derivationSelect.value = `extraction:${extraction.id}`;
+    derivationSelect.dispatch("change", { target: derivationSelect });
+    await view.renderPromise;
+    assert.deepEqual(currentExportDerivation(plugin, plugin.getProjectFolder().path), { kind: "extraction", id: extraction.id });
+    const extRow = contentEl.querySelector(`[data-content-derivation-id="extraction:${extraction.id}"]`);
+    const colRow = contentEl.querySelector(`[data-content-derivation-id="collection:${collection.id}"]`);
+    assert.ok(extRow?.hasClass("feuillets-content-item-selected"), "extraction active marquée");
+    assert.ok(extRow?.textContent.includes(t("contentVariants.selected")), "badge Sélectionnée visible sur l'extraction");
+    assert.ok(colRow && !colRow.hasClass("feuillets-content-item-selected"), "collection inactive");
+
+    derivationSelect.value = `collection:${collection.id}`;
+    derivationSelect.dispatch("change", { target: derivationSelect });
+    await view.renderPromise;
+    assert.deepEqual(currentExportDerivation(plugin, plugin.getProjectFolder().path), { kind: "collection", id: collection.id });
+    assert.ok(colRow?.hasClass("feuillets-content-item-selected"), "collection active marquée");
+    assert.ok(colRow?.textContent.includes(t("contentVariants.selected")), "badge Sélectionnée visible sur la collection");
+    assert.ok(!extRow?.hasClass("feuillets-content-item-selected"), "extraction précédente désactivée");
   } finally {
     restoreDom();
   }

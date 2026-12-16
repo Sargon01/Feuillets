@@ -248,7 +248,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       f.third = await f.app.vault.create(`${f.root.path}/Front/Third.md`, ":::titre: Third title\nUser content\n");
       f.frontmatter.set(f.second.path, { type: "titre", compile: false });
       f.frontmatter.set(f.third.path, { type: "titre", compile: false, note: "Keep this property" });
-      await f.navigate("compositionSummary.beforeManuscript");
       await f.navigate("preview.export.firstPage");
       f.panel = f.workspaceContent.compositionContent.firstPagePanel;
       f.picker = f.container.querySelector(`[aria-label="${f.api.t("preview.export.usedFrontFile")}"]`);
@@ -285,7 +284,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
         await f.navigate("modal.layout.categoryPage");
         f.editor.select("firstPage");
       } else {
-        await f.navigate("compositionSummary.beforeManuscript");
         await f.navigate("preview.export.firstPage");
         f.editor = f.workspaceContent.compositionContent.layoutEditor;
       }
@@ -369,7 +367,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
           f.api.EditionWorkspaceContent.prototype.render = render;
         }
       }
-      await f.navigate("compositionSummary.theManuscript");
       await f.navigate("compositionSummary.structureRow");
       f.content = f.workspaceContent.compositionContent;
       const labels = {
@@ -512,7 +509,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     const page = await open(context);
     await page.evaluate(async () => {
       const f = window.fixture;
-      await f.navigate("compositionSummary.theManuscript");
       await f.navigate("compositionSummary.structureRow");
       f.state = f.remember(f.container.querySelector('input[type="text"]'), "Unfinished prefix");
       f.emit("vault", "modify", f.externalFile);
@@ -529,7 +525,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     const page = await open(context);
     await page.evaluate(async () => {
       const f = window.fixture;
-      await f.navigate("compositionSummary.beforeManuscript");
       await f.navigate("preview.export.firstPage");
       const inputs = [...f.container.querySelectorAll('input[type="text"]')];
       f.fields = inputs;
@@ -561,8 +556,7 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     await page.evaluate(async () => {
       const f = window.fixture;
       await f.navigate("modal.layout.categoryPage");
-      await f.navigate("modal.layout.marginsGroup");
-      f.state = f.remember(f.container.querySelector("input"), "23");
+      f.state = f.remember(f.setting("modal.layout.marginTop").querySelector("input"), "23");
       f.state.input.dispatchEvent(new Event("input"));
       await f.settle();
     });
@@ -621,7 +615,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       f.plugin.activeExportScope = { type: "project", projectRoot: f.otherRoot.path };
       f.plugin.settings.renamePrefix = "New project prefix";
       await f.sidebar.refreshData();
-      await f.navigate("compositionSummary.theManuscript");
       await f.navigate("compositionSummary.structureRow");
       const input = f.container.querySelector('input[type="text"]');
       release();
@@ -643,7 +636,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     const page = await open(context);
     await page.evaluate(async () => {
       const f = window.fixture;
-      await f.navigate("compositionSummary.theManuscript");
       await f.navigate("compositionSummary.structureRow");
       f.state = f.remember(f.container.querySelector('input[type="text"]'), "Still typing");
       f.listenerCount = [...f.listeners.vault.values(), ...f.listeners.workspace.values()].reduce((sum, callbacks) => sum + callbacks.length, 0);
@@ -670,13 +662,11 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     const page = await open(context);
     const result = await page.evaluate(async () => {
       const f = window.fixture;
-      await f.navigate("compositionSummary.beforeManuscript");
       await f.navigate("preview.export.firstPage");
       const oldField = f.container.querySelector('input[type="text"]');
       await f.app.vault.modify(f.titleFile, ":::titre: Externally updated title\n:::auteur: New author\n");
       f.plugin.renderAllViews(true);
       await f.settle();
-      await f.navigate("compositionSummary.beforeManuscript");
       await f.navigate("preview.export.firstPage");
       const fresh = f.container.querySelector('input[type="text"]').value === "Externally updated title" && !oldField.isConnected;
       f.sidebar.activeTab = "notes";
@@ -684,7 +674,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       await f.sidebar.render();
       await f.app.vault.modify(f.titleFile, ":::titre: Title after reactivation\n");
       await f.sidebar.openEditionPage("composition");
-      await f.navigate("compositionSummary.beforeManuscript");
       await f.navigate("preview.export.firstPage");
       const reactivated = f.container.querySelector('input[type="text"]').value === "Title after reactivation";
       const editorialHost = document.createElement("div");
@@ -707,7 +696,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     const page = await open(context, "composition", true);
     const result = await page.evaluate(async () => {
       const f = window.fixture;
-      await f.navigate("compositionSummary.theManuscript");
       await f.navigate("compositionSummary.structureRow");
       const oldField = f.container.querySelector('input[type="text"]');
       const before = oldField.value;
@@ -720,7 +708,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
         f.workspaceContent.onLayoutSummaryPageChange("page");
       });
       await f.previewView.setCompileScope(f.api.createProjectScope(f.secondOuvrage.path));
-      await f.navigate("compositionSummary.theManuscript");
       await f.navigate("compositionSummary.structureRow");
       const field = f.container.querySelector('input[type="text"]');
       release();
@@ -760,7 +747,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     const page = await open(context, "composition", true);
     const result = await page.evaluate(async () => {
       const f = window.fixture;
-      await f.navigate("compositionSummary.theManuscript");
       await f.navigate("compositionSummary.structureRow");
       const state = f.remember(f.container.querySelector('input[type="text"]'), "Unfinished ouvrage prefix");
       const renders = f.calls.sidebar;
@@ -810,7 +796,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     await page.evaluate(async () => {
       const f = window.fixture;
       await f.navigate("modal.layout.categoryPage");
-      await f.navigate("modal.layout.marginsGroup");
       f.columns = f.setting("modal.layout.columns").querySelector("input");
       f.margin = f.setting("modal.layout.marginTop").querySelector("input");
       f.columns.setAttribute("data-test-columns", "");
@@ -847,14 +832,8 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     const result = await page.evaluate(async () => {
       const f = window.fixture;
       await f.navigate("modal.layout.categoryPage");
-      await f.navigate("modal.layout.header");
       const states = [];
       for (const domain of ["header", "footer"]) {
-        if (domain === "footer") {
-          f.container.querySelector(".feuillets-layout-summary-back button").click();
-          await f.settle();
-          await f.navigate("modal.layout.footer");
-        }
         const key = domain === "header" ? "modal.layout.enableHeader" : "modal.layout.enableFooter";
         const toggle = f.setting(key).querySelector(".checkbox-container");
         toggle.tabIndex = 0;
@@ -889,7 +868,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       const f = window.fixture;
       const second = await f.app.vault.create(`${f.root.path}/Front/Second title.md`, ":::titre: Second title\n:::sous-titre: Second subtitle\n:::auteur: Second author\n");
       f.frontmatter.set(second.path, { type: "titre", compile: false });
-      await f.navigate("compositionSummary.beforeManuscript");
       await f.navigate("preview.export.firstPage");
       const fields = [...f.container.querySelectorAll('input[type="text"]')];
       const title = fields[0];
@@ -959,7 +937,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
         const file = await f.app.vault.create(`${f.root.path}/Front/Page ${i}.md`, "Front content");
         f.frontmatter.set(file.path, { type: "preface", compile: true });
       }
-      await f.navigate("compositionSummary.beforeManuscript");
       await f.navigate("frontMatter.sectionTitle");
       f.frontBody = f.container.querySelector(".feuillets-composition-body");
       f.rows = [...f.frontBody.querySelectorAll(".feuillets-edition-row")];
@@ -986,7 +963,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     const page = await open(context);
     const result = await page.evaluate(async () => {
       const f = window.fixture;
-      await f.navigate("compositionSummary.theManuscript");
       await f.navigate("compositionSummary.structureRow");
       const prefix = f.container.querySelector('input[type="text"]');
       const add = f.container.querySelector(".feuillets-edition-preset-add-row button");
@@ -1056,7 +1032,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     const page = await open(context);
     const result = await page.evaluate(async () => {
       const f = window.fixture;
-      await f.navigate("compositionSummary.beforeManuscript");
       await f.navigate("preview.export.firstPage");
       const picker = f.setting("modal.layout.element").querySelector("select");
       picker.focus();
@@ -1073,7 +1048,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       const aligned = align.isConnected && document.activeElement === align && align.hasClass("is-active") && input.isConnected && picker.isConnected;
       await f.sidebar.openEditionPage("layout");
       await f.navigate("modal.layout.categoryText");
-      await f.navigate("modal.layout.currentText");
       const font = f.setting("modal.layout.font").querySelector("input");
       const reset = f.setting("modal.layout.textColor").querySelector(".extra-setting-button");
       reset.tabIndex = 0;
@@ -1082,10 +1056,8 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       await f.settle();
       const resetStable = reset.isConnected && document.activeElement === reset && font.isConnected;
       await f.sidebar.openEditionPage("layout");
-      for (let i = 0; i < 2; i++) {
-        f.container.querySelector(".feuillets-layout-summary-back button").click();
-        await f.settle();
-      }
+      f.container.querySelector(".feuillets-layout-summary-back button").click();
+      await f.settle();
       await f.navigate("layoutWorkspace.slides");
       const projectTheme = f.setting("layoutWorkspace.projectTheme").querySelector("select");
       const defaultTheme = f.setting("layoutWorkspace.defaultTheme").querySelector("select");
@@ -1124,7 +1096,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     const page = await open(context);
     const result = await page.evaluate(async () => {
       const f = window.fixture;
-      await f.navigate("compositionSummary.afterManuscript");
       const include = f.container.querySelector(`[aria-label="${f.api.t("annexes.include")}"]`);
       const create = f.container.querySelector(`[aria-label="${f.api.t("annexes.createFolder")}"]`);
       create.focus();

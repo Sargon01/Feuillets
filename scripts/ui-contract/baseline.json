@@ -231,8 +231,6 @@
     "src/views/preview-view.ts :: PreviewView.renderBreadcrumb :: ›": 2
   },
   "ts-duplicate-tooltip": {
-    "src/ui/export-panel.ts :: ExportPanel.iconBtn :: clickable-icon": 1,
-    "src/ui/export-panel.ts :: ExportPanel.quickMenuButton :: clickable-icon": 1,
     "src/views/board-view.ts :: BoardView.renderCheminDeFer :: feuillets-arcs-col": 2,
     "src/views/preview-view.ts :: PreviewView.chipBtn :: feuillets-preview-chip": 1,
     "src/views/preview-view.ts :: PreviewView.iconBtn :: clickable-icon": 1
@@ -280,8 +278,6 @@
     "src/ui/carnets-content.ts :: CarnetsContent.iconButton :: clickable-icon": 1,
     "src/ui/document-date-editor.ts :: createDocumentDateEditor :: clickable-icon feuillets-document-date-trigger": 1,
     "src/ui/document-date-editor.ts :: createDocumentDateEditor.openPopover :: clickable-icon feuillets-document-date-time-clear": 1,
-    "src/ui/edition-composition-content.ts :: EditionCompositionContent.renderPresets :: clickable-icon": 1,
-    "src/ui/edition-composition-content.ts :: EditionCompositionContent.renderSummaryRow :: clickable-icon": 1,
     "src/ui/entity-modals.ts :: ManageSavedFiltersModal.render :: clickable-icon feuillets-cell-icon": 1,
     "src/ui/project-modals.ts :: ManageProjectsModal.iconBtn :: clickable-icon": 1,
     "src/ui/project-modals.ts :: ManageProjectsModal.renderProjectRow :: clickable-icon feuillets-cell-icon": 4,
@@ -297,8 +293,7 @@
     "src/views/feuillets-view.ts :: FeuilletsView.renderResearchSection.renderChildren :: clickable-icon feuillets-binder-research-actions feuillets-cell-icon": 1,
     "src/views/feuillets-view.ts :: FeuilletsView.renderSplitBody :: clickable-icon feuillets-cell-icon": 3,
     "src/views/feuillets-view.ts :: FeuilletsView.renderSplitBody.renderVaultFolder :: clickable-icon feuillets-cell-icon": 1,
-    "src/views/notes-view.ts :: NotesView.renderNotesAndAnnotationsPanel :: clickable-icon feuillets-work-note-add": 1,
-    "src/views/sidebar-feuillets-view.ts :: SidebarFeuilletsView.renderEditionActionsBar :: clickable-icon": 1
+    "src/views/notes-view.ts :: NotesView.renderNotesAndAnnotationsPanel :: clickable-icon feuillets-work-note-add": 1
   },
   "ts-icon-button-type": {
     "src/carnet/canvas/appearance-toolbar.ts :: attachAppearanceToolbar.open.option :: clickable-icon feuillets-appearance-option": 1,
@@ -310,14 +305,9 @@
     "src/ui/annexes-panel.ts :: AnnexesPanel.render :: clickable-icon": 1,
     "src/ui/carnet-default-styles.ts :: CarnetDefaultStylesContent.colors :: clickable-icon feuillets-carnets-color-reset feuillets-carnets-swatch": 1,
     "src/ui/carnets-content.ts :: CarnetsContent.iconButton :: clickable-icon": 1,
-    "src/ui/edition-composition-content.ts :: EditionCompositionContent.renderPresets :: clickable-icon": 1,
-    "src/ui/edition-composition-content.ts :: EditionCompositionContent.renderSummaryRow :: clickable-icon": 1,
     "src/ui/edition-docs-content.ts :: EditionDocsContent.iconBtn :: clickable-icon": 1,
-    "src/ui/edition-workspace-content.ts :: EditionWorkspaceContent.renderLayoutMode :: clickable-icon": 1,
     "src/ui/editorial-packet-modal.ts :: EditorialPacketModal.render :: clickable-icon": 1,
     "src/ui/entity-modals.ts :: ManageSavedFiltersModal.render :: clickable-icon feuillets-cell-icon": 1,
-    "src/ui/export-panel.ts :: ExportPanel.iconBtn :: clickable-icon": 1,
-    "src/ui/export-panel.ts :: ExportPanel.quickMenuButton :: clickable-icon": 1,
     "src/ui/first-page-panel.ts :: FirstPagePanel.iconButton :: clickable-icon": 1,
     "src/ui/front-matter-panel.ts :: FrontMatterPanel.iconButton :: clickable-icon": 1,
     "src/ui/project-modals.ts :: ManageProjectsModal.iconBtn :: clickable-icon": 1,
@@ -337,8 +327,7 @@
     "src/views/feuillets-view.ts :: FeuilletsView.renderSplitBody :: clickable-icon feuillets-cell-icon": 3,
     "src/views/feuillets-view.ts :: FeuilletsView.renderSplitBody.renderVaultFolder :: clickable-icon feuillets-cell-icon": 1,
     "src/views/notes-view.ts :: NotesView.renderNotesAndAnnotationsPanel :: clickable-icon feuillets-work-note-add": 1,
-    "src/views/preview-view.ts :: PreviewView.iconBtn :: clickable-icon": 1,
-    "src/views/sidebar-feuillets-view.ts :: SidebarFeuilletsView.renderEditionActionsBar :: clickable-icon": 1
+    "src/views/preview-view.ts :: PreviewView.iconBtn :: clickable-icon": 1
   },
   "ts-modal-cleanup": {
     "src/scenes-editor.ts :: module :: MergeModal": 1,
@@ -391,7 +380,6 @@
     "src/views/notes-view.ts :: NotesView.renderLimitedSection :: margin-top: 6px": 1,
     "src/views/notes-view.ts :: NotesView.renderPropertiesRow :: margin-left: auto": 1,
     "src/views/notes-view.ts :: NotesView.renderWorkingNotesRow :: margin-left: auto": 1,
-    "src/views/sidebar-feuillets-view.ts :: SidebarFeuilletsView.renderEditionNavRow :: margin-left: auto": 1,
     "src/views/sidebar-feuillets-view.ts :: SidebarFeuilletsView.renderHomeRow :: margin-left: auto": 1
   },
   "ts-unguarded-submenu": {

@@ -32,6 +32,8 @@ type DerivationData = {
   collections: ContentCollection[];
   extractionsCorrupted: boolean;
   collectionsCorrupted: boolean;
+  extractionUnavailable: boolean;
+  collectionUnavailable: boolean;
   selection: ContentDerivationSelection;
 };
 
@@ -51,6 +53,7 @@ type DerivationDropdown = {
 export type CentralPreviewView = {
   compileScope: CompileScope | null;
   setCompileScope(scope: CompileScope): Promise<void>;
+  refreshPreview?(): Promise<void>;
 };
 
 /** Sous-ensemble de PreviewViewPlugin réellement utilisé par le panneau
@@ -287,6 +290,34 @@ export class ExportPanel {
     });
   }
 
+  private resolveEditorialRoot(): TFolder | null {
+    const scope = this.resolveScope();
+    if (scope?.projectRoot) {
+      const folder = this.app.vault.getAbstractFileByPath(scope.projectRoot);
+      if (folder instanceof TFolder) return folder;
+    }
+    return this.plugin.getProjectFolder();
+  }
+
+  private async applyDerivationSelection(selection: ContentDerivationSelection, button?: HTMLButtonElement): Promise<void> {
+    const editorialRoot = this.resolveEditorialRoot();
+    rememberExportDerivation(this.plugin, selection, editorialRoot?.path);
+    if (button) await this.updateQuickContentButton(button);
+    const preview = this.centralPreview();
+    if (preview?.refreshPreview) {
+      await preview.refreshPreview();
+    } else {
+      await this.callbacks.onPresentationChanged?.();
+    }
+    await this.callbacks.onScopeChanged?.();
+  }
+
+  private isNonDefaultScope(scope: CompileScope | null): boolean {
+    if (!scope) return false;
+    if (scope.type !== "project") return true;
+    return this.isOuvragePath(scope.projectRoot);
+  }
+
   /** Compact Edition controls share Preview's scope and export workflow.
    * File naming belongs to the save dialog; typography remains in page layout. */
   renderQuickBar(bar: HTMLElement): void {
@@ -294,7 +325,9 @@ export class ExportPanel {
     bar.addClass("feuillets-edition-quickexport");
 
     if (!this.callbacks.fixedScope) {
-      const scopeButton = this.quickMenuButton(bar, "scope", "layers", this.quickScopeTooltip(this.resolveScope()));
+      const scope = this.resolveScope();
+      const scopeButton = this.quickMenuButton(bar, "scope", "layers", this.quickScopeTooltip(scope));
+      scopeButton.toggleClass("feuillets-mode-active", this.isNonDefaultScope(scope));
       scopeButton.addEventListener("click", (event) => this.showQuickScopeMenu(event, scopeButton));
       const contentButton = this.quickMenuButton(bar, "content", "file-text", t("contentDerivation.fullTooltip"));
       contentButton.addEventListener("click", (event) => void this.showQuickContentMenu(event, contentButton));
@@ -304,6 +337,7 @@ export class ExportPanel {
     formatButton.addEventListener("click", (event) => this.showQuickFormatMenu(event, formatButton));
 
     const launch = bar.createEl("button", {
+      type: "button",
       cls: "mod-cta feuillets-edition-quickexport-cta",
       text: t("project.compilation.exportBtn"),
     });
@@ -312,10 +346,9 @@ export class ExportPanel {
   }
 
   private quickMenuButton(parent: HTMLElement, kind: string, icon: string, tooltip: string): HTMLButtonElement {
-    const button = parent.createEl("button", { cls: `clickable-icon feuillets-edition-quickexport-${kind}` });
+    const button = parent.createEl("button", { type: "button", cls: `clickable-icon feuillets-edition-quickexport-${kind}` });
     setIcon(button, icon);
     setTooltip(button, tooltip);
-    button.setAttribute("title", tooltip);
     button.setAttribute("aria-label", tooltip);
     return button;
   }
@@ -470,19 +503,20 @@ export class ExportPanel {
   }
 
   private updateQuickScopeButton(button: HTMLButtonElement): void {
-    const tooltip = this.quickScopeTooltip(this.resolveScope());
+    const scope = this.resolveScope();
+    const tooltip = this.quickScopeTooltip(scope);
     setTooltip(button, tooltip);
-    button.setAttribute("title", tooltip);
     button.setAttribute("aria-label", tooltip);
+    button.toggleClass("feuillets-mode-active", this.isNonDefaultScope(scope));
   }
 
   private async updateQuickContentButton(button: HTMLButtonElement): Promise<void> {
     const derivationData = await this.loadDerivationData();
     const title = this.quickContentTooltip(derivationData);
     setTooltip(button, title);
-    button.setAttribute("title", title);
     button.setAttribute("aria-label", title);
     setIcon(button, derivationData.selection.kind === "collection" ? "layers" : "file-text");
+    button.toggleClass("feuillets-mode-active", derivationData.selection.kind !== "full");
   }
 
   private quickContentTooltip(data: DerivationData): string {
@@ -490,7 +524,9 @@ export class ExportPanel {
     const selection = data.selection;
     const items = selection.kind === "extraction" ? data.extractions : data.collections;
     const item = items.find((candidate) => candidate.id === selection.id);
-    if (!item && (selection.kind === "extraction" ? data.extractionsCorrupted : data.collectionsCorrupted)) {
+    if (!item && (selection.kind === "extraction"
+      ? (data.extractionsCorrupted || data.extractionUnavailable)
+      : (data.collectionsCorrupted || data.collectionUnavailable))) {
       return selection.kind === "extraction" ? t("contentDerivation.unavailableExtraction") : t("contentDerivation.unavailableCollection");
     }
     return this.derivationLabel(selection, data);
@@ -502,32 +538,31 @@ export class ExportPanel {
     const selectedCollectionId = data.selection.kind === "collection" ? data.selection.id : null;
     const menu = new Menu();
     menu.addItem((item) => item.setTitle(t("contentDerivation.fullDocument")).setChecked(data.selection.kind === "full").onClick(() => {
-      rememberExportDerivation(this.plugin, { kind: "full" });
-      void this.updateQuickContentButton(button);
+      void this.applyDerivationSelection({ kind: "full" }, button);
     }));
-    if (data.extractions.length > 0 || data.extractionsCorrupted) {
+    const showExtractionUnavailable = data.selection.kind === "extraction" && (data.extractionsCorrupted || data.extractionUnavailable);
+    if (data.extractions.length > 0 || data.extractionsCorrupted || showExtractionUnavailable) {
       menu.addSeparator();
       menu.addItem((item) => item.setTitle(t("contentDerivation.extractions")).setDisabled(true));
       for (const extraction of data.extractions) {
         menu.addItem((item) => item.setTitle(extraction.name).setChecked(selectedExtractionId === extraction.id).onClick(() => {
-          rememberExportDerivation(this.plugin, { kind: "extraction", id: extraction.id });
-          void this.updateQuickContentButton(button);
+          void this.applyDerivationSelection({ kind: "extraction", id: extraction.id }, button);
         }));
       }
-      if (data.extractionsCorrupted && data.selection.kind === "extraction") {
+      if (showExtractionUnavailable) {
         menu.addItem((item) => item.setTitle(t("contentDerivation.unavailableExtraction")).setChecked(true));
       }
     }
-    if (data.collections.length > 0 || data.collectionsCorrupted) {
+    const showCollectionUnavailable = data.selection.kind === "collection" && (data.collectionsCorrupted || data.collectionUnavailable);
+    if (data.collections.length > 0 || data.collectionsCorrupted || showCollectionUnavailable) {
       menu.addSeparator();
       menu.addItem((item) => item.setTitle(t("contentDerivation.collections")).setDisabled(true));
       for (const collection of data.collections) {
         menu.addItem((item) => item.setTitle(collection.name).setChecked(selectedCollectionId === collection.id).onClick(() => {
-          rememberExportDerivation(this.plugin, { kind: "collection", id: collection.id });
-          void this.updateQuickContentButton(button);
+          void this.applyDerivationSelection({ kind: "collection", id: collection.id }, button);
         }));
       }
-      if (data.collectionsCorrupted && data.selection.kind === "collection") {
+      if (showCollectionUnavailable) {
         menu.addItem((item) => item.setTitle(t("contentDerivation.unavailableCollection")).setChecked(true));
       }
     }
@@ -535,53 +570,51 @@ export class ExportPanel {
   }
 
   private showQuickFormatMenu(event: MouseEvent, button: HTMLButtonElement): void {
-    const current = this.exportFormat === "md" ? "docx" : this.exportFormat;
+    const current = this.exportFormat;
     const menu = new Menu();
     for (const [value, label] of [["pdf", "PDF"], ["docx", "DOCX"], ["odt", "ODT"], ["epub", "EPUB"], ["md", "Markdown"], ["pandoc", t("export.format.pandoc")]]) {
       menu.addItem((item) => item.setTitle(label).setChecked(current === value).onClick(() => {
         this.plugin.settings.exportFormat = value;
         void this.plugin.saveSettings?.();
-        setTooltip(button, this.quickFormatTooltip(value));
-        button.setAttribute("title", this.quickFormatTooltip(value));
+        const tooltip = this.quickFormatTooltip(value);
+        setTooltip(button, tooltip);
+        button.setAttribute("aria-label", tooltip);
+        void this.callbacks.onScopeChanged?.();
       }));
     }
     this.showQuickMenu(menu, event, button);
   }
 
   private async loadDerivationData(): Promise<DerivationData> {
-    const extractionResult = await loadContentExtractions(this.app, this.plugin.settings)
+    const editorialRoot = this.resolveEditorialRoot();
+    const extractionResult = await loadContentExtractions(this.app, this.plugin.settings, editorialRoot)
       .then((store) => ({ store, corrupted: false }))
       .catch(() => ({ store: null, corrupted: true }));
-    const collectionResult = await loadContentCollections(this.app, this.plugin.settings)
+    const collectionResult = await loadContentCollections(this.app, this.plugin.settings, editorialRoot)
       .then((store) => ({ store, corrupted: false }))
       .catch(() => ({ store: null, corrupted: true }));
-    let selection = currentExportDerivation(this.plugin);
-    if (selection.kind === "extraction") {
-      const extractionId = selection.id;
-      if (!extractionResult.corrupted && !extractionResult.store?.extractions.some((item) => item.id === extractionId)) {
-        rememberExportDerivation(this.plugin, { kind: "full" });
-        selection = { kind: "full" };
-      }
-    } else if (selection.kind === "collection") {
-      const collectionId = selection.id;
-      if (!collectionResult.corrupted && !collectionResult.store?.collections.some((item) => item.id === collectionId)) {
-        rememberExportDerivation(this.plugin, { kind: "full" });
-        selection = { kind: "full" };
-      }
-    }
+    const selection = currentExportDerivation(this.plugin, editorialRoot?.path);
+    const extractionUnavailable = selection.kind === "extraction"
+      && !extractionResult.corrupted
+      && !extractionResult.store?.extractions.some((item) => item.id === selection.id);
+    const collectionUnavailable = selection.kind === "collection"
+      && !collectionResult.corrupted
+      && !collectionResult.store?.collections.some((item) => item.id === selection.id);
     return {
       extractions: extractionResult.store?.extractions || [],
       collections: collectionResult.store?.collections || [],
       extractionsCorrupted: extractionResult.corrupted,
       collectionsCorrupted: collectionResult.corrupted,
+      extractionUnavailable,
+      collectionUnavailable,
       selection,
     };
   }
 
   private hasDerivationOptions(data: DerivationData): boolean {
     return data.extractions.length > 0 || data.collections.length > 0
-      || (data.selection.kind === "extraction" && data.extractionsCorrupted)
-      || (data.selection.kind === "collection" && data.collectionsCorrupted);
+      || (data.selection.kind === "extraction" && (data.extractionsCorrupted || data.extractionUnavailable))
+      || (data.selection.kind === "collection" && (data.collectionsCorrupted || data.collectionUnavailable));
   }
 
   private derivationValue(selection: ContentDerivationSelection): string {
@@ -624,10 +657,10 @@ export class ExportPanel {
     };
     addGroup(t("contentDerivation.extractions"), data.extractions);
     addGroup(t("contentDerivation.collections"), data.collections);
-    if (data.selection.kind === "extraction" && data.extractionsCorrupted) dropdown.addOption(this.derivationValue(data.selection), this.derivationLabel(data.selection, data));
-    if (data.selection.kind === "collection" && data.collectionsCorrupted) dropdown.addOption(this.derivationValue(data.selection), this.derivationLabel(data.selection, data));
+    if (data.selection.kind === "extraction" && (data.extractionsCorrupted || data.extractionUnavailable)) dropdown.addOption(this.derivationValue(data.selection), this.derivationLabel(data.selection, data));
+    if (data.selection.kind === "collection" && (data.collectionsCorrupted || data.collectionUnavailable)) dropdown.addOption(this.derivationValue(data.selection), this.derivationLabel(data.selection, data));
     dropdown.setValue(this.derivationValue(data.selection));
-    dropdown.onChange((value) => rememberExportDerivation(this.plugin, this.selectionFromValue(value)));
+    dropdown.onChange((value) => { void this.applyDerivationSelection(this.selectionFromValue(value)); });
   }
 
   private configureNativeDerivationSelect(select: HTMLSelectElement, data: DerivationData): void {
@@ -639,10 +672,10 @@ export class ExportPanel {
     };
     addGroup(t("contentDerivation.extractions"), data.extractions, "extraction");
     addGroup(t("contentDerivation.collections"), data.collections, "collection");
-    if (data.selection.kind === "extraction" && data.extractionsCorrupted) select.createEl("option", { value: this.derivationValue(data.selection), text: this.derivationLabel(data.selection, data) });
-    if (data.selection.kind === "collection" && data.collectionsCorrupted) select.createEl("option", { value: this.derivationValue(data.selection), text: this.derivationLabel(data.selection, data) });
+    if (data.selection.kind === "extraction" && (data.extractionsCorrupted || data.extractionUnavailable)) select.createEl("option", { value: this.derivationValue(data.selection), text: this.derivationLabel(data.selection, data) });
+    if (data.selection.kind === "collection" && (data.collectionsCorrupted || data.collectionUnavailable)) select.createEl("option", { value: this.derivationValue(data.selection), text: this.derivationLabel(data.selection, data) });
     select.value = this.derivationValue(data.selection);
-    select.addEventListener("change", () => rememberExportDerivation(this.plugin, this.selectionFromValue(select.value)));
+    select.addEventListener("change", () => { void this.applyDerivationSelection(this.selectionFromValue(select.value)); });
   }
 
 
@@ -800,12 +833,14 @@ export class ExportPanel {
     if (current.type === "file") {
       const file = this.app.vault.getAbstractFileByPath(active.path);
       if (!(file instanceof TFile)) return;
-      const scope = createFileScope(root.path, file.path);
+      const editorialRoot = resolveEditorialRoot(this.app, this.plugin.settings, root, file);
+      const scope = createFileScope(editorialRoot.path, file.path);
       await runExportWorkflow(this.app, this.plugin, scope);
     } else if (current.type === "folder") {
       const parent = this.resolveParentFolder(active.path);
       if (!(parent instanceof TFolder)) return;
-      const scope = createFolderScope(root.path, parent.path);
+      const editorialRoot = resolveEditorialRoot(this.app, this.plugin.settings, root, parent);
+      const scope = createFolderScope(editorialRoot.path, parent.path);
       await runExportWorkflow(this.app, this.plugin, scope);
     }
   }
@@ -842,11 +877,10 @@ export class ExportPanel {
    * couleur, survol, arrondi) vient du THÈME — styles.css ne fait qu'aligner
    * et gérer l'opacité, comme pour les autres barres du plugin. */
   private iconBtn(parent: HTMLElement, icon: string, label: string, onClick?: (e: MouseEvent) => void): HTMLElement {
-    const btn = parent.createEl("button", { cls: "clickable-icon" });
+    const btn = parent.createEl("button", { type: "button", cls: "clickable-icon" });
     setIcon(btn, icon);
     setTooltip(btn, label);
     btn.setAttribute("aria-label", label);
-    btn.setAttribute("title", label);
     if (onClick) btn.addEventListener("click", (e) => onClick(e));
     return btn;
   }

@@ -291,8 +291,10 @@ test("ExportPanel : renommage et suppression d'une dérivation active suivent le
     await fixture.app.vault.delete(fixture.app.vault.getAbstractFileByPath(collectionPath));
     const deleted = new FakeElement("div");
     await new ExportPanel(fixture.app, fixture.plugin, deleted).render();
-    assert.equal(currentExportDerivation(fixture.plugin).kind, "full");
-    assert.equal(deleted.querySelectorAll("select").length, 1);
+    assert.deepEqual(currentExportDerivation(fixture.plugin), { kind: "collection", id: "sources" });
+    const unavailableSelect = deleted.querySelectorAll("select").find((select) => select.querySelectorAll("option").some((option) => option.value === "collection:sources"));
+    assert.ok(unavailableSelect, "une collection devenue indisponible reste visible sans repli silencieux");
+    assert.equal(unavailableSelect.value, "collection:sources");
   } finally {
     restore();
   }
@@ -308,7 +310,7 @@ test("ExportPanel : suppressions et corruption d'un store n'effacent pas l'autre
     await extraction.app.vault.delete(extraction.app.vault.getAbstractFileByPath(extractionPath));
     const extractionContainer = new FakeElement("div");
     await new ExportPanel(extraction.app, extraction.plugin, extractionContainer).render();
-    assert.equal(currentExportDerivation(extraction.plugin).kind, "full");
+    assert.deepEqual(currentExportDerivation(extraction.plugin), { kind: "extraction", id: "questions" });
 
     const collection = buildFixture();
     await collection.app.vault.create(contentCollectionsFilePath(collection.app, collection.settings), JSON.stringify({ version: 1, collections: [{ id: "sources", name: "Sources", roles: ["source"] }] }));
@@ -611,7 +613,8 @@ test("ExportPanel.renderQuickBar : une collection active utilise un indicateur c
     assert.equal(bar.querySelectorAll("select").length, 0);
     const content = bar.querySelector(".feuillets-edition-quickexport-content");
     assert.ok(content);
-    assert.equal(content.getAttribute("title"), "Collection : Sources longues");
+    assert.equal(content.getAttribute("aria-label"), "Collection : Sources longues");
+    assert.equal(content.hasClass("feuillets-mode-active"), true);
   } finally {
     restore();
   }

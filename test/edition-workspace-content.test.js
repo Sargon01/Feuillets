@@ -296,7 +296,7 @@ test("EditionWorkspaceContent : onNavigationRootChange est transmis au LayoutEdi
  * aux enfants UNIQUEMENT en chrome embedded (panneau droit) — jamais en mode
  * central historique (chrome "workspace"), où la navigation reste "rail". */
 
-test("racine : embedded + composition notifie true au sommaire, false à Le manuscrit, true au retour", async () => {
+test("racine : embedded + composition notifie true au sommaire, false sur une sous-page, true au retour", async () => {
   const restore = installSettingStub();
   try {
     const { app, plugin } = buildIntegrationFixture();
@@ -309,10 +309,10 @@ test("racine : embedded + composition notifie true au sommaire, false à Le manu
     await view.render();
     assert.deepEqual(seen, [true], "le sommaire Composition est la racine");
 
-    const manuscriptRow = [...contentEl.querySelectorAll(".feuillets-project-row")].find((row) => row.textContent.includes("Le manuscrit"));
-    manuscriptRow.dispatch("click");
+    const structureRow = [...contentEl.querySelectorAll(".feuillets-project-row")].find((row) => row.textContent.includes(t("compositionSummary.structureRow")));
+    structureRow.dispatch("click");
     await view["compositionContent"]["renderPromise"];
-    assert.deepEqual(seen, [true, false], "Le manuscrit → hors racine");
+    assert.deepEqual(seen, [true, false], "Structure → hors racine");
 
     const back = contentEl.querySelector(".feuillets-composition-back");
     back.dispatch("click");

@@ -35,8 +35,13 @@ import { resolveDocumentCitationStyle } from "../services/document-citation-styl
 import { templateToCss, titleRoleCss } from "../utils/export-templates.js";
 import { activePresetConfig, compile, effectiveComposition, joinCompiledSegments, resolvedFileTitleMarkdown } from "../services/compile-export.js";
 import { footnotePrefixFor, renamespaceCompiledFootnotes, renumberCompiledFootnotes } from "../utils/compile-text.js";
-import { selectedContentVariant } from "../services/content-variants.js";
-import { runExportWorkflow } from "../services/export-workflow.js";
+import { selectedContentVariant, type ContentVariant } from "../services/content-variants.js";
+import {
+  currentExportDerivation,
+  resolvePublicationSelection,
+  runExportWorkflow,
+  type ExportWorkflowPlugin,
+} from "../services/export-workflow.js";
 import { depthOf, flattenFiles, getOrderedChildren, isFrontMatter, roleOfFile, roleOfFolder } from "../services/folder-structure.js";
 import { compiledTitleFor, fmOf, shortTitleFor, splitFrontmatter, stripFrontmatter } from "../services/frontmatter.js";
 import { readTitleRoleValue, setTitleRoleValue } from "../utils/title-roles.js";
@@ -153,6 +158,7 @@ export type PreviewViewPlugin = {
   /** Portée d'export de session, partagée avec le Binder et Édition — voir
    * services/export-workflow.ts. */
   activeExportScope?: CompileScope | null;
+  activeExportDerivation?: ExportWorkflowPlugin["activeExportDerivation"];
   /** LOT 3 — Continu CENTRAL de travail (main.ts#getCentralContinuView),
    * l'UNIQUE définition réutilisée par PreviewView.linkedContinuView() —
    * jamais une seconde résolution ici. */
@@ -221,6 +227,8 @@ type PreviewSource = {
   citationScopeFolderPath: string | null;
   projectRootPath: string;
   crossReferenceTargetScope?: CompileScope;
+  contentVariant?: ContentVariant | null;
+  hasContentDerivation?: boolean;
 };
 
 /** Actualisation automatique du mode Scène : assez long pour ne pas rendre
@@ -1231,6 +1239,17 @@ export class PreviewView extends ItemView {
       } else {
         citationScopeFolderPath = null;
       }
+      const editorialRootCandidate = this.app.vault.getAbstractFileByPath(activeScope.projectRoot);
+      const effectiveEditorialRoot = editorialRootCandidate instanceof TFolder ? editorialRootCandidate : root;
+      const publication = editorialDocument
+        ? { ok: true as const, contentVariant: null, contentExtraction: null, contentCollection: null }
+        : await resolvePublicationSelection(this.app, this.plugin, effectiveEditorialRoot);
+      if (generation !== this.refreshGeneration) return null;
+      if (!publication.ok) {
+        this.showMessage("feuillets-preview-error", publication.message);
+        return null;
+      }
+      const hasContentDerivation = Boolean(publication.contentExtraction || publication.contentCollection);
       const targetScope = activeScope.type !== "project" && !editorialDocument
         ? this.crossReferenceTargetScopeFor(files[0]?.path ?? null, activeScope.projectRoot) : undefined;
       let result: PreviewCompileResult | null = null;
@@ -1239,6 +1258,9 @@ export class PreviewView extends ItemView {
           writeOutput: false,
           crossReferenceDetect: this.crossReferenceDetect,
           crossReferenceTargetScope: targetScope,
+          ...(hasContentDerivation
+            ? { contentExtraction: publication.contentExtraction, contentCollection: publication.contentCollection }
+            : {}),
           ...(!editorialDocument && resolveDocumentCitationStyle(settings, activeScope.projectRoot, citationScopeFolderPath ?? activeScope.projectRoot) === "csl" ? { bibliographyMode: "csl" } : {}),
         })
       );
@@ -1248,7 +1270,6 @@ export class PreviewView extends ItemView {
         return null;
       }
       const firstScene = result.segments?.find((s) => s.path)?.path;
-      const editorialRoot = this.app.vault.getAbstractFileByPath(activeScope.projectRoot);
       const source: PreviewSource = {
         markdown: result.manuscript,
         segments: result.segments,
@@ -1258,8 +1279,10 @@ export class PreviewView extends ItemView {
         subtitle: editorialDocument?.path ?? t("preview.subtitle.scope", { scope: activeScope.type }),
         citationScopeFolderPath,
         projectRootPath: activeScope.projectRoot,
-        ...(activeScope.type === "project" && editorialRoot instanceof TFolder
-          ? { fullPageCover: fullPageCoverFor(settings, root, editorialRoot) }
+        contentVariant: publication.contentVariant,
+        hasContentDerivation,
+        ...(activeScope.type === "project" && editorialRootCandidate instanceof TFolder && !hasContentDerivation
+          ? { fullPageCover: fullPageCoverFor(settings, root, editorialRootCandidate) }
           : {}),
         crossReferenceTargetScope: targetScope && result.segments.some((segment) =>
           this.usesCrossReferenceContext(segment.sourceContent ?? segment.text)) ? targetScope : undefined,
@@ -1268,6 +1291,13 @@ export class PreviewView extends ItemView {
     }
 
     if (this.mode === "manuscript") {
+      const publication = await resolvePublicationSelection(this.app, this.plugin, root);
+      if (generation !== this.refreshGeneration) return null;
+      if (!publication.ok) {
+        this.showMessage("feuillets-preview-error", publication.message);
+        return null;
+      }
+      const hasContentDerivation = Boolean(publication.contentExtraction || publication.contentCollection);
       let result: PreviewCompileResult | null = null;
       /* L'Aperçu ne doit JAMAIS écrire dans _Sortie : seul le bouton d'export
          explicite a le droit de poser les fichiers de sortie. On compile donc
@@ -1276,6 +1306,9 @@ export class PreviewView extends ItemView {
       result = await this.compileForPreview(() =>
         compile(this.app, settings, null, null, undefined, {
           writeOutput: false,
+          ...(hasContentDerivation
+            ? { contentExtraction: publication.contentExtraction, contentCollection: publication.contentCollection }
+            : {}),
           ...(resolveDocumentCitationStyle(settings, root.path) === "csl" ? { bibliographyMode: "csl" } : {}),
         })
       );
@@ -1293,7 +1326,9 @@ export class PreviewView extends ItemView {
         subtitle: t("preview.subtitle.completeManuscript"),
         citationScopeFolderPath: null,
         projectRootPath: root.path,
-        fullPageCover: fullPageCoverFor(settings, root),
+        contentVariant: publication.contentVariant,
+        hasContentDerivation,
+        ...(!hasContentDerivation ? { fullPageCover: fullPageCoverFor(settings, root) } : {}),
       };
       return source;
     }
@@ -1308,6 +1343,43 @@ export class PreviewView extends ItemView {
     }
 
     if (this.mode === "scene") {
+      const resolvedScope = typeof this.plugin.compileScopeForFile === "function" ? this.plugin.compileScopeForFile(active) : null;
+      const projectRootPath = resolvedScope?.projectRoot ?? root.path;
+      const effectiveEditorialCandidate = this.app.vault.getAbstractFileByPath(projectRootPath);
+      const effectiveEditorialRoot = effectiveEditorialCandidate instanceof TFolder ? effectiveEditorialCandidate : root;
+      const publication = await resolvePublicationSelection(this.app, this.plugin, effectiveEditorialRoot);
+      if (generation !== this.refreshGeneration) return null;
+      if (!publication.ok) {
+        this.showMessage("feuillets-preview-error", publication.message);
+        return null;
+      }
+      if (publication.contentExtraction || publication.contentCollection) {
+        const fileScope = createFileScope(projectRootPath, active.path);
+        const result = await this.compileForPreview(() =>
+          compile(this.app, settings, null, fileScope, undefined, {
+            writeOutput: false,
+            contentExtraction: publication.contentExtraction,
+            contentCollection: publication.contentCollection,
+            ...(resolveDocumentCitationStyle(settings, projectRootPath, active.parent?.path ?? projectRootPath) === "csl" ? { bibliographyMode: "csl" } : {}),
+          })
+        );
+        if (generation !== this.refreshGeneration) return null;
+        if (!result) {
+          this.showMessage("feuillets-preview-empty", t("preview.message.emptyCompilation"));
+          return null;
+        }
+        return {
+          markdown: result.manuscript,
+          segments: result.segments,
+          sourcePath: active.path,
+          title: this.binderFileTitle(active),
+          subtitle: active.path,
+          citationScopeFolderPath: active.parent ? active.parent.path : null,
+          projectRootPath,
+          contentVariant: publication.contentVariant,
+          hasContentDerivation: true,
+        };
+      }
       /* ÉCRITURE : le corps du feuillet, et rien d'autre.
          `stripFrontmatter` est le helper CENTRAL, celui-là même qu'utilise
          la compilation — sans lui, le YAML n'était pas seulement « visible »
@@ -1319,8 +1391,6 @@ export class PreviewView extends ItemView {
       const sourceContent = await this.readFileForPreview(active);
       const body = stripFrontmatter(sourceContent).trim();
       const title = this.sceneTitleMarkdown(active, 1);
-      const resolvedScope = typeof this.plugin.compileScopeForFile === "function" ? this.plugin.compileScopeForFile(active) : null;
-      const projectRootPath = resolvedScope?.projectRoot ?? root.path;
       const source: PreviewSource = {
         markdown: title ? `${title}\n\n${body}` : body,
         /* PAS de segment ici, volontairement : le mode Scène rend le texte
@@ -1339,6 +1409,7 @@ export class PreviewView extends ItemView {
         subtitle: active.path,
         citationScopeFolderPath: active.parent ? active.parent.path : null,
         projectRootPath,
+        contentVariant: publication.contentVariant,
       };
       return this.resolveLocalCrossReferences(source, sourceContent);
     }
@@ -1355,15 +1426,91 @@ export class PreviewView extends ItemView {
       return null;
     }
 
-    if (scope instanceof TFile) return this.collectSingleFileSource(scope);
+    if (scope instanceof TFile) {
+      const resolvedScope = typeof this.plugin.compileScopeForFile === "function" ? this.plugin.compileScopeForFile(scope) : null;
+      const projectRootPath = resolvedScope?.projectRoot ?? root.path;
+      const effectiveEditorialCandidate = this.app.vault.getAbstractFileByPath(projectRootPath);
+      const effectiveEditorialRoot = effectiveEditorialCandidate instanceof TFolder ? effectiveEditorialCandidate : root;
+      const publication = await resolvePublicationSelection(this.app, this.plugin, effectiveEditorialRoot);
+      if (generation !== this.refreshGeneration) return null;
+      if (!publication.ok) {
+        this.showMessage("feuillets-preview-error", publication.message);
+        return null;
+      }
+      if (publication.contentExtraction || publication.contentCollection) {
+        const result = await this.compileForPreview(() =>
+          compile(this.app, settings, null, createFileScope(projectRootPath, scope.path), undefined, {
+            writeOutput: false,
+            contentExtraction: publication.contentExtraction,
+            contentCollection: publication.contentCollection,
+            ...(resolveDocumentCitationStyle(settings, projectRootPath, scope.parent?.path ?? projectRootPath) === "csl" ? { bibliographyMode: "csl" } : {}),
+          })
+        );
+        if (generation !== this.refreshGeneration) return null;
+        if (!result) {
+          this.showMessage("feuillets-preview-empty", t("preview.message.emptyCompilation"));
+          return null;
+        }
+        return {
+          markdown: result.manuscript,
+          segments: result.segments,
+          sourcePath: scope.path,
+          title: this.binderFileTitle(scope),
+          subtitle: scope.path,
+          citationScopeFolderPath: scope.parent ? scope.parent.path : null,
+          projectRootPath,
+          contentVariant: publication.contentVariant,
+          hasContentDerivation: true,
+        };
+      }
+      const singleSource = await this.collectSingleFileSource(scope);
+      singleSource.contentVariant = publication.contentVariant;
+      return singleSource;
+    }
+
+    const resolvedScope = typeof this.plugin.compileScopeForFolder === "function" ? this.plugin.compileScopeForFolder(scope) : null;
+    const projectRootPath = resolvedScope?.projectRoot ?? root.path;
+    const effectiveEditorialCandidate = this.app.vault.getAbstractFileByPath(projectRootPath);
+    const effectiveEditorialRoot = effectiveEditorialCandidate instanceof TFolder ? effectiveEditorialCandidate : root;
+    const publication = await resolvePublicationSelection(this.app, this.plugin, effectiveEditorialRoot);
+    if (generation !== this.refreshGeneration) return null;
+    if (!publication.ok) {
+      this.showMessage("feuillets-preview-error", publication.message);
+      return null;
+    }
+    if (publication.contentExtraction || publication.contentCollection) {
+      const result = await this.compileForPreview(() =>
+        compile(this.app, settings, null, createFolderScope(projectRootPath, scope.path), undefined, {
+          writeOutput: false,
+          contentExtraction: publication.contentExtraction,
+          contentCollection: publication.contentCollection,
+          ...(resolveDocumentCitationStyle(settings, projectRootPath, scope.path) === "csl" ? { bibliographyMode: "csl" } : {}),
+        })
+      );
+      if (generation !== this.refreshGeneration) return null;
+      if (!result) {
+        this.showMessage("feuillets-preview-empty", t("preview.message.emptyCompilation"));
+        return null;
+      }
+      const firstScene = result.segments?.find((seg) => seg.path)?.path;
+      return {
+        markdown: result.manuscript,
+        segments: result.segments,
+        sourcePath: firstScene || scope.path,
+        title: scope.name,
+        subtitle: scope.path,
+        citationScopeFolderPath: scope.path,
+        projectRootPath,
+        contentVariant: publication.contentVariant,
+        hasContentDerivation: true,
+      };
+    }
 
     const segments = await this.assembleFolder(scope);
     if (!segments.length) {
       this.showMessage("feuillets-preview-empty", t("preview.message.emptyFolder", { name: scope.name }));
       return null;
     }
-    const resolvedScope = typeof this.plugin.compileScopeForFolder === "function" ? this.plugin.compileScopeForFolder(scope) : null;
-    const projectRootPath = resolvedScope?.projectRoot ?? root.path;
     const separator = activePresetConfig(settings).separator || "\n\n";
     const firstScene = segments.find((seg) => seg.path)?.path;
     const source: PreviewSource = {
@@ -1374,6 +1521,7 @@ export class PreviewView extends ItemView {
       subtitle: scope.path,
       citationScopeFolderPath: scope.path,
       projectRootPath,
+      contentVariant: publication.contentVariant,
     };
     return this.resolveLocalCrossReferences(source);
   }
@@ -1725,6 +1873,7 @@ export class PreviewView extends ItemView {
   private async progressivePreviewScope(scope: CompileScope | null): Promise<CompileScope | null> {
     if (!scope || scope.type === "file") return null;
     if (scope.type !== "project" && scope.type !== "folder" && scope.type !== "selection") return null;
+    if (currentExportDerivation(this.plugin, scope.projectRoot).kind !== "full") return null;
 
     const files = resolveCompileScopeFiles(this.app, this.plugin.settings, scope);
     const paths: string[] = [];
@@ -2011,7 +2160,11 @@ export class PreviewView extends ItemView {
     let containerEl: HTMLElement;
     let footnotes: Array<{ id: string; html: string; text: string }>;
     let images = new Map<HTMLImageElement, { width: number; height: number }>();
-    const contentVariant = await selectedContentVariant(this.app, settings);
+    const contentVariant = source.editorialDocument
+      ? null
+      : source.contentVariant !== undefined
+        ? source.contentVariant
+        : await selectedContentVariant(this.app, settings, projectRoot);
     if (source.segments && source.segments.length) {
       const separator = activePresetConfig(settings).separator || "\n\n";
       /* Le rendu du manuscrit doit combiner les marqueurs de source et le
@@ -2059,7 +2212,7 @@ export class PreviewView extends ItemView {
     /* Page de titre générique : seulement pour le manuscrit complet, et
        seulement si l'autrice n'a pas composé la sienne. Une scène ou un
        chapitre n'ont pas à recevoir le titre du livre. */
-    if (this.mode === "manuscript") {
+    if (this.mode === "manuscript" && !source.hasContentDerivation) {
       const hasAuthoredTitlePage = !!source.segments?.some((s) => s.frontType === "titre");
       /* Une page de titre EXCLUE ne doit pas être remplacée par une page
          générée : l'exclusion serait sans effet visible. Le repli générique

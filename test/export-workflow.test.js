@@ -285,22 +285,28 @@ test("runExportWorkflow : une session Extraction → Collection → Full ne lais
   assertSingleDerivation(plugin, { kind: "full" });
 });
 
-test("runExportWorkflow : suppression d'une sélection active rétablit Full", async () => {
+test("runExportWorkflow : suppression externe d'une sélection active abandonne l'export sans repli silencieux", async () => {
   const { app, settings, manuscript } = buildProject();
   const plugin = fakePlugin(app, settings, manuscript.path);
   const collectionPath = contentCollectionsFilePath(app, settings);
   await app.vault.create(collectionPath, JSON.stringify({ version: 1, collections: [{ id: "sources", name: "Sources", roles: ["source"] }] }));
   rememberExportDerivation(plugin, { kind: "collection", id: "sources" });
   await app.vault.delete(app.vault.getAbstractFileByPath(collectionPath));
-  await runExportWorkflow(app, plugin, createProjectScope(manuscript.path), "md", "Collection-supprimée");
-  assertSingleDerivation(plugin, { kind: "full" });
+  const beforeCollection = app.vault.getFiles().length;
+  const colResult = await runExportWorkflow(app, plugin, createProjectScope(manuscript.path), "md", "Collection-supprimée");
+  assert.equal(colResult, undefined);
+  assert.equal(app.vault.getFiles().length, beforeCollection);
+  assertSingleDerivation(plugin, { kind: "collection", id: "sources" });
 
   const extractionPath = contentExtractionsFilePath(app, settings);
   await app.vault.create(extractionPath, JSON.stringify({ version: 1, extractions: [{ id: "questions", name: "Questions", triggerRoles: ["questions"] }] }));
   rememberExportDerivation(plugin, { kind: "extraction", id: "questions" });
   await app.vault.delete(app.vault.getAbstractFileByPath(extractionPath));
-  await runExportWorkflow(app, plugin, createProjectScope(manuscript.path), "md", "Extraction-supprimée");
-  assertSingleDerivation(plugin, { kind: "full" });
+  const beforeExtraction = app.vault.getFiles().length;
+  const extResult = await runExportWorkflow(app, plugin, createProjectScope(manuscript.path), "md", "Extraction-supprimée");
+  assert.equal(extResult, undefined);
+  assert.equal(app.vault.getFiles().length, beforeExtraction);
+  assertSingleDerivation(plugin, { kind: "extraction", id: "questions" });
 });
 
 test("runExportWorkflow : les stores corrompus inactifs ne bloquent pas la dérivation active, Full compris", async () => {

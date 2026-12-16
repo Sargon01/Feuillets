@@ -7,6 +7,9 @@ import { VIEW_PREVIEW } from "../src/constants.js";
 import { createFakeVault } from "./helpers/fake-vault.js";
 import { DEFAULT_SETTINGS } from "../src/default-settings.js";
 import { t } from "../src/i18n/index.js";
+import { createContentVariant, selectContentVariant } from "../src/services/content-variants.js";
+import { createContentExtraction } from "../src/services/content-extractions.js";
+import { rememberExportDerivation } from "../src/services/export-workflow.js";
 
 class FakeElement {
   constructor(options = {}) {
@@ -1041,7 +1044,7 @@ function editionBackHost(container) {
 
 function globalBackPresent(container) {
   return allElements(container).some(
-    (el) => el.classes.has("feuillets-notes-back-bar") && String(el.textContent).includes(t("sidebar.edition.backToHome"))
+    (el) => el.classes.has("feuillets-notes-back-bar") && String(el.textContent).trim() === t("sidebar.tab.edition")
   );
 }
 
@@ -1064,97 +1067,83 @@ async function settle() {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-test("Sidebar : Composition racine montre « Retour à Édition » ; Avant le manuscrit le coupe et ne laisse que le Retour local Composition", async () => {
+test("Sidebar : Composition racine montre « Édition » ; une sous-page le coupe et ne laisse que le Retour local Composition", async () => {
   const { sidebar } = buildEditionFixture();
   sidebar.editionPage = "composition";
   const container = new FakeElement();
   await sidebar.renderProjectTab(container);
 
-  assert.ok(globalBackPresent(container), "Retour à Édition présent sur le sommaire Composition");
-  assert.deepEqual(localBackTexts(container), ["Retour à Édition"], "seul le Retour global existe à la racine");
+  assert.ok(globalBackPresent(container), "Édition présent sur le sommaire Composition");
+  assert.deepEqual(localBackTexts(container), [t("sidebar.tab.edition")], "seul le Retour global existe à la racine");
 
-  clickRow(container, "feuillets-project-row", "Avant le manuscrit");
+  clickRow(container, "feuillets-project-row", t("compositionSummary.publicationRow"));
   await settle();
 
-  assert.equal(globalBackPresent(container), false, "Retour à Édition coupé en sous-page");
+  assert.equal(globalBackPresent(container), false, "Édition coupé en sous-page");
   assert.equal(editionBackHost(container).children.length, 0, "le host du Retour global est vidé du DOM (jamais masqué)");
   assert.deepEqual(localBackTexts(container), [t("compositionSummary.backToComposition")], "un seul Retour local : Composition");
 });
 
-test("Sidebar : Structure → seul « Retour au manuscrit » ; retour deux fois → le Retour à Édition revient", async () => {
+test("Sidebar : Structure → seul « Composition » ; un seul retour ramène Édition", async () => {
   const { sidebar } = buildEditionFixture();
   sidebar.editionPage = "composition";
   const container = new FakeElement();
   await sidebar.renderProjectTab(container);
 
-  clickRow(container, "feuillets-project-row", "Le manuscrit");
-  await settle();
-  clickRow(container, "feuillets-project-row", "Structure du manuscrit");
+  clickRow(container, "feuillets-project-row", t("compositionSummary.structureRow"));
   await settle();
 
   assert.equal(globalBackPresent(container), false, "pas de Retour global sur Structure");
-  assert.deepEqual(localBackTexts(container), [t("compositionSummary.backToManuscript")], "un seul Retour local : Le manuscrit");
+  assert.deepEqual(localBackTexts(container), [t("compositionSummary.backToComposition")], "un seul Retour local : Composition");
 
-  // Retour local → page parente (Le manuscrit, toujours hors racine).
   const back = container.querySelector(".feuillets-composition-back");
   back.events.get("click")();
   await settle();
-  assert.equal(globalBackPresent(container), false, "Le manuscrit reste hors racine");
-  assert.deepEqual(localBackTexts(container), [t("compositionSummary.backToComposition")]);
-
-  // Retour local → sommaire : racine.
-  container.querySelector(".feuillets-composition-back").events.get("click")();
-  await settle();
-  assert.ok(globalBackPresent(container), "Retour à Édition réapparu sur le sommaire");
+  assert.ok(globalBackPresent(container), "Édition réapparu sur le sommaire");
 });
 
-test("Sidebar : Mise en page racine → Retour à Édition ; ouvrir Page → coupé, seul Retour local « Mise en page »", async () => {
+test("Sidebar : Mise en page racine → Édition ; ouvrir Page → coupé, seul Retour local « Mise en page »", async () => {
   const { sidebar } = buildEditionFixture();
   sidebar.editionPage = "layout";
   const container = new FakeElement();
   await sidebar.renderProjectTab(container);
 
-  assert.ok(globalBackPresent(container), "Retour à Édition présent sur le sommaire Mise en page");
+  assert.ok(globalBackPresent(container), "Édition présent sur le sommaire Mise en page");
 
   clickRow(container, "feuillets-layout-summary-row", t("modal.layout.categoryPage"));
   await settle();
-  assert.equal(globalBackPresent(container), false, "Retour à Édition coupé dans Page");
+  assert.equal(globalBackPresent(container), false, "Édition coupé dans Page");
   assert.equal(editionBackHost(container).children.length, 0, "host du Retour global vidé");
-  assert.deepEqual(localBackTexts(container), ["Mise en page"], "un seul Retour local : Mise en page");
+  assert.deepEqual(localBackTexts(container), [t("layoutWorkspace.displayText")], "un seul Retour local : Mise en page");
 
-  // Retour local → sommaire.
   container.querySelector(".feuillets-back-btn").events.get("click")();
   await settle();
-  assert.ok(globalBackPresent(container), "Retour à Édition réapparu au sommaire Mise en page");
+  assert.ok(globalBackPresent(container), "Édition réapparu au sommaire Mise en page");
 });
 
-test("Sidebar : à chaque profondeur Layout le Retour global est coupé, seul le Retour du parent immédiat reste", async () => {
+test("Sidebar : chaque domaine Layout coupe le Retour global et revient en un clic au sommaire Mise en page", async () => {
   const { sidebar } = buildEditionFixture();
   sidebar.editionPage = "layout";
   const container = new FakeElement();
   await sidebar.renderProjectTab(container);
 
-  const cases = [
-    [t("modal.layout.categoryPage"), t("modal.layout.format"), t("modal.layout.categoryPage")],
-    [t("modal.layout.categoryPage"), t("modal.layout.marginsGroup"), t("modal.layout.categoryPage")],
-    [t("modal.layout.categoryText"), t("modal.layout.paragraphsGroup"), t("modal.layout.categoryText")],
-    [t("modal.layout.categoryHeadings"), t("modal.layout.h1"), t("modal.layout.categoryHeadings")],
-    [t("modal.layout.categoryElements"), t("modal.layout.blockquoteLabel"), t("modal.layout.categoryElements")],
+  const domains = [
+    t("modal.layout.categoryPage"),
+    t("modal.layout.categoryText"),
+    t("modal.layout.categoryHeadings"),
+    t("modal.layout.categoryElements"),
+    t("layoutWorkspace.slides"),
   ];
-  for (const [domain, sub, backLabel] of cases) {
+  for (const domain of domains) {
     clickRow(container, "feuillets-layout-summary-row", domain);
     await settle();
-    clickRow(container, "feuillets-layout-summary-row", sub);
-    await settle();
 
-    assert.equal(globalBackPresent(container), false, `${domain} → ${sub} : Retour à Édition coupé`);
-    assert.deepEqual(localBackTexts(container), [backLabel], `${domain} → ${sub} : un seul Retour local ${backLabel}`);
+    assert.equal(globalBackPresent(container), false, `${domain} : Édition coupé`);
+    assert.deepEqual(localBackTexts(container), [t("layoutWorkspace.displayText")], `${domain} : un seul Retour local Mise en page`);
 
     container.querySelector(".feuillets-back-btn").events.get("click")();
     await settle();
-    container.querySelector(".feuillets-back-btn").events.get("click")();
-    await settle();
-    assert.ok(globalBackPresent(container), `retour au sommaire Mise en page après ${sub}`);
+    assert.ok(globalBackPresent(container), `retour au sommaire Mise en page après ${domain}`);
   }
 });
 
@@ -1185,3 +1174,51 @@ test("Carnets is persisted, hideable, accessible and refreshes without rebuildin
   assert.equal(contentEl.children[0].children.length, 6);
   assert.equal(sidebar.activeTab, "notes");
 });
+
+test("SidebarFeuilletsView : synthèse active sous la barre d'actions affiche portée/format/modèle et filtres cliquables vers Publication", async () => {
+  const { sidebar, app, plugin } = buildEditionFixture();
+  plugin.settings.exportFormat = "pdf";
+  const variant = await createContentVariant(app, plugin.settings, "Version élève", ["solution"], "keep");
+  await selectContentVariant(app, plugin.settings, variant.id);
+  const extraction = await createContentExtraction(app, plugin.settings, "Questions", ["questions"]);
+  rememberExportDerivation(plugin, { kind: "extraction", id: extraction.id }, "Projet/Manuscrit");
+
+  const container = new FakeElement();
+  await sidebar.renderProjectTab(container);
+  await settle();
+
+  const summary = allElements(container).find((el) => el.classes.has("feuillets-edition-active-summary"));
+  assert.ok(summary, "synthèse active présente sous la barre d'actions");
+  assert.ok(summary.textContent.includes("Projet"), "portée affichée dans la synthèse");
+  assert.ok(summary.textContent.includes("PDF"), "format affiché dans la synthèse");
+
+  const chips = allElements(summary).filter((el) => el.classes.has("feuillets-edition-filter-chip"));
+  assert.equal(chips.length, 2, "variante et extraction actives affichées comme filtres");
+  assert.ok(chips[0].textContent.includes("Version élève"), "nom de la variante active");
+  assert.ok(chips[1].textContent.includes("Questions"), "nom de l'extraction active");
+
+  // Cliquer un filtre ouvre directement Composition → Publication
+  sidebar.contentEl = container;
+  sidebar.render = async () => { await sidebar.renderProjectTab(container); };
+  chips[0].events.get("click")();
+  await settle();
+  assert.equal(sidebar.editionPage, "composition", "navigation vers Composition");
+  assert.ok(container.textContent.includes(t("contentVariants.title")), "sous-page Publication ouverte");
+});
+
+test("SidebarFeuilletsView : synthèse active signale une dérivation indisponible comme erreur sans repli silencieux", async () => {
+  const { sidebar, plugin } = buildEditionFixture();
+  rememberExportDerivation(plugin, { kind: "collection", id: "missing-id" }, "Projet/Manuscrit");
+
+  const container = new FakeElement();
+  await sidebar.renderProjectTab(container);
+  await settle();
+
+  const errorChip = allElements(summaryOf(container)).find((el) => el.classes.has("feuillets-edition-filter-chip") && el.classes.has("is-error"));
+  assert.ok(errorChip, "puce d'erreur affichée pour une collection indisponible");
+  assert.ok(errorChip.textContent.includes(t("contentDerivation.unavailableCollection")), "message d'indisponibilité visible");
+});
+
+function summaryOf(container) {
+  return allElements(container).find((el) => el.classes.has("feuillets-edition-active-summary"));
+}

@@ -29,25 +29,20 @@ export type LayoutEditorMode = "modal" | "workspace";
 export type LayoutSummaryPage =
   | "home"
   | "page"
-  | "page-format"
-  | "page-margins"
-  | "page-header"
-  | "page-footer"
   | "text"
-  | "text-current"
-  | "text-paragraphs"
-  | "text-options"
   | "headings"
-  | "heading-h1"
-  | "heading-h2"
-  | "heading-h3"
-  | "heading-h4"
-  | "heading-h5"
-  | "heading-h6"
   | "elements"
-  | "blockquote"
-  | "scene-divider"
   | "slides";
+
+function normalizeLayoutSummaryPage(page?: string): LayoutSummaryPage {
+  if (!page || page === "home") return "home";
+  if (page === "page" || page.startsWith("page-")) return "page";
+  if (page === "text" || page.startsWith("text-")) return "text";
+  if (page === "headings" || page.startsWith("heading-")) return "headings";
+  if (page === "elements" || page === "blockquote" || page === "scene-divider") return "elements";
+  if (page === "slides") return "slides";
+  return "home";
+}
 /** Navigation du mode "workspace" — CORRECTIF PROMPT 2/3 : "rail" est le
  * comportement historique (colonne latérale Page/Corps/Titres/Citation,
  * espace central), "summary" une navigation alternative pour le panneau
@@ -211,7 +206,7 @@ export class LayoutEditor {
     this.navigationButtons = {};
     this.navEl = null;
     this.workspaceNavigation = options.workspaceNavigation || "rail";
-    this.summaryPage = options.initialSummaryPage ?? "home";
+    this.summaryPage = normalizeLayoutSummaryPage(options.initialSummaryPage);
     if (this.mode === "modal" && host) this.inspectorEl = host;
   }
 
@@ -360,13 +355,14 @@ export class LayoutEditor {
   }
 
   private setSummaryPage(page: LayoutSummaryPage): void {
-    this.summaryPage = page;
-    this.onSummaryPageChange?.(page);
+    const normalized = normalizeLayoutSummaryPage(page);
+    this.summaryPage = normalized;
+    this.onSummaryPageChange?.(normalized);
     this.renderWorkspace();
   }
 
   private renderSummaryPage(host: HTMLElement, page: LayoutSummaryPage): void {
-    this.renderSummaryBackBar(host, page);
+    this.renderSummaryBackBar(host);
     const titleKey = this.summaryPageTitleKey(page);
     if (titleKey) {
       host.createEl("h4", { cls: "feuillets-layout-summary-title", text: t(titleKey) });
@@ -375,137 +371,29 @@ export class LayoutEditor {
 
     switch (page) {
       case "page":
-        this.renderSummaryPageDomain(this.inspectorEl);
-        break;
-      case "page-format":
-        this.renderPageFormatInspector(this.inspectorEl);
-        break;
-      case "page-margins":
-        this.renderPageMarginsInspector(this.inspectorEl);
-        break;
-      case "page-header":
-        this.renderHeaderInspector(this.inspectorEl);
-        break;
-      case "page-footer":
-        this.renderFooterInspector(this.inspectorEl);
+        this.selected = "page";
+        this.renderPageInspector(this.inspectorEl);
+        if (this.onSelectionChange) this.onSelectionChange("page");
         break;
       case "text":
-        this.renderSummaryTextDomain(this.inspectorEl);
-        break;
-      case "text-current":
-        this.renderBodyTextInspector(this.inspectorEl);
-        break;
-      case "text-paragraphs":
-        this.renderBodyParagraphInspector(this.inspectorEl);
-        break;
-      case "text-options":
-        this.renderBodyOptionsInspector(this.inspectorEl);
+        this.selected = "body";
+        this.renderBodyInspector(this.inspectorEl);
+        if (this.onSelectionChange) this.onSelectionChange("body");
         break;
       case "headings":
-        this.renderSummaryHeadingsDomain(this.inspectorEl);
-        break;
-      case "heading-h1":
-      case "heading-h2":
-      case "heading-h3":
-      case "heading-h4":
-      case "heading-h5":
-      case "heading-h6": {
-        const level = page.replace("heading-", "") as HeadingLevel;
         this.selected = "headings";
-        this.renderHeadingLevelInspector(this.inspectorEl, level);
+        this.renderHeadingsInspector(this.inspectorEl);
         if (this.onSelectionChange) this.onSelectionChange("headings");
         break;
-      }
       case "elements":
-        this.renderSummaryElementsDomain(this.inspectorEl);
-        break;
-      case "blockquote":
         this.selected = "blockquote";
-        this.renderBlockquoteStyleInspector(this.inspectorEl);
-        if (this.onSelectionChange) this.onSelectionChange("blockquote");
-        break;
-      case "scene-divider":
-        this.selected = "blockquote";
-        this.renderSceneDividerInspector(this.inspectorEl);
+        this.renderBlockquoteInspector(this.inspectorEl);
         if (this.onSelectionChange) this.onSelectionChange("blockquote");
         break;
       case "slides":
         this.renderSlidesInspector(this.inspectorEl);
         break;
     }
-  }
-
-  private renderSummaryPageDomain(host: HTMLElement): void {
-    const list = host.createDiv({ cls: "feuillets-layout-summary" });
-
-    this.renderSummarySubRow(list, "page-format", "modal.layout.format", () => {
-      const size = this.template.page.size || "A4";
-      const orientation = this.template.page.orientation;
-      return `${size} · ${t(`modal.layout.${orientation}`)}`;
-    });
-
-    this.renderSummarySubRow(list, "page-margins", "modal.layout.marginsGroup", () => {
-      const { top, bottom, left, right } = this.template.page.marginsCm;
-      const columns = this.template.page.columns.count;
-      if (top === bottom && left === right && top === left) {
-        const value = getLocale() === "fr" ? String(top).replace(".", ",") : String(top);
-        return `${value} cm · ${columns} col.`;
-      }
-      return `${columns} col.`;
-    });
-
-    this.renderSummarySubRow(list, "page-header", "modal.layout.header", () => {
-      return this.template.header.enabled ? t("modal.layout.enabled") : t("modal.layout.disabled");
-    });
-
-    this.renderSummarySubRow(list, "page-footer", "modal.layout.footer", () => {
-      return this.template.footer.enabled ? t("modal.layout.enabled") : t("modal.layout.disabled");
-    });
-  }
-
-  private renderSummaryTextDomain(host: HTMLElement): void {
-    const list = host.createDiv({ cls: "feuillets-layout-summary" });
-
-    this.renderSummarySubRow(list, "text-current", "modal.layout.currentText", () => {
-      const body = this.template.body;
-      const font = body.fontFamily || "";
-      const size = body.fontSizePt || 0;
-      return `${this.displayFontFamily(font)} · ${size} pt · ${this.alignmentLabel(body.align || "justify")}`;
-    });
-
-    this.renderSummarySubRow(list, "text-paragraphs", "modal.layout.paragraphsGroup", () => {
-      const lineHeight = this.template.body.lineHeight || 1;
-      const indent = this.template.body.firstLineIndentPt || 0;
-      return `${t("modal.layout.lineHeight")} ${lineHeight} · ${t("modal.layout.summaryIndent")} ${indent} pt`;
-    });
-
-    this.renderSummarySubRow(list, "text-options", "modal.layout.typographyShort", () => {
-      return "";
-    });
-  }
-
-  private renderSummaryHeadingsDomain(host: HTMLElement): void {
-    const list = host.createDiv({ cls: "feuillets-layout-summary" });
-    for (const level of ["h1", "h2", "h3", "h4", "h5", "h6"] as const) {
-      const headingKey = `modal.layout.${level}`;
-      this.renderSummarySubRow(list, `heading-${level}` as LayoutSummaryPage, headingKey, () => {
-        const size = this.template.headings[level].fontSizePt;
-        if (size !== undefined && size > 0) return `${size} pt`;
-        return t("modal.layout.inherited");
-      });
-    }
-  }
-
-  private renderSummaryElementsDomain(host: HTMLElement): void {
-    const list = host.createDiv({ cls: "feuillets-layout-summary" });
-
-    this.renderSummarySubRow(list, "blockquote", "modal.layout.blockquoteLabel", () => {
-      return "";
-    });
-
-    this.renderSummarySubRow(list, "scene-divider", "modal.layout.sceneSeparatorsShort", () => {
-      return "";
-    });
   }
 
   /* GRAMMAIRE « PAGE DE NAVIGATION » (micro-correctif visuel) : une ligne =
@@ -524,7 +412,7 @@ export class LayoutEditor {
     if (status) {
       row.createSpan({ cls: "feuillets-layout-summary-status", text: status });
     }
-    const chevron = row.createSpan({ cls: "feuillets-layout-summary-chevron" });
+    const chevron = row.createSpan({ cls: "feuillets-layout-summary-chevron", attr: { "aria-hidden": "true" } });
     setIcon(chevron, "chevron-right");
 
     const open = (): void => this.openSummaryPage(page);
@@ -537,85 +425,26 @@ export class LayoutEditor {
     });
   }
 
-  private renderSummaryBackBar(host: HTMLElement, page: LayoutSummaryPage): void {
-    const backBar = host.createDiv({ cls: "feuillets-layout-summary-back" });
-    const backBtn = backBar.createEl("button", { cls: "feuillets-back-btn" });
-    const iconSpan = backBtn.createSpan({ cls: "feuillets-back-icon" });
+  private renderSummaryBackBar(host: HTMLElement): void {
+    const label = t("layoutWorkspace.displayText");
+    const backBar = host.createDiv({ cls: "feuillets-notes-back-bar feuillets-layout-summary-back" });
+    const backBtn = backBar.createEl("button", { type: "button", cls: "feuillets-back-btn", attr: { "aria-label": label } });
+    const iconSpan = backBtn.createSpan({ cls: "feuillets-back-icon", attr: { "aria-hidden": "true" } });
     setIcon(iconSpan, "arrow-left");
-    backBtn.prepend(iconSpan);
-
-    /* UN SEUL Retour, toujours vers le parent immédiat (§24) — la carte
-       SUMMARY_PARENT est l'unique source de vérité du chemin de retour. */
-    const parent = LayoutEditor.SUMMARY_PARENT[page];
-    const text = backBtn.createSpan();
-    text.textContent = ` ${t(this.summaryPageLabelKey(parent))}`;
+    backBtn.createSpan({ text: label });
 
     backBtn.addEventListener("click", () => {
-      this.setSummaryPage(parent);
+      this.setSummaryPage("home");
     });
   }
 
-  /** Parent immédiat de chaque page summary — le retour est toujours celui
-   * vers cette page parente, jamais un saut vers le sommaire racine. */
-  private static readonly SUMMARY_PARENT: Record<LayoutSummaryPage, LayoutSummaryPage> = {
-    home: "home",
-    page: "home",
-    "page-format": "page",
-    "page-margins": "page",
-    "page-header": "page",
-    "page-footer": "page",
-    text: "home",
-    "text-current": "text",
-    "text-paragraphs": "text",
-    "text-options": "text",
-    headings: "home",
-    "heading-h1": "headings",
-    "heading-h2": "headings",
-    "heading-h3": "headings",
-    "heading-h4": "headings",
-    "heading-h5": "headings",
-    "heading-h6": "headings",
-    elements: "home",
-    blockquote: "elements",
-    "scene-divider": "elements",
-    slides: "home",
-  };
-
-  /** Libellé affiché par le bouton Retour — le nom de la page parente. */
-  private summaryPageLabelKey(page: LayoutSummaryPage): string {
-    switch (page) {
-      case "page": return "modal.layout.categoryPage";
-      case "text": return "modal.layout.categoryText";
-      case "headings": return "modal.layout.categoryHeadings";
-      case "elements": return "modal.layout.categoryElements";
-      case "slides": return "layoutWorkspace.slides";
-      default: return "layoutWorkspace.displayText";
-    }
-  }
-
-  /** Titre affiché en tête d'une page summary — "home", en-tête et pied de
-   * page n'en ont pas (leurs inspecteurs posent déjà leur propre sous-titre). */
+  /** Titre affiché en tête d'une page summary. */
   private summaryPageTitleKey(page: LayoutSummaryPage): string | null {
     switch (page) {
       case "page": return "modal.layout.categoryPage";
-      case "page-format": return "modal.layout.formatOrientation";
-      case "page-margins": return "modal.layout.marginsColumns";
-      case "page-header": return null;
-      case "page-footer": return null;
       case "text": return "modal.layout.categoryText";
-      case "text-current": return "modal.layout.currentText";
-      case "text-paragraphs": return "modal.layout.paragraphsGroup";
-      case "text-options": return "modal.layout.typographicOptions";
       case "headings": return "modal.layout.categoryHeadings";
-      case "heading-h1": return "modal.layout.h1";
-      case "heading-h2": return "modal.layout.h2";
-      case "heading-h3": return "modal.layout.h3";
-      case "heading-h4": return "modal.layout.h4";
-      case "heading-h5": return "modal.layout.h5";
-      case "heading-h6": return "modal.layout.h6";
       case "elements": return "modal.layout.categoryElements";
-      case "blockquote": return "modal.layout.blockquoteLabel";
-      case "scene-divider": return "modal.layout.sceneSeparatorLabel";
       case "slides": return "layoutWorkspace.slides";
       default: return null;
     }
@@ -999,7 +828,7 @@ export class LayoutEditor {
         if (v === "portrait" || v === "landscape") this.template.page.orientation = v;
         await this.saveTemplate();
       }));
-    new Setting(insp).setName(t("modal.layout.outputLayout")).setClass("feuillets-setting-compact").addDropdown((d) => d
+    new Setting(insp).setName(t("modal.layout.outputLayout")).addDropdown((d) => d
       .addOption("single", t("modal.layout.singlePage"))
       .addOption("two-up-successive", t("modal.layout.twoUpSuccessive"))
       .addOption("two-up-duplicate", t("modal.layout.twoUpDuplicate"))
@@ -1008,7 +837,7 @@ export class LayoutEditor {
         if (v === "single" || v === "two-up-successive" || v === "two-up-duplicate") this.template.page.outputLayout = v;
         await this.saveTemplate();
       }));
-    new Setting(insp).setName(t("modal.layout.semanticRoleMarkers")).setClass("feuillets-setting-compact").addDropdown((d) => d
+    new Setting(insp).setName(t("modal.layout.semanticRoleMarkers")).addDropdown((d) => d
       .addOption("legacy", t("modal.layout.semanticRoleMarkersLegacy"))
       .addOption("show", t("modal.layout.semanticRoleMarkersShow"))
       .addOption("hide", t("modal.layout.semanticRoleMarkersHide"))
@@ -1225,7 +1054,7 @@ export class LayoutEditor {
       this.renderHeadingLevelInspector(editor, this.selectedHeading);
     };
     for (const level of ["h1", "h2", "h3", "h4", "h5", "h6"] as const) {
-      const button = picker.createEl("button", { cls: "feuillets-heading-level", text: level.toUpperCase() });
+      const button = picker.createEl("button", { type: "button", cls: "feuillets-heading-level", text: level.toUpperCase() });
       button.toggleClass("is-active", this.selectedHeading === level);
       button.addEventListener("click", () => {
         this.selectedHeading = level;

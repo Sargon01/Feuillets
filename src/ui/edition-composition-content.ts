@@ -1,7 +1,13 @@
-import { Notice, setIcon, type App, type TFile, type TFolder } from "obsidian";
+import { Notice, Setting, setIcon, setTooltip, type App, type TFile, type TFolder } from "obsidian";
 import { t, getLocale } from "../i18n/index.js";
 import { detectProjectStructureLocale } from "../services/folder-structure.js";
 import { projectCreationNames } from "../i18n/project-creation.js";
+import {
+  currentExportDerivation,
+  rememberExportDerivation,
+  type ContentDerivationSelection,
+  type ExportWorkflowPlugin,
+} from "../services/export-workflow.js";
 import { FirstPagePanel, type FirstPagePanelPlugin } from "./first-page-panel.js";
 import { FrontMatterPanel, type FrontMatterPanelPlugin } from "./front-matter-panel.js";
 import { ContentsPanel, type ContentsPanelPlugin } from "./contents-panel.js";
@@ -63,7 +69,7 @@ type CompositionSettings = FeuilletsSettings & DefaultSettings;
  * disparaissent en tant que rubriques séparées.
  * Passe ergonomique finale : trois groupes (AVANT, MANUSCRIT, APRÈS) avec
  * sous-pages respectant l'ordre de compilation réel. */
-type CompositionSection = "summary" | "before" | "manuscript" | "variants" | "extractions" | "collections" | "after" | "firstPage" | "frontMatter" | "structure";
+export type CompositionSection = "summary" | "firstPage" | "frontMatter" | "publication" | "structure";
 
 export type EditionCompositionContentPlugin = FirstPagePanelPlugin
   & FrontMatterPanelPlugin
@@ -95,6 +101,7 @@ export type EditionCompositionContentPlugin = FirstPagePanelPlugin
      * six panneaux — voir main.ts editorialRootForComposition(). */
     editorialRootForComposition(): TFolder | null;
     getCentralPreviewView?(): CentralPreviewRefresher | null;
+    activeExportDerivation?: ExportWorkflowPlugin["activeExportDerivation"];
   };
 
 export type EditionCompositionContentOptions = {
@@ -111,6 +118,8 @@ export type EditionCompositionContentOptions = {
    * d'afficher ou non son « Retour à Édition » : aucun état partagé, aucune
    * donnée, aucun déclenchement de leaf. */
   onNavigationRootChange?: (isRoot: boolean) => void;
+  /** Section initiale facultative (ex. ouverture directe sur « Publication »). */
+  initialSection?: CompositionSection;
 };
 
 /** Sous-section "Composition de l'ouvrage" de l'espace central Édition —
@@ -136,7 +145,6 @@ export class EditionCompositionContent {
   private onNavigationRootChangeOpt: ((isRoot: boolean) => void) | undefined;
   private selectedSection: CompositionSection = "summary";
   private bodyEl: HTMLElement | null = null;
-  private contentListEl: HTMLElement | null = null;
   private presetsEl: HTMLElement | null = null;
   private presetAddButton: HTMLButtonElement | null = null;
   private presetControls = new Map<keyof OuvrageCompositionConfig, HTMLInputElement>();
@@ -169,6 +177,7 @@ export class EditionCompositionContent {
   ) {
     this.onChangeOpt = opts.onChange;
     this.onNavigationRootChangeOpt = opts.onNavigationRootChange;
+    this.selectedSection = opts.initialSection ?? "summary";
   }
 
   /** Réattache le composant à un nouveau conteneur — l'hôte reconstruit son
@@ -254,7 +263,6 @@ export class EditionCompositionContent {
     const body = this.bodyEl;
     if (!body) return;
     body.empty();
-    this.contentListEl = null;
     this.presetsEl = null;
     this.presetAddButton = null;
     this.presetControls.clear();
@@ -265,18 +273,13 @@ export class EditionCompositionContent {
 
     const renderPromise =
       this.selectedSection === "summary" ? this.renderSummary(body)
-      : this.selectedSection === "before" ? this.renderBeforeSubpage(body)
-      : this.selectedSection === "manuscript" ? this.renderManuscriptSubpage(body)
-      : this.selectedSection === "variants" ? this.renderVariantsSubpage(body)
-      : this.selectedSection === "extractions" ? this.renderExtractionsSubpage(body)
-      : this.selectedSection === "collections" ? this.renderCollectionsSubpage(body)
-      : this.selectedSection === "after" ? this.renderAfterSubpage(body)
+      : this.selectedSection === "publication" ? this.renderPublicationSubpage(body)
       : this.selectedSection === "firstPage" ? this.renderFirstPageSubpage(body)
       : this.selectedSection === "frontMatter" ? this.renderFrontMatterSubpage(body)
       : this.renderStructureSubpage(body);
 
     /* Le parent (sidebar embedded) ne veut savoir QUE si le composant est
-       sur sa page racine (sommaire) — « Retour à Édition » n'est rendu que
+       sur sa page racine (sommaire) — « Édition » n'est rendu que
        dans ce cas seul (voir SidebarFeuilletsView). */
     if (this.onNavigationRootChangeOpt) this.onNavigationRootChangeOpt(this.selectedSection === "summary");
 
@@ -284,44 +287,25 @@ export class EditionCompositionContent {
   }
 
   private subpageTitle(section: CompositionSection): string {
-    if (section === "before") return t("compositionSummary.beforeManuscript");
-    if (section === "manuscript") return t("compositionSummary.theManuscript");
-    if (section === "variants") return t("contentVariants.title");
-    if (section === "extractions") return t("contentExtractions.title");
-    if (section === "collections") return t("contentCollections.title");
-    if (section === "after") return t("compositionSummary.afterManuscript");
+    if (section === "publication") return t("compositionSummary.publicationRow");
     if (section === "firstPage") return t("preview.export.firstPage");
     if (section === "frontMatter") return t("frontMatter.sectionTitle");
     if (section === "structure") return t("compositionSummary.structureRow");
     return "";
   }
 
-  private parentSection(section: CompositionSection): CompositionSection {
-    if (section === "firstPage" || section === "frontMatter") return "before";
-    if (section === "variants") return "manuscript";
-    if (section === "extractions") return "manuscript";
-    if (section === "collections") return "manuscript";
-    if (section === "structure") return "manuscript";
-    return "summary";
-  }
-
-  /** En-tête de sous-page — GRAMMAIRE « PAGE DE NAVIGATION » (micro-correctif
-   * visuel) : le Retour (‹, vers la page parente) et le titre de la sous-page
-   * sont DEUX LIGNES VERTICALES distinctes sous eux (.feuillets-composition-
-   * subpage-header est une colonne) — jamais retour + titre dans le même
-   * flex-row, jamais de nav permanente à côté. */
+  /** En-tête de sous-page — barre de retour canonique (`arrow-left` + libellé
+   * court « Composition ») puis titre de sous-page. */
   private renderSubpageHeader(parent: HTMLElement, title: string): void {
     const header = parent.createDiv({ cls: "feuillets-composition-subpage-header" });
-    const back = header.createEl("button", { cls: "feuillets-composition-back" });
-    setIcon(back, "chevron-left");
-    const parent_section = this.parentSection(this.selectedSection);
-    const backText = parent_section === "summary" ? t("compositionSummary.backToComposition")
-                   : parent_section === "before" ? t("compositionSummary.backToBefore")
-                   : parent_section === "manuscript" ? t("compositionSummary.backToManuscript")
-                   : t("compositionSummary.backToComposition");
+    const backBar = header.createDiv({ cls: "feuillets-notes-back-bar" });
+    const back = backBar.createEl("button", { type: "button", cls: "feuillets-back-btn feuillets-composition-back" });
+    const backIcon = back.createSpan({ cls: "feuillets-back-icon", attr: { "aria-hidden": "true" } });
+    setIcon(backIcon, "arrow-left");
+    const backText = t("compositionSummary.backToComposition");
     back.createSpan({ text: backText });
     back.setAttribute("aria-label", backText);
-    back.addEventListener("click", () => void this.navigateTo(parent_section));
+    back.addEventListener("click", () => void this.navigateTo("summary"));
     header.createDiv({ cls: "feuillets-composition-subpage-title", text: title });
   }
 
@@ -333,14 +317,77 @@ export class EditionCompositionContent {
 
   /* ============================ Sommaire ================================ */
 
+  /** Sommaire aplati de Composition : les trois groupes Avant le manuscrit,
+   * Le manuscrit et Après le manuscrit sont directement accessibles sur la
+   * page racine, sans niveau intermédiaire supplémentaire. */
   private async renderSummary(body: HTMLElement): Promise<void> {
-    this.renderSummaryRow(body, t("compositionSummary.beforeManuscript"), null, () => void this.navigateTo("before"));
-    this.renderSummaryRow(body, t("compositionSummary.theManuscript"), null, () => void this.navigateTo("manuscript"));
-    this.renderSummaryRow(body, t("compositionSummary.afterManuscript"), null, () => void this.navigateTo("after"));
-    /* RECTIFICATION UI LOT 5B : le retour à l'héritage (« Utiliser les
-       réglages du projet ») vit désormais dans le bloc de contexte commun
-       (renderContextBlock()), visible depuis toutes les sous-pages — plus
-       ici spécifiquement, pour ne jamais le dupliquer. */
+    this.groupLabel(body, t("compositionSummary.beforeManuscript"));
+    this.renderSummaryRow(body, t("preview.export.firstPage"), this.firstPageStatusLabel(), () => void this.navigateTo("firstPage"));
+    this.renderSummaryRow(body, t("frontMatter.sectionTitle"), null, () => void this.navigateTo("frontMatter"));
+    if (this.binding) {
+      const contentsEl = body.createDiv();
+      this.contentsPanel = new ContentsPanel(this.app, this.plugin, contentsEl, this.binding, this.panelCallbacks());
+      await this.contentsPanel.renderSummary();
+
+      const tablesEl = body.createDiv();
+      this.tablesPanel = new TablesPanel(this.app, this.plugin, tablesEl, this.binding, this.panelCallbacks());
+      await this.tablesPanel.render();
+    }
+
+    this.groupLabel(body, t("compositionSummary.theManuscript"));
+    this.renderManuscriptContentRow(body);
+    const publicationStatus = await this.publicationSummaryStatus();
+    this.renderSummaryRow(body, t("compositionSummary.publicationRow"), publicationStatus, () => void this.navigateTo("publication"));
+    this.renderSummaryRow(body, t("compositionSummary.structureRow"), null, () => void this.navigateTo("structure"));
+
+    this.groupLabel(body, t("compositionSummary.afterManuscript"));
+    if (this.binding && this.editorialRoot) {
+      const tocEl = body.createDiv();
+      this.contentsPanel = new ContentsPanel(this.app, this.plugin, tocEl, this.binding, this.panelCallbacks());
+      await this.contentsPanel.renderTableOfContents();
+
+      const bibliographyEl = body.createDiv();
+      this.bibliographyPanel = new BibliographyPanel(this.app, this.plugin, bibliographyEl, this.binding, this.panelCallbacks(), this.editorialRoot);
+      await this.bibliographyPanel.render();
+
+      const annexesEl = body.createDiv();
+      this.annexesPanel = new AnnexesPanel(this.app, this.plugin, annexesEl, this.binding, this.editorialRoot, this.panelCallbacks());
+      await this.annexesPanel.render();
+    }
+  }
+
+  private async publicationSummaryStatus(): Promise<string | null> {
+    const parts: string[] = [];
+    try {
+      const store = await loadContentVariants(this.app, this.plugin.settings, this.editorialRoot);
+      const selected = store.variants.find((variant) => variant.id === store.selectedVariantId);
+      if (selected) parts.push(selected.name);
+    } catch (error) {
+      if (!(error instanceof ContentVariantsFileCorruptedError)) throw error;
+      parts.push(t("contentVariants.errorStatus"));
+    }
+
+    const derivation = currentExportDerivation(this.plugin, this.editorialRoot?.path);
+    if (derivation.kind === "extraction") {
+      try {
+        const store = await loadContentExtractions(this.app, this.plugin.settings, this.editorialRoot);
+        const item = store.extractions.find((entry) => entry.id === derivation.id);
+        parts.push(item ? item.name : t("contentVariants.errorStatus"));
+      } catch (error) {
+        if (!(error instanceof ContentExtractionsFileCorruptedError)) throw error;
+        parts.push(t("contentVariants.errorStatus"));
+      }
+    } else if (derivation.kind === "collection") {
+      try {
+        const store = await loadContentCollections(this.app, this.plugin.settings, this.editorialRoot);
+        const item = store.collections.find((entry) => entry.id === derivation.id);
+        parts.push(item ? item.name : t("contentVariants.errorStatus"));
+      } catch (error) {
+        if (!(error instanceof ContentCollectionsFileCorruptedError)) throw error;
+        parts.push(t("contentVariants.errorStatus"));
+      }
+    }
+    return parts.length > 0 ? parts.join(" · ") : null;
   }
 
   /** `this.renderPromise` doit être réassigné de façon SYNCHRONE dès le
@@ -379,14 +426,12 @@ export class EditionCompositionContent {
     row.createSpan({ cls: "feuillets-project-row-label", text: label });
     const actions = row.createDiv({ cls: "feuillets-project-row-actions" });
     if (status) actions.createSpan({ cls: "feuillets-edition-count", text: status });
-    const chevron = actions.createEl("button", { cls: "clickable-icon" });
+    const chevron = actions.createSpan({ cls: "feuillets-edition-row-chevron", attr: { "aria-hidden": "true" } });
     setIcon(chevron, "chevron-right");
-    chevron.setAttribute("aria-label", label);
     row.addEventListener("click", onActivate);
     row.addEventListener("keydown", (event: KeyboardEvent) => {
       if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onActivate(); }
     });
-    chevron.addEventListener("click", (event) => { event.stopPropagation(); onActivate(); });
   }
 
   private renderManuscriptContentRow(parent: HTMLElement): void {
@@ -401,83 +446,161 @@ export class EditionCompositionContent {
 
   /* ============================ Sous-pages =============================== */
 
-  /** Composition → Avant le manuscrit : quatre entrées. Première page et Pages
-   * liminaires ouvrent des sous-pages ; Sommaire et Tables affichent leurs
-   * panneaux existants directement. */
-  private async renderBeforeSubpage(body: HTMLElement): Promise<void> {
-    this.renderSummaryRow(body, t("preview.export.firstPage"), this.firstPageStatusLabel(), () => void this.navigateTo("firstPage"));
-    this.renderSummaryRow(body, t("frontMatter.sectionTitle"), null, () => void this.navigateTo("frontMatter"));
-
-    if (!this.binding) return;
-    const contentsEl = body.createDiv();
-    this.contentsPanel = new ContentsPanel(this.app, this.plugin, contentsEl, this.binding, this.panelCallbacks());
-    await this.contentsPanel.renderSummary();
-
-    const tablesEl = body.createDiv();
-    this.tablesPanel = new TablesPanel(this.app, this.plugin, tablesEl, this.binding, this.panelCallbacks());
-    await this.tablesPanel.render();
-  }
-
-  /** Composition → Le manuscrit : quatre entrées dans l'ordre du pipeline. */
-  private async renderManuscriptSubpage(body: HTMLElement): Promise<void> {
-    this.renderManuscriptContentRow(body);
-    let status: string | null = null;
-    try {
-      const store = await loadContentVariants(this.app, this.plugin.settings, this.editorialRoot);
-      const selected = store.variants.find((variant) => variant.id === store.selectedVariantId);
-      status = selected?.name || null;
-    } catch (error) {
-      if (!(error instanceof ContentVariantsFileCorruptedError)) throw error;
-      status = t("contentVariants.errorStatus");
-    }
-    this.renderSummaryRow(body, t("contentVariants.title"), status, () => void this.navigateTo("variants"));
-    this.renderSummaryRow(body, t("contentExtractions.title"), null, () => void this.navigateTo("extractions"));
-    this.renderSummaryRow(body, t("contentCollections.title"), null, () => void this.navigateTo("collections"));
-    this.renderSummaryRow(body, t("compositionSummary.structureRow"), null, () => void this.navigateTo("structure"));
-  }
-
-  private async renderVariantsSubpage(body: HTMLElement): Promise<void> {
-    body.createDiv({ cls: "feuillets-notes-sub feuillets-content-variants-hint", text: t("contentVariants.optionalHint") });
-    const store = await loadContentVariants(this.app, this.plugin.settings, this.editorialRoot).catch((error: unknown) => {
-      if (!(error instanceof ContentVariantsFileCorruptedError)) throw error;
-      return null;
-    });
-    if (!store) {
-      body.createDiv({ cls: "feuillets-content-variants-error", text: t("contentVariants.invalidFile") });
-      return;
-    }
-    if (store.variants.length > 0) {
-      const row = body.createDiv({ cls: "feuillets-properties-row feuillets-edition-row feuillets-content-selection-control" });
-      row.createSpan({ cls: "feuillets-properties-key", text: t("contentVariants.use") });
-      const select = row.createEl("select");
-      select.createEl("option", { value: "", text: t("contentVariants.none") });
-      for (const variant of store.variants) select.createEl("option", { value: variant.id, text: variant.name });
-      select.value = store.selectedVariantId || "";
-      select.setAttribute("aria-label", t("contentVariants.use"));
-      select.addEventListener("change", () => {
-        this.renderPromise = this.changeSelectedVariant(select.value || null);
+  /** Sous-page unifiée « Publication » : regroupe les sélecteurs actifs
+   * (variante active + contenu produit) et les trois mécanismes existants
+   * (Variantes, Extractions, Collections) sans changer leur modèle de données
+   * ni leurs modales. */
+  private async renderPublicationSubpage(body: HTMLElement): Promise<void> {
+    const variantsResult = await loadContentVariants(this.app, this.plugin.settings, this.editorialRoot)
+      .then((store) => ({ store, corrupted: false }))
+      .catch((error: unknown) => {
+        if (!(error instanceof ContentVariantsFileCorruptedError)) throw error;
+        return { store: null, corrupted: true };
       });
+    const extractionsResult = await loadContentExtractions(this.app, this.plugin.settings, this.editorialRoot)
+      .then((store) => ({ store, corrupted: false }))
+      .catch((error: unknown) => {
+        if (!(error instanceof ContentExtractionsFileCorruptedError)) throw error;
+        return { store: null, corrupted: true };
+      });
+    const collectionsResult = await loadContentCollections(this.app, this.plugin.settings, this.editorialRoot)
+      .then((store) => ({ store, corrupted: false }))
+      .catch((error: unknown) => {
+        if (!(error instanceof ContentCollectionsFileCorruptedError)) throw error;
+        return { store: null, corrupted: true };
+      });
+
+    const variantsStore = variantsResult.store;
+    const extractions = extractionsResult.store?.extractions || [];
+    const collections = collectionsResult.store?.collections || [];
+    const activeDerivation = currentExportDerivation(this.plugin, this.editorialRoot?.path);
+    const extractionUnavailable = activeDerivation.kind === "extraction"
+      && !extractionsResult.corrupted
+      && !extractions.some((item) => item.id === activeDerivation.id);
+    const collectionUnavailable = activeDerivation.kind === "collection"
+      && !collectionsResult.corrupted
+      && !collections.some((item) => item.id === activeDerivation.id);
+
+    // 1. Sélecteurs actifs (Variante active + Contenu produit)
+    const hasVariantOptions = !variantsResult.corrupted && !!variantsStore && variantsStore.variants.length > 0;
+    const hasDerivationOptions = extractions.length > 0 || collections.length > 0
+      || (activeDerivation.kind === "extraction" && (extractionsResult.corrupted || extractionUnavailable))
+      || (activeDerivation.kind === "collection" && (collectionsResult.corrupted || collectionUnavailable));
+
+    if (hasVariantOptions || hasDerivationOptions) {
+      const activeSection = body.createDiv({ cls: "feuillets-publication-active-section" });
+      if (hasVariantOptions && variantsStore) {
+        new Setting(activeSection)
+          .setName(t("publication.activeVariant"))
+          .setClass("feuillets-setting-compact")
+          .addDropdown((dropdown) => {
+            dropdown.addOption("", t("contentVariants.none"));
+            for (const variant of variantsStore.variants) dropdown.addOption(variant.id, variant.name);
+            dropdown.setValue(variantsStore.selectedVariantId || "");
+            dropdown.selectEl?.setAttribute("aria-label", t("publication.activeVariant"));
+            dropdown.onChange((value) => {
+              this.renderPromise = this.changeSelectedVariant(value || null);
+            });
+          });
+      }
+      if (hasDerivationOptions) {
+        new Setting(activeSection)
+          .setName(t("contentDerivation.select"))
+          .setClass("feuillets-setting-compact")
+          .addDropdown((dropdown) => {
+            dropdown.addOption("full", t("contentDerivation.fullDocument"));
+            for (const extraction of extractions) {
+              dropdown.addOption(`extraction:${extraction.id}`, `${t("contentDerivation.extractionPrefix")} ${extraction.name}`);
+            }
+            if (activeDerivation.kind === "extraction" && (extractionsResult.corrupted || extractionUnavailable)) {
+              dropdown.addOption(`extraction:${activeDerivation.id}`, `${t("contentDerivation.extractionPrefix")} ${t("contentDerivation.unavailableExtraction")}`);
+            }
+            for (const collection of collections) {
+              dropdown.addOption(`collection:${collection.id}`, `${t("contentDerivation.collectionPrefix")} ${collection.name}`);
+            }
+            if (activeDerivation.kind === "collection" && (collectionsResult.corrupted || collectionUnavailable)) {
+              dropdown.addOption(`collection:${activeDerivation.id}`, `${t("contentDerivation.collectionPrefix")} ${t("contentDerivation.unavailableCollection")}`);
+            }
+            const currentVal = activeDerivation.kind === "full" ? "full" : `${activeDerivation.kind}:${activeDerivation.id}`;
+            dropdown.setValue(currentVal);
+            dropdown.selectEl?.setAttribute("aria-label", t("contentDerivation.select"));
+            dropdown.onChange((value) => {
+              this.renderPromise = this.changeSelectedDerivation(this.derivationFromValue(value));
+            });
+          });
+      }
     }
-    this.contentListEl = body.createDiv({ cls: "feuillets-content-entry-list" });
-    this.renderVariantList(this.contentListEl, store);
-    const add = body.createEl("button", { text: t("contentVariants.newVariant"), cls: "feuillets-content-variant-add" });
-    add.addEventListener("click", () => this.openVariantModal(null));
+
+    // 2. Variantes de contenu
+    const variantsSection = body.createDiv({ cls: "feuillets-publication-section" });
+    this.groupLabel(variantsSection, t("contentVariants.title"));
+    variantsSection.createDiv({ cls: "feuillets-notes-sub feuillets-content-variants-hint", text: t("contentVariants.optionalHint") });
+    if (variantsResult.corrupted || !variantsStore) {
+      variantsSection.createDiv({ cls: "feuillets-content-variants-error", text: t("contentVariants.invalidFile") });
+    } else {
+      const list = variantsSection.createDiv({ cls: "feuillets-content-entry-list" });
+      this.renderVariantList(list, variantsStore);
+      const add = variantsSection.createEl("button", { type: "button", text: t("contentVariants.newVariant"), cls: "feuillets-content-variant-add" });
+      add.addEventListener("click", () => this.openVariantModal(null));
+    }
+
+    // 3. Extractions de contenu
+    const extractionsSection = body.createDiv({ cls: "feuillets-publication-section" });
+    this.groupLabel(extractionsSection, t("contentExtractions.title"));
+    extractionsSection.createDiv({ cls: "feuillets-notes-sub feuillets-content-extractions-hint", text: t("contentExtractions.optionalHint") });
+    if (extractionsResult.corrupted) {
+      extractionsSection.createDiv({ cls: "feuillets-content-extractions-error", text: t("contentExtractions.invalidFile") });
+    } else {
+      const list = extractionsSection.createDiv({ cls: "feuillets-content-entry-list" });
+      if (extractions.length === 0) this.renderContentEmptyState(list, t("contentExtractions.empty"), "feuillets-content-extractions-empty");
+      const activeExtractionId = activeDerivation.kind === "extraction" ? activeDerivation.id : null;
+      for (const extraction of extractions) this.renderExtractionRow(list, extraction, activeExtractionId);
+      const add = extractionsSection.createEl("button", { type: "button", text: t("contentExtractions.newExtraction"), cls: "feuillets-content-extraction-add" });
+      add.addEventListener("click", () => this.openExtractionModal(null));
+    }
+
+    // 4. Collections de contenu
+    const collectionsSection = body.createDiv({ cls: "feuillets-publication-section" });
+    this.groupLabel(collectionsSection, t("contentCollections.title"));
+    collectionsSection.createDiv({ cls: "feuillets-notes-sub feuillets-content-collections-hint", text: t("contentCollections.optionalHint") });
+    if (collectionsResult.corrupted) {
+      collectionsSection.createDiv({ cls: "feuillets-content-collections-error", text: t("contentCollections.invalidFile") });
+    } else {
+      const list = collectionsSection.createDiv({ cls: "feuillets-content-entry-list" });
+      if (collections.length === 0) this.renderContentEmptyState(list, t("contentCollections.empty"), "feuillets-content-collections-empty");
+      const activeCollectionId = activeDerivation.kind === "collection" ? activeDerivation.id : null;
+      for (const collection of collections) this.renderCollectionRow(list, collection, activeCollectionId);
+      const add = collectionsSection.createEl("button", { type: "button", text: t("contentCollections.newCollection"), cls: "feuillets-content-collection-add" });
+      add.addEventListener("click", () => this.openCollectionModal(null));
+    }
   }
 
-  private async renderExtractionsSubpage(body: HTMLElement): Promise<void> {
-    body.createDiv({ cls: "feuillets-notes-sub feuillets-content-extractions-hint", text: t("contentExtractions.optionalHint") });
-    this.contentListEl = body.createDiv({ cls: "feuillets-content-entry-list" });
-    await this.renderExtractionList(this.contentListEl);
-    const add = body.createEl("button", { text: t("contentExtractions.newExtraction"), cls: "feuillets-content-extraction-add" });
-    add.addEventListener("click", () => this.openExtractionModal(null));
+  private derivationFromValue(value: string): ContentDerivationSelection {
+    if (value.startsWith("extraction:")) return { kind: "extraction", id: value.slice("extraction:".length) };
+    if (value.startsWith("collection:")) return { kind: "collection", id: value.slice("collection:".length) };
+    return { kind: "full" };
   }
 
-  private async renderCollectionsSubpage(body: HTMLElement): Promise<void> {
-    body.createDiv({ cls: "feuillets-notes-sub feuillets-content-collections-hint", text: t("contentCollections.optionalHint") });
-    this.contentListEl = body.createDiv({ cls: "feuillets-content-entry-list" });
-    await this.renderCollectionList(this.contentListEl);
-    const add = body.createEl("button", { text: t("contentCollections.newCollection"), cls: "feuillets-content-collection-add" });
-    add.addEventListener("click", () => this.openCollectionModal(null));
+  private async changeSelectedDerivation(selection: ContentDerivationSelection): Promise<void> {
+    rememberExportDerivation(this.plugin, selection, this.editorialRoot?.path);
+    const activeId = selection.kind === "full" ? null : `${selection.kind}:${selection.id}`;
+    const rows = this.bodyEl?.querySelectorAll(".feuillets-content-item") || [];
+    for (const row of Array.from(rows)) {
+      const derivationId = row.getAttribute("data-content-derivation-id");
+      if (!derivationId) continue;
+      const isSelected = derivationId === activeId;
+      row.toggleClass("feuillets-content-item-selected", isSelected);
+      const state = row.querySelector(".feuillets-content-entry-state");
+      const main = row.querySelector(".feuillets-content-entry-main") || row;
+      if (isSelected && !state) main.createSpan({ cls: "feuillets-content-entry-state", text: t("contentVariants.selected") });
+      if (!isSelected && state) state.remove();
+    }
+    await this.notifyPublicationChanged();
+  }
+
+  private async notifyPublicationChanged(): Promise<void> {
+    await this.plugin.getCentralPreviewView?.()?.refreshPreview();
+    await this.onChangeOpt?.();
   }
 
   private renderContentEmptyState(parent: HTMLElement, text: string, cls = "feuillets-content-empty"): void {
@@ -507,40 +630,19 @@ export class EditionCompositionContent {
     for (const variant of store.variants) this.renderVariantRow(parent, variant, store.selectedVariantId);
   }
 
-  private async renderExtractionList(parent: HTMLElement): Promise<void> {
-    parent.empty();
-    try {
-      const store = await loadContentExtractions(this.app, this.plugin.settings, this.editorialRoot);
-      if (store.extractions.length === 0) this.renderContentEmptyState(parent, t("contentExtractions.empty"), "feuillets-content-extractions-empty");
-      for (const extraction of store.extractions) this.renderExtractionRow(parent, extraction);
-    } catch (error) {
-      if (!(error instanceof ContentExtractionsFileCorruptedError)) throw error;
-      parent.createDiv({ cls: "feuillets-content-extractions-error", text: t("contentExtractions.invalidFile") });
-    }
-  }
-
-  private async renderCollectionList(parent: HTMLElement): Promise<void> {
-    parent.empty();
-    try {
-      const store = await loadContentCollections(this.app, this.plugin.settings, this.editorialRoot);
-      if (store.collections.length === 0) this.renderContentEmptyState(parent, t("contentCollections.empty"), "feuillets-content-collections-empty");
-      for (const collection of store.collections) this.renderCollectionRow(parent, collection);
-    } catch (error) {
-      if (!(error instanceof ContentCollectionsFileCorruptedError)) throw error;
-      parent.createDiv({ cls: "feuillets-content-collections-error", text: t("contentCollections.invalidFile") });
-    }
-  }
-
-  private renderCollectionRow(parent: HTMLElement, collection: ContentCollection): void {
-    const row = parent.createDiv({ cls: "feuillets-content-item" });
+  private renderCollectionRow(parent: HTMLElement, collection: ContentCollection, activeCollectionId: string | null): void {
+    const isSelected = collection.id === activeCollectionId;
+    const row = parent.createDiv({ cls: `feuillets-content-item${isSelected ? " feuillets-content-item-selected" : ""}` });
+    row.setAttribute("data-content-derivation-id", `collection:${collection.id}`);
     const content = row.createDiv({ cls: "feuillets-content-entry-main" });
     const name = content.createDiv({ cls: "feuillets-content-item-name", text: collection.name });
     name.setAttribute("title", collection.name);
     content.createDiv({ cls: "feuillets-content-item-summary", text: this.roleNamesSummary(collection.roles) });
+    if (isSelected) content.createSpan({ cls: "feuillets-content-entry-state", text: t("contentVariants.selected") });
     const actions = row.createDiv({ cls: "feuillets-content-item-actions" });
-    const edit = actions.createEl("button", { text: t("contentCollections.edit") });
+    const edit = actions.createEl("button", { type: "button", text: t("contentCollections.edit") });
     edit.addEventListener("click", (event) => { event.stopPropagation(); this.openCollectionModal(collection); });
-    const remove = actions.createEl("button", { text: t("contentCollections.delete") });
+    const remove = actions.createEl("button", { type: "button", text: t("contentCollections.delete") });
     remove.addEventListener("click", (event) => {
       event.stopPropagation();
       new ConfirmModal(this.app, t("contentCollections.deleteTitle"), t("contentCollections.deleteMessage", { name: collection.name }), t("contentCollections.delete"),
@@ -553,30 +655,37 @@ export class EditionCompositionContent {
       if (collection) await updateContentCollection(this.app, this.plugin.settings, collection.id, draft, this.editorialRoot);
       else await createContentCollection(this.app, this.plugin.settings, draft.name, draft.roles, this.editorialRoot);
       await this.refreshCurrentSection();
-      await this.onChangeOpt?.();
+      await this.notifyPublicationChanged();
     }).open();
   }
 
   private async removeCollection(id: string): Promise<void> {
     try {
       await deleteContentCollection(this.app, this.plugin.settings, id, this.editorialRoot);
+      const active = currentExportDerivation(this.plugin, this.editorialRoot?.path);
+      if (active.kind === "collection" && active.id === id) {
+        rememberExportDerivation(this.plugin, { kind: "full" }, this.editorialRoot?.path);
+      }
       await this.refreshCurrentSection();
-      await this.onChangeOpt?.();
+      await this.notifyPublicationChanged();
     } catch (error) {
       new Notice(t(contentCollectionErrorNoticeKey(error)));
     }
   }
 
-  private renderExtractionRow(parent: HTMLElement, extraction: ContentExtraction): void {
-    const row = parent.createDiv({ cls: "feuillets-content-item" });
+  private renderExtractionRow(parent: HTMLElement, extraction: ContentExtraction, activeExtractionId: string | null): void {
+    const isSelected = extraction.id === activeExtractionId;
+    const row = parent.createDiv({ cls: `feuillets-content-item${isSelected ? " feuillets-content-item-selected" : ""}` });
+    row.setAttribute("data-content-derivation-id", `extraction:${extraction.id}`);
     const content = row.createDiv({ cls: "feuillets-content-entry-main" });
     const name = content.createDiv({ cls: "feuillets-content-item-name", text: extraction.name });
     name.setAttribute("title", extraction.name);
     content.createDiv({ cls: "feuillets-content-item-summary", text: this.roleNamesSummary(extraction.triggerRoles) });
+    if (isSelected) content.createSpan({ cls: "feuillets-content-entry-state", text: t("contentVariants.selected") });
     const actions = row.createDiv({ cls: "feuillets-content-item-actions" });
-    const edit = actions.createEl("button", { text: t("contentExtractions.edit") });
+    const edit = actions.createEl("button", { type: "button", text: t("contentExtractions.edit") });
     edit.addEventListener("click", (event) => { event.stopPropagation(); this.openExtractionModal(extraction); });
-    const remove = actions.createEl("button", { text: t("contentExtractions.delete") });
+    const remove = actions.createEl("button", { type: "button", text: t("contentExtractions.delete") });
     remove.addEventListener("click", (event) => {
       event.stopPropagation();
       new ConfirmModal(this.app, t("contentExtractions.deleteTitle"), t("contentExtractions.deleteMessage", { name: extraction.name }), t("contentExtractions.delete"),
@@ -589,15 +698,19 @@ export class EditionCompositionContent {
       if (extraction) await updateContentExtraction(this.app, this.plugin.settings, extraction.id, draft, this.editorialRoot);
       else await createContentExtraction(this.app, this.plugin.settings, draft.name, draft.triggerRoles, this.editorialRoot);
       await this.refreshCurrentSection();
-      await this.onChangeOpt?.();
+      await this.notifyPublicationChanged();
     }).open();
   }
 
   private async removeExtraction(id: string): Promise<void> {
     try {
       await deleteContentExtraction(this.app, this.plugin.settings, id, this.editorialRoot);
+      const active = currentExportDerivation(this.plugin, this.editorialRoot?.path);
+      if (active.kind === "extraction" && active.id === id) {
+        rememberExportDerivation(this.plugin, { kind: "full" }, this.editorialRoot?.path);
+      }
       await this.refreshCurrentSection();
-      await this.onChangeOpt?.();
+      await this.notifyPublicationChanged();
     } catch (error) {
       new Notice(t(contentExtractionErrorNoticeKey(error)));
     }
@@ -612,11 +725,11 @@ export class EditionCompositionContent {
     name.setAttribute("title", variant.name);
     const includedRoles = SEMANTIC_ROLES.filter((role) => !variant.excludedRoles.includes(role));
     content.createDiv({ cls: "feuillets-content-item-summary", text: this.roleSummary(includedRoles) });
-    if (isSelected) row.createSpan({ cls: "feuillets-content-entry-state", text: t("contentVariants.selected") });
+    if (isSelected) content.createSpan({ cls: "feuillets-content-entry-state", text: t("contentVariants.selected") });
     const actions = row.createDiv({ cls: "feuillets-content-item-actions" });
-    const edit = actions.createEl("button", { text: t("contentVariants.edit") });
+    const edit = actions.createEl("button", { type: "button", text: t("contentVariants.edit") });
     edit.addEventListener("click", (event) => { event.stopPropagation(); this.openVariantModal(variant); });
-    const remove = actions.createEl("button", { text: t("contentVariants.delete") });
+    const remove = actions.createEl("button", { type: "button", text: t("contentVariants.delete") });
     remove.addEventListener("click", (event) => {
       event.stopPropagation();
       new ConfirmModal(this.app, t("contentVariants.deleteTitle"), t("contentVariants.deleteMessage", { name: variant.name }), t("contentVariants.delete"),
@@ -629,7 +742,7 @@ export class EditionCompositionContent {
       if (variant) await updateContentVariant(this.app, this.plugin.settings, variant.id, draft, this.editorialRoot);
       else await createContentVariant(this.app, this.plugin.settings, draft.name, draft.excludedRoles, draft.questionAnswerSpace, this.editorialRoot);
       await this.refreshCurrentSection();
-      await this.onChangeOpt?.();
+      await this.notifyPublicationChanged();
     }).open();
   }
 
@@ -638,13 +751,16 @@ export class EditionCompositionContent {
       await selectContentVariant(this.app, this.plugin.settings, id, this.editorialRoot);
       const selectedRows = this.bodyEl?.querySelectorAll(".feuillets-content-item") || [];
       for (const row of Array.from(selectedRows)) {
-        const isSelected = row.getAttribute("data-content-entry-id") === id;
+        const entryId = row.getAttribute("data-content-entry-id");
+        if (!entryId) continue;
+        const isSelected = entryId === id;
         row.toggleClass("feuillets-content-item-selected", isSelected);
         const state = row.querySelector(".feuillets-content-entry-state");
-        if (isSelected && !state) row.createSpan({ cls: "feuillets-content-entry-state", text: t("contentVariants.selected") });
+        const main = row.querySelector(".feuillets-content-entry-main") || row;
+        if (isSelected && !state) main.createSpan({ cls: "feuillets-content-entry-state", text: t("contentVariants.selected") });
         if (!isSelected && state) state.remove();
       }
-      await this.onChangeOpt?.();
+      await this.notifyPublicationChanged();
     } catch (error) {
       new Notice(t(contentVariantErrorNoticeKey(error)));
     }
@@ -654,45 +770,15 @@ export class EditionCompositionContent {
     try {
       await deleteContentVariant(this.app, this.plugin.settings, id, this.editorialRoot);
       await this.refreshCurrentSection();
-      await this.onChangeOpt?.();
+      await this.notifyPublicationChanged();
     } catch (error) {
       new Notice(t(contentVariantErrorNoticeKey(error)));
     }
   }
 
   private async refreshCurrentSection(): Promise<void> {
-    if (this.contentListEl && this.selectedSection === "variants") {
-      const store = await loadContentVariants(this.app, this.plugin.settings, this.editorialRoot);
-      this.renderVariantList(this.contentListEl, store);
-      return;
-    }
-    if (this.contentListEl && this.selectedSection === "extractions") {
-      await this.renderExtractionList(this.contentListEl);
-      return;
-    }
-    if (this.contentListEl && this.selectedSection === "collections") {
-      await this.renderCollectionList(this.contentListEl);
-      return;
-    }
     this.renderPromise = this.renderBody();
     await this.renderPromise;
-  }
-
-  /** Composition → Après le manuscrit : Table des matières, Bibliographie,
-   * Annexes. Affiche les trois éléments directement sans sous-pages. */
-  private async renderAfterSubpage(body: HTMLElement): Promise<void> {
-    if (!this.binding || !this.editorialRoot) return;
-    const contentsEl = body.createDiv();
-    this.contentsPanel = new ContentsPanel(this.app, this.plugin, contentsEl, this.binding, this.panelCallbacks());
-    await this.contentsPanel.renderTableOfContents();
-
-    const bibliographyEl = body.createDiv();
-    this.bibliographyPanel = new BibliographyPanel(this.app, this.plugin, bibliographyEl, this.binding, this.panelCallbacks(), this.editorialRoot);
-    await this.bibliographyPanel.render();
-
-    const annexesEl = body.createDiv();
-    this.annexesPanel = new AnnexesPanel(this.app, this.plugin, annexesEl, this.binding, this.editorialRoot, this.panelCallbacks());
-    await this.annexesPanel.render();
   }
 
   /** Composition → Première page (§6) : CONTENU (FirstPagePanel, inchangé)
@@ -702,7 +788,7 @@ export class EditionCompositionContent {
   private async renderFirstPageSubpage(body: HTMLElement): Promise<void> {
     this.groupLabel(body, t("compositionSummary.firstPageContentGroup"));
     const contentHost = body.createDiv();
-    this.firstPagePanel = new FirstPagePanel(this.app, this.plugin, contentHost, this.panelCallbacks(), this.editorialRoot);
+    this.firstPagePanel = new FirstPagePanel(this.app, this.plugin, contentHost, this.panelCallbacks(true), this.editorialRoot);
     await this.firstPagePanel.renderExpandedFields(contentHost);
 
     this.groupLabel(body, t("compositionSummary.firstPagePresentationGroup"));
@@ -725,7 +811,7 @@ export class EditionCompositionContent {
    * quel, sans sa propre ligne-résumé (déjà fournie par le sommaire). */
   private async renderFrontMatterSubpage(body: HTMLElement): Promise<void> {
     const host = body.createDiv();
-    this.frontMatterPanel = new FrontMatterPanel(this.app, this.plugin, host, this.panelCallbacks(), this.editorialRoot);
+    this.frontMatterPanel = new FrontMatterPanel(this.app, this.plugin, host, this.panelCallbacks(true), this.editorialRoot);
     await this.frontMatterPanel.renderExpandedList(host);
   }
 
@@ -892,8 +978,9 @@ export class EditionCompositionContent {
       const apply = headActions.createEl("button", { text: t("settings.compilePresets.apply") });
       apply.setAttribute("aria-label", t("settings.compilePresets.applyAria", { name: preset.name || t("settings.compilePresets.item", { n: String(index + 1) }) }));
       apply.addEventListener("click", () => this.applyPreset(index));
-      const del = headActions.createEl("button", { cls: "clickable-icon" });
+      const del = headActions.createEl("button", { type: "button", cls: "clickable-icon" });
       setIcon(del, "x");
+      setTooltip(del, t("settings.compilePresets.deleteAria"));
       del.setAttribute("aria-label", t("settings.compilePresets.deleteAria"));
       del.addEventListener("click", () => void this.removePreset(index));
 
@@ -1023,11 +1110,12 @@ export class EditionCompositionContent {
   /** Callback commun transmis aux panneaux — voir
    * EditionCompositionContentOptions.onChange. Un seul objet recréé à chaque
    * mont (pas de coût notable, cohérent avec le reste du composant). */
-  private panelCallbacks(): { onPresentationChanged: () => void | Promise<void> } {
+  private panelCallbacks(refreshCentralPreview = false): { onPresentationChanged: () => void | Promise<void> } {
     return {
       onPresentationChanged: async () => {
         this.refreshBinding();
         this.renderContextBlock();
+        if (refreshCentralPreview) await this.plugin.getCentralPreviewView?.()?.refreshPreview();
         await this.onChangeOpt?.();
       },
     };

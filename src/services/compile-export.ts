@@ -1822,7 +1822,7 @@ export async function prepareNativeExport(
     segment.text = await transformSegmentMedia(app, segment.text, segment.path, null);
     if (segment.renderText !== undefined) segment.renderText = await transformSegmentMedia(app, segment.renderText, segment.path, null);
   }
-  const contentVariant = await selectedContentVariant(app, settings);
+  const contentVariant = editorialDocument ? null : await selectedContentVariant(app, settings, editorialRootForExport);
 
   let citationBibliographyPath = "";
 

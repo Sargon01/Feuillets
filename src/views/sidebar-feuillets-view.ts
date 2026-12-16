@@ -1,6 +1,6 @@
 import { isRewriteHistoryPath } from "../services/rewrite-history-store.js";
 import { CarnetsContent, type CarnetsPlugin } from "../ui/carnets-content.js";
-import { ItemView, MarkdownView, Setting, TFile, setIcon, type WorkspaceLeaf } from "obsidian";
+import { ItemView, MarkdownView, Setting, TFile, TFolder, setIcon, setTooltip, type WorkspaceLeaf } from "obsidian";
 import { VIEW_PREVIEW, VIEW_SIDEBAR_FEUILLETS } from "../constants.js";
 import { getLocale, t } from "../i18n/index.js";
 import { openSnapshotComparison } from "./comparison-view.js";
@@ -13,12 +13,17 @@ import type { BaseFeuilletsView } from "./base-feuillets-view.js";
 import { ResearchView } from "./research-view.js";
 import { TextAnalysisView } from "./text-analysis-view.js";
 import { EditionWorkspaceContent, type EditionWorkspacePlugin } from "../ui/edition-workspace-content.js";
+import type { CompositionSection } from "../ui/edition-composition-content.js";
 import { LayoutEditor, type LayoutSummaryPage } from "../ui/layout-editor.js";
 import { asEditorialTemplate, editorialComposition, editorialTemplate, EDITORIAL_TEMPLATE_KEY, resolveEditorialDocument, updateEditorialProperties } from "../services/editorial-document.js";
 import { listExportTemplates, resolveExportTemplateV2 } from "../services/export-templates-custom.js";
 import { manuscriptPathIsProtected } from "../services/folder-structure.js";
 import { ExportPanel, type ExportPanelPlugin } from "../ui/export-panel.js";
 import { createProjectScope, type CompileScope } from "../services/compile-scope.js";
+import { currentExportDerivation, currentExportScope, resolveEditorialRootForScope } from "../services/export-workflow.js";
+import { ContentVariantsFileCorruptedError, loadContentVariants } from "../services/content-variants.js";
+import { ContentExtractionsFileCorruptedError, loadContentExtractions } from "../services/content-extractions.js";
+import { ContentCollectionsFileCorruptedError, loadContentCollections } from "../services/content-collections.js";
 import { openScopeWithPreviewBesideLeaf, PreviewView } from "./preview-view.js";
 
 type SidebarTab = "notes" | "research" | "journal" | "project" | "stats" | "relecture" | "carnets";
@@ -111,8 +116,12 @@ export class SidebarFeuilletsView extends ItemView {
   relecturePage: RelecturePage;
   editionPage: EditionPage;
   private layoutSummaryPage: LayoutSummaryPage = "home";
+  private pendingCompositionSection: CompositionSection | undefined;
   private editionContext = "";
   private editionFilePath: string | null = null;
+  private editionDocumentRef: TFile | null = null;
+  private editionSummaryEl: HTMLElement | null = null;
+  private editionSummaryGeneration = 0;
   private carnetsContent: CarnetsContent | null = null;
   private tabLayoutKey = "";
   subViews: SidebarSubViews;
@@ -354,6 +363,19 @@ export class SidebarFeuilletsView extends ItemView {
    * Continu/Board déjà ouvert), jamais en remplacement de celle-ci. Réutilise
    * tel quel le helper existant `openScopeWithPreviewBesideLeaf` : une
    * Preview déjà ouverte est reprise, jamais recréée. */
+  private resolveEditionPreviewScope(root: { path: string }): CompileScope {
+    const central = this.plugin.getCentralPreviewView?.();
+    const centralScope = central?.compileScope;
+    if (centralScope && !(centralScope.type === "file" && resolveEditorialDocument(this.app, this.plugin.settings, centralScope.path))) {
+      return centralScope;
+    }
+    const sessionScope = this.plugin.activeExportScope;
+    if (sessionScope && (sessionScope.projectRoot === root.path || this.plugin.isValidEditorialRootPath?.(sessionScope.projectRoot))) {
+      return sessionScope;
+    }
+    return currentExportScope(this.plugin) ?? createProjectScope(root.path);
+  }
+
   private async openPreview(scope?: CompileScope): Promise<void> {
     const root = this.plugin.getProjectFolder();
     if (!root) return;
@@ -361,7 +383,7 @@ export class SidebarFeuilletsView extends ItemView {
     if (typeof workspace.getMostRecentLeaf !== "function") return;
     const anchorLeaf = workspace.getMostRecentLeaf(workspace.rootSplit);
     if (!anchorLeaf) return;
-    await openScopeWithPreviewBesideLeaf(this.app, scope ?? createProjectScope(root.path), anchorLeaf);
+    await openScopeWithPreviewBesideLeaf(this.app, scope ?? this.resolveEditionPreviewScope(root), anchorLeaf);
   }
 
   /** Barre globale « Aperçu / Portée / Format / Exporter » — CORRECTIF
@@ -371,13 +393,13 @@ export class SidebarFeuilletsView extends ItemView {
    * `ExportPanel.renderQuickBar()` pour portée/format/Exporter — aucun
    * select ni workflow d'export réimplémenté ici, la Sidebar ne possède que
    * le conteneur visuel. */
-  private renderEditionActionsBar(element: HTMLElement, scope?: CompileScope): void {
+  private renderEditionActionsBar(element: HTMLElement, scope?: CompileScope, document?: TFile | null): void {
     const bar = element.createDiv({ cls: "feuillets-sidebar-edition-actions" });
 
-    const previewBtn = bar.createEl("button", { cls: "clickable-icon" });
+    const previewBtn = bar.createEl("button", { type: "button", cls: "clickable-icon" });
     setIcon(previewBtn, "eye");
+    setTooltip(previewBtn, t("sidebar.edition.openPreview"));
     previewBtn.setAttr("aria-label", t("sidebar.edition.openPreview"));
-    previewBtn.setAttr("title", t("sidebar.edition.openPreview"));
     previewBtn.addEventListener("click", () => void this.openPreview(scope));
 
     const exportHost = bar.createDiv({ cls: "feuillets-sidebar-edition-export-host" });
@@ -385,6 +407,128 @@ export class SidebarFeuilletsView extends ItemView {
       onScopeChanged: () => this.refreshData(),
       ...(scope ? { getScope: () => scope, fixedScope: true } : {}),
     }).renderQuickBar(exportHost);
+
+    this.editionSummaryEl = element.createDiv({
+      cls: "feuillets-edition-active-summary",
+      attr: { "aria-label": t("sidebar.edition.activeSummaryAria") },
+    });
+    void this.updateEditionActiveSummary(document ?? null);
+  }
+
+  private formatDisplayLabel(rawFormat: unknown): string {
+    const format = typeof rawFormat === "string" && rawFormat ? rawFormat : "docx";
+    if (format === "md") return "Markdown";
+    if (format === "pandoc") return t("export.format.pandoc");
+    return format.toUpperCase();
+  }
+
+  private scopeSummaryLabel(scope: CompileScope, root: TFolder): string {
+    switch (scope.type) {
+      case "file": return t("preview.scope.file");
+      case "folder": return t("preview.scope.folder");
+      case "selection": return t("preview.scope.selection", { count: String(scope.paths.length) });
+      case "project": {
+        if (scope.projectRoot !== root.path) {
+          const folder = this.app.vault.getAbstractFileByPath(scope.projectRoot);
+          const name = folder instanceof TFolder ? folder.name : scope.projectRoot.split("/").pop() || "";
+          return name ? `${t("preview.scope.ouvrage")} · ${name}` : t("preview.scope.ouvrage");
+        }
+        return t("preview.scope.project");
+      }
+    }
+  }
+
+  private async updateEditionActiveSummary(document: TFile | null): Promise<void> {
+    const host = this.editionSummaryEl;
+    if (!host) return;
+    const generation = ++this.editionSummaryGeneration;
+    const formatLabel = this.formatDisplayLabel(this.plugin.settings.exportFormat);
+
+    if (document) {
+      host.empty();
+      host.createDiv({
+        cls: "feuillets-edition-summary-meta",
+        text: `${formatLabel} · ${t("editionDocs.documentTemplate")}`,
+      });
+      return;
+    }
+
+    const root = this.plugin.getProjectFolder();
+    if (!root) {
+      host.empty();
+      return;
+    }
+
+    const scope = this.resolveEditionPreviewScope(root);
+    const scopeLabel = this.scopeSummaryLabel(scope, root);
+    let templateLabel = this.plugin.settings.exportTemplate || "";
+    try {
+      const templates = await listExportTemplates(this.app, this.plugin.settings);
+      templateLabel = templates.find((tpl) => tpl.key === this.plugin.settings.exportTemplate)?.label || templateLabel;
+    } catch {
+      // Conserve l'identifiant du gabarit si la liste est indisponible.
+    }
+
+    const editorialRoot = resolveEditorialRootForScope(this.app, this.plugin, scope);
+    const filters: Array<{ label: string; isError: boolean }> = [];
+
+    try {
+      const store = await loadContentVariants(this.app, this.plugin.settings, editorialRoot);
+      const selected = store.variants.find((variant) => variant.id === store.selectedVariantId);
+      if (selected) filters.push({ label: selected.name, isError: false });
+    } catch (error) {
+      if (error instanceof ContentVariantsFileCorruptedError) {
+        filters.push({ label: `${t("contentVariants.title")} · ${t("contentVariants.errorStatus")}`, isError: true });
+      }
+    }
+
+    const derivation = currentExportDerivation(this.plugin, editorialRoot?.path);
+    if (derivation.kind === "extraction") {
+      try {
+        const store = await loadContentExtractions(this.app, this.plugin.settings, editorialRoot);
+        const item = store.extractions.find((entry) => entry.id === derivation.id);
+        if (item) filters.push({ label: `${t("contentDerivation.extractionPrefix")} ${item.name}`, isError: false });
+        else filters.push({ label: t("contentDerivation.unavailableExtraction"), isError: true });
+      } catch (error) {
+        if (error instanceof ContentExtractionsFileCorruptedError) {
+          filters.push({ label: t("contentDerivation.unavailableExtraction"), isError: true });
+        }
+      }
+    } else if (derivation.kind === "collection") {
+      try {
+        const store = await loadContentCollections(this.app, this.plugin.settings, editorialRoot);
+        const item = store.collections.find((entry) => entry.id === derivation.id);
+        if (item) filters.push({ label: `${t("contentDerivation.collectionPrefix")} ${item.name}`, isError: false });
+        else filters.push({ label: t("contentDerivation.unavailableCollection"), isError: true });
+      } catch (error) {
+        if (error instanceof ContentCollectionsFileCorruptedError) {
+          filters.push({ label: t("contentDerivation.unavailableCollection"), isError: true });
+        }
+      }
+    }
+
+    if (generation !== this.editionSummaryGeneration || host !== this.editionSummaryEl) return;
+    host.empty();
+    const metaParts = [scopeLabel, formatLabel, templateLabel].filter(Boolean);
+    host.createDiv({ cls: "feuillets-edition-summary-meta", text: metaParts.join(" · ") });
+
+    if (filters.length > 0) {
+      const filtersEl = host.createDiv({ cls: "feuillets-edition-summary-filters" });
+      for (const filter of filters) {
+        const chip = filtersEl.createEl("button", {
+          type: "button",
+          cls: `feuillets-edition-filter-chip${filter.isError ? " is-error" : ""}`,
+          text: filter.label,
+        });
+        setTooltip(chip, filter.label);
+        chip.setAttr("aria-label", `${t("compositionSummary.publicationRow")} : ${filter.label}`);
+        chip.addEventListener("click", () => {
+          this.pendingCompositionSection = "publication";
+          this.editionPage = "composition";
+          void this.render();
+        });
+      }
+    }
   }
 
   async renderProjectTab(element: HTMLElement): Promise<void> {
@@ -398,11 +542,13 @@ export class SidebarFeuilletsView extends ItemView {
       if (this.editionFilePath && this.layoutSummaryPage !== "home") this.layoutSummaryPage = "home";
       this.editionFilePath = document?.path ?? null;
     }
+    this.editionDocumentRef = document;
     if (!document && activeFile && project && manuscriptPathIsProtected(project, activeFile.path)) {
+      this.editionSummaryEl = null;
       element.createDiv({ cls: "feuillets-empty", text: t("editionDocs.submissionDocument") });
       return;
     }
-    this.renderEditionActionsBar(element, document && activeScope ? activeScope : undefined);
+    this.renderEditionActionsBar(element, document && activeScope ? activeScope : undefined, document);
     const wrapper = element.createDiv({ cls: "feuillets-notes-container" });
     if (document) {
       wrapper.createDiv({ cls: "feuillets-notes-section-title feuillets-editorial-context-title", text: document.basename });
@@ -418,6 +564,8 @@ export class SidebarFeuilletsView extends ItemView {
       const backHost = this.editionBackHost;
       const host = wrapper.createDiv({ cls: "feuillets-sidebar-project" });
       if (this.editionPage === "composition") {
+        const initialSection = this.pendingCompositionSection;
+        this.pendingCompositionSection = undefined;
         this.renderEditionBackBar();
         const content = new EditionWorkspaceContent(
           this.app,
@@ -426,12 +574,16 @@ export class SidebarFeuilletsView extends ItemView {
           {
             initialMode: "composition",
             linkedPreviewLeaf: this.existingProjectPreviewLeaf(),
+            initialCompositionSection: initialSection,
             onNavigationRootChange: (isRoot) => {
               if (this.editionBackHost === backHost) this.setEditionChildAtRoot(isRoot);
             },
             layoutSummaryPage: this.layoutSummaryPage,
             onLayoutSummaryPageChange: (page) => {
               if (this.editionBackHost === backHost) this.layoutSummaryPage = page;
+            },
+            onSummaryStateChange: () => {
+              void this.updateEditionActiveSummary(null);
             },
           }
         );
@@ -451,6 +603,9 @@ export class SidebarFeuilletsView extends ItemView {
             layoutSummaryPage: this.layoutSummaryPage,
             onLayoutSummaryPageChange: (page) => {
               if (this.editionBackHost === backHost) this.layoutSummaryPage = page;
+            },
+            onSummaryStateChange: () => {
+              void this.updateEditionActiveSummary(null);
             },
           }
         );
@@ -556,11 +711,10 @@ export class SidebarFeuilletsView extends ItemView {
       cls: "feuillets-notes-section-head feuillets-clickable",
       attr: { role: "button", tabindex: "0" },
     });
-    const iconSpan = row.createSpan({ cls: "feuillets-notes-section-icon" });
+    const iconSpan = row.createSpan({ cls: "feuillets-notes-section-icon", attr: { "aria-hidden": "true" } });
     setIcon(iconSpan, icon);
     row.createSpan({ cls: "feuillets-notes-section-title", text: label });
-    const chevron = row.createSpan({ cls: "feuillets-notes-section-icon" });
-    chevron.setAttr("style", "margin-left: auto;");
+    const chevron = row.createSpan({ cls: "feuillets-notes-section-icon feuillets-edition-nav-chevron", attr: { "aria-hidden": "true" } });
     setIcon(chevron, "chevron-right");
     row.addEventListener("click", onClick);
     row.addEventListener("keydown", (event) => {
@@ -571,12 +725,12 @@ export class SidebarFeuilletsView extends ItemView {
     });
   }
 
-  /** Monte la barre « Retour à Édition » dans son conteneur dédié (s'il est
-   * vide). Retour vers l'accueil Édition, jamais vers autre chose. */
+  /** Monte la barre retour « Édition » dans son conteneur dédié (s'il est
+   * vide). Libellé court conforme au contrat d'interface (docs/UI-CONTRACT.md). */
   private renderEditionBackBar(): void {
     const host = this.editionBackHost;
     if (!host || host.children.length > 0) return;
-    this.renderBackBar(host, t("sidebar.edition.backToHome"), () => {
+    this.renderBackBar(host, t("sidebar.tab.edition"), () => {
       this.editionPage = "home";
       void this.render();
     });
@@ -639,6 +793,7 @@ export class SidebarFeuilletsView extends ItemView {
   private renderBackBar(element: HTMLElement, label: string, onClick: () => void): void {
     const backBar = element.createDiv({ cls: "feuillets-notes-back-bar" });
     const backBtn = backBar.createEl("button", {
+      type: "button",
       cls: "feuillets-back-btn",
       text: ` ${label}`
     });
@@ -779,6 +934,8 @@ export class SidebarFeuilletsView extends ItemView {
       await this.renderAllSubViews();
     } else if (this.editionContext !== this.getEditionContext()) {
       await this.render();
+    } else {
+      await this.updateEditionActiveSummary(this.editionDocumentRef);
     }
     // Mounted Edition forms keep their DOM; reactivation and explicit renders
     // reload their data through the existing components.
