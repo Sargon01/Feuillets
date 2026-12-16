@@ -308,7 +308,6 @@
     "src/ui/edition-docs-content.ts :: EditionDocsContent.iconBtn :: clickable-icon": 1,
     "src/ui/editorial-packet-modal.ts :: EditorialPacketModal.render :: clickable-icon": 1,
     "src/ui/entity-modals.ts :: ManageSavedFiltersModal.render :: clickable-icon feuillets-cell-icon": 1,
-    "src/ui/first-page-panel.ts :: FirstPagePanel.iconButton :: clickable-icon": 1,
     "src/ui/front-matter-panel.ts :: FrontMatterPanel.iconButton :: clickable-icon": 1,
     "src/ui/project-modals.ts :: ManageProjectsModal.iconBtn :: clickable-icon": 1,
     "src/ui/project-modals.ts :: ManageProjectsModal.renderProjectRow :: clickable-icon feuillets-cell-icon": 4,

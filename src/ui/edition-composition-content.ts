@@ -325,11 +325,11 @@ export class EditionCompositionContent {
     this.renderSummaryRow(body, t("preview.export.firstPage"), this.firstPageStatusLabel(), () => void this.navigateTo("firstPage"));
     this.renderSummaryRow(body, t("frontMatter.sectionTitle"), null, () => void this.navigateTo("frontMatter"));
     if (this.binding) {
-      const contentsEl = body.createDiv();
+      const contentsEl = body.createDiv({ cls: "feuillets-composition-inline-toggle" });
       this.contentsPanel = new ContentsPanel(this.app, this.plugin, contentsEl, this.binding, this.panelCallbacks());
       await this.contentsPanel.renderSummary();
 
-      const tablesEl = body.createDiv();
+      const tablesEl = body.createDiv({ cls: "feuillets-composition-inline-toggle" });
       this.tablesPanel = new TablesPanel(this.app, this.plugin, tablesEl, this.binding, this.panelCallbacks());
       await this.tablesPanel.render();
     }
@@ -342,15 +342,15 @@ export class EditionCompositionContent {
 
     this.groupLabel(body, t("compositionSummary.afterManuscript"));
     if (this.binding && this.editorialRoot) {
-      const tocEl = body.createDiv();
+      const tocEl = body.createDiv({ cls: "feuillets-composition-inline-toggle" });
       this.contentsPanel = new ContentsPanel(this.app, this.plugin, tocEl, this.binding, this.panelCallbacks());
       await this.contentsPanel.renderTableOfContents();
 
-      const bibliographyEl = body.createDiv();
+      const bibliographyEl = body.createDiv({ cls: "feuillets-composition-inline-toggle" });
       this.bibliographyPanel = new BibliographyPanel(this.app, this.plugin, bibliographyEl, this.binding, this.panelCallbacks(), this.editorialRoot);
       await this.bibliographyPanel.render();
 
-      const annexesEl = body.createDiv();
+      const annexesEl = body.createDiv({ cls: "feuillets-composition-inline-toggle" });
       this.annexesPanel = new AnnexesPanel(this.app, this.plugin, annexesEl, this.binding, this.editorialRoot, this.panelCallbacks());
       await this.annexesPanel.render();
     }
@@ -787,7 +787,7 @@ export class EditionCompositionContent {
    * Seule et unique entrée « Première page » de tout Édition (§6). */
   private async renderFirstPageSubpage(body: HTMLElement): Promise<void> {
     this.groupLabel(body, t("compositionSummary.firstPageContentGroup"));
-    const contentHost = body.createDiv();
+    const contentHost = body.createDiv({ cls: "feuillets-layout-inspector" });
     this.firstPagePanel = new FirstPagePanel(this.app, this.plugin, contentHost, this.panelCallbacks(true), this.editorialRoot);
     await this.firstPagePanel.renderExpandedFields(contentHost);
 
@@ -832,8 +832,9 @@ export class EditionCompositionContent {
     parent.createDiv({ cls: "feuillets-edition-group-label", text });
   }
 
-  private propertyRow(parent: HTMLElement, label: string): HTMLElement {
-    const row = parent.createDiv({ cls: "feuillets-properties-row feuillets-edition-row" });
+  private propertyRow(parent: HTMLElement, label: string, extraCls?: string): HTMLElement {
+    const cls = extraCls ? `feuillets-properties-row feuillets-edition-row ${extraCls}` : "feuillets-properties-row feuillets-edition-row";
+    const row = parent.createDiv({ cls });
     row.createSpan({ cls: "feuillets-properties-key", text: label });
     return row.createDiv({ cls: "feuillets-edition-row-control" });
   }
@@ -875,7 +876,7 @@ export class EditionCompositionContent {
     value: boolean,
     onChange: (value: boolean) => void | Promise<void>,
   ): HTMLInputElement {
-    const control = this.propertyRow(parent, label);
+    const control = this.propertyRow(parent, label, "feuillets-composition-inline-toggle");
     const input = control.createEl("input", { type: "checkbox" });
     input.checked = value;
     input.setAttribute("aria-label", label);

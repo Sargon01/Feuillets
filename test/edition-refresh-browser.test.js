@@ -474,6 +474,53 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     assert.throws(() => assertWithinBaseline(inventory([...findings, ...mutation]), baseline), /New violations/);
   });
 
+  await t.test("First page with populated Front keeps labels and controls non-overlapping at 250, 300 and 400 px", async (context) => {
+    const page = await open(context, "composition");
+    await page.addStyleTag({ content: readFileSync("styles.css", "utf8") });
+    await page.addStyleTag({ content: `body {
+      --font-interface: sans-serif; --font-ui-small: 13px; --font-ui-smaller: 12px;
+      --size-4-1: 4px; --size-4-2: 8px; --size-4-3: 12px; --size-4-4: 16px;
+    }` });
+    await page.evaluate(async () => {
+      const f = window.fixture;
+      await f.app.vault.modify(
+        f.titleFile,
+        "---\ntype: titre\ncompile: true\n---\n:::titre: **NEFES**\n:::sous-titre: *Chroniques de l'atelier*\n:::auteur: Halim Yalcin\n:::mots: *Édition de référence*\n:::image: ![[couverture.png]]\n"
+      );
+      await f.navigate("preview.export.firstPage");
+    });
+    for (const width of PANEL_WIDTHS) {
+      const result = await page.evaluate((panelWidth) => {
+        const f = window.fixture;
+        f.container.style.width = `${panelWidth}px`;
+        const panelRect = f.container.getBoundingClientRect();
+        const contentInspector = f.container.querySelector(".feuillets-composition-body .feuillets-layout-inspector");
+        const items = [...contentInspector.querySelectorAll(".setting-item")];
+        const overlaps = [];
+        const overflows = [];
+        for (const item of items) {
+          const nameEl = item.querySelector(".setting-item-name");
+          const controlEl = item.querySelector(".setting-item-control");
+          if (!nameEl || !controlEl) continue;
+          const a = nameEl.getBoundingClientRect();
+          const b = controlEl.getBoundingClientRect();
+          const overlapX = a.right > b.left + 1 && a.left < b.right - 1;
+          const overlapY = a.bottom > b.top + 1 && a.top < b.bottom - 1;
+          if (overlapX && overlapY) overlaps.push(nameEl.textContent);
+          if (b.right > panelRect.right + 1) overflows.push(nameEl.textContent);
+        }
+        const titleInput = f.container.querySelector(`[aria-label="${f.api.t("preview.firstPageField.title")}"]`);
+        const subtitleInput = f.container.querySelector(`[aria-label="${f.api.t("preview.firstPageField.subtitle")}"]`);
+        return { itemCount: items.length, overlaps, overflows, title: titleInput?.value, subtitle: subtitleInput?.value };
+      }, width);
+      assert.equal(result.itemCount, 7, `${width}px: 7 FirstPagePanel settings rendered`);
+      assert.deepEqual(result.overlaps, [], `${width}px: zero label/control overlap`);
+      assert.deepEqual(result.overflows, [], `${width}px: zero control overflow`);
+      assert.equal(result.title, "NEFES");
+      assert.equal(result.subtitle, "Chroniques de l'atelier");
+    }
+  });
+
   await t.test("Journal keeps its controls and calendar columns within the narrow panel", async (context) => {
     const page = await open(context, "home");
     // Obsidian gives ordinary buttons a 30px height. The calendar's square
@@ -538,7 +585,7 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       const content = await f.app.vault.read(f.titleFile);
       const preserved = f.preserved(f.state);
       const fields = f.fields.every((input) => input.isConnected);
-      f.container.querySelector('input[type="checkbox"]').click();
+      f.container.querySelector('.checkbox-container').click();
       await f.settle();
       return { preserved, fields, content, included: f.app.metadataCache.getFileCache(f.titleFile).frontmatter.compile, preview: f.calls.preview };
     });
@@ -875,7 +922,8 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       title.dispatchEvent(new Event("change"));
       await f.settle();
       const saved = Object.values(f.preserved(state)).every(Boolean);
-      const include = f.container.querySelector('input[type="checkbox"]');
+      const include = f.container.querySelector(".checkbox-container");
+      include.tabIndex = 0;
       include.focus();
       const scroll = f.container.scrollTop;
       include.click();
@@ -895,7 +943,7 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       include.focus();
       include.click();
       await f.settle();
-      const inclusionTarget = !include.checked && f.frontmatter.get(second.path).compile === false && picker.value === second.path && title.value === "Second title";
+      const inclusionTarget = !include.classList.contains("is-enabled") && f.frontmatter.get(second.path).compile === false && picker.value === second.path && title.value === "Second title";
       include.click();
       await f.settle();
       title.focus();
@@ -1491,19 +1539,17 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       f.app.fileManager.processFrontMatter = async (file, update) => { await gate; await process(file, update); };
       f.picker.focus();
       f.selectFront(f.second.path);
-      const immediate = f.fields.every((input) => input.disabled && input.value === "") && f.include.disabled;
+      const immediate = f.fields.every((input) => input.disabled && input.value === "") && f.include.classList.contains("is-disabled");
       f.title.disabled = false;
-      f.include.disabled = false;
       const save = f.panel.setFirstPageField(f.second.path, "titre", "Old content forced into second file");
       const include = f.panel.setFirstPageIncluded(false);
       await f.settle();
       const blocked = !(await f.app.vault.read(f.second)).includes("Old content forced") && f.writes.length === 0;
       f.title.disabled = true;
-      f.include.disabled = true;
       release();
       await Promise.all([save, include]);
       await f.settle();
-      return { immediate, blocked, loaded: f.title.value === "Second title" && !f.title.disabled && !f.include.disabled, stable: f.fields.every((input) => input.isConnected) && f.picker.isConnected && document.activeElement === f.picker };
+      return { immediate, blocked, loaded: f.title.value === "Second title" && !f.title.disabled && !f.include.classList.contains("is-disabled"), stable: f.fields.every((input) => input.isConnected) && f.picker.isConnected && document.activeElement === f.picker };
     });
     assert.ok(Object.values(result).every(Boolean), JSON.stringify(result));
   });

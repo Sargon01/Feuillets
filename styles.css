@@ -6003,19 +6003,22 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
   width: 100%;
   justify-content: flex-end;
 }
-.feuillets-layout-workspace .feuillets-composition-body .feuillets-edition-row {
+.feuillets-layout-workspace .feuillets-composition-inline-toggle .feuillets-edition-row,
+.feuillets-layout-workspace .feuillets-edition-row.feuillets-composition-inline-toggle {
   flex-direction: row;
   flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--size-4-2);
 }
-.feuillets-layout-workspace .feuillets-composition-body .feuillets-edition-row .feuillets-properties-key {
+.feuillets-layout-workspace .feuillets-composition-inline-toggle .feuillets-edition-row .feuillets-properties-key,
+.feuillets-layout-workspace .feuillets-edition-row.feuillets-composition-inline-toggle .feuillets-properties-key {
   flex: 1 1 auto;
   width: auto;
   min-width: 0;
 }
-.feuillets-layout-workspace .feuillets-composition-body .feuillets-edition-row .feuillets-edition-row-control {
+.feuillets-layout-workspace .feuillets-composition-inline-toggle .feuillets-edition-row .feuillets-edition-row-control,
+.feuillets-layout-workspace .feuillets-edition-row.feuillets-composition-inline-toggle .feuillets-edition-row-control {
   flex: 0 0 auto;
   width: auto;
   justify-content: flex-end;
@@ -10064,6 +10067,12 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
   .feuillets-layout-workspace .feuillets-layout-inspector .setting-item-control {
     width: 100%;
     justify-content: flex-start;
+    flex-wrap: nowrap;
+    gap: var(--size-4-1);
+  }
+
+  .feuillets-layout-workspace .feuillets-layout-inspector .setting-item-control button.clickable-icon {
+    flex: 0 0 auto;
   }
 
   .feuillets-layout-workspace .feuillets-layout-inspector
@@ -10072,6 +10081,8 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
     .setting-item-control input[type="number"],
   .feuillets-layout-workspace .feuillets-layout-inspector
     .setting-item-control select {
+    flex: 1 1 auto;
+    min-width: 0;
     width: 100%;
     max-width: 100%;
   }
