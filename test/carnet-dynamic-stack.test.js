@@ -27,6 +27,11 @@ function fixture(count = 3) {
       nodeEl: { getBoundingClientRect: () => ({ width: node.raw.width }), classList: { contains: (name) => classes.has(name), add: (...names) => names.forEach((name) => classes.add(name)), remove: (...names) => names.forEach((name) => classes.delete(name)), toggle: (name, active) => active ? classes.add(name) : classes.delete(name) }, ownerDocument: { defaultView: { requestAnimationFrame: (callback) => frames.push(callback) } } },
       contentEl: { querySelector: () => ({ getClientRects: () => [{}], getBoundingClientRect: () => ({ width: node.raw.width - 2, height: classes.has("feuillets-note-measuring") ? node.renderedHeight : node.raw.height - 2 }) }) },
     };
+    node.nodeEl.ownerDocument.defaultView.getComputedStyle = element => element === node.nodeEl
+      ? { borderLeftWidth: "2px", borderTopWidth: "2px" }
+      : {};
+    const queryPreview = node.contentEl.querySelector;
+    node.contentEl.querySelector = () => ({ ...queryPreview(), parentElement: node.nodeEl });
     canvas.nodes.set(id, node);
   }
   canvas.selection = new Set([...canvas.nodes.values()].reverse()); canvas.pushHistory(canvas.getData());

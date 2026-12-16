@@ -17,6 +17,11 @@ function fixture(onLiveChange, onEditor, onSelectionChange) {
     } },
     contentEl: { querySelector: () => ({ getClientRects: () => [{}], getBoundingClientRect: () => classes.has("feuillets-note-measuring") ? ({ width: raw.feuillets_note_width === "manual" ? raw.width - node.horizontalInset : node.renderedWidth, height: node.renderedHeight }) : ({ width: raw.width - node.horizontalInset, height: raw.height - node.verticalInset }) }) },
   };
+  node.nodeEl.ownerDocument.defaultView.getComputedStyle = element => element === node.nodeEl
+    ? { borderLeftWidth: `${node.horizontalInset}px`, borderTopWidth: `${node.verticalInset}px` }
+    : {};
+  const queryPreview = node.contentEl.querySelector;
+  node.contentEl.querySelector = () => ({ ...queryPreview(), parentElement: node.nodeEl });
   let pending;
   const canvas = { nodes: new Map([["a", node]]), history: { data: [{ nodes: [node.getData()], edges: [] }], current: 0 }, saves: 0, isDragging: false,
     getData: () => ({ nodes: [node.getData()], edges: [] }),
@@ -139,6 +144,29 @@ test("cancelled resizing, active editing, dragging, readonly and unfinished nati
   f.node.setData({ ...f.node.getData(), text: "Uncommitted" }); f.binding.update(f.node);
   assert.equal(f.node.getData().width, 250);
   assert.equal(f.classes.size, 0);
+  f.binding.cleanup();
+});
+
+test("a non-empty note keeps its dimensions until native Markdown sections mount", () => {
+  const f = fixture();
+  const queryPreview = f.node.contentEl.querySelector;
+  const sizer = {
+    classList: new Set(["markdown-preview-sizer"]),
+    children: [{ classList: new Set(["markdown-preview-pusher"]) }],
+  };
+  for (const element of [sizer, ...sizer.children]) {
+    element.classList.contains = element.classList.has;
+  }
+  f.node.contentEl.querySelector = () => ({ ...queryPreview(), firstElementChild: sizer });
+  const before = f.node.getData();
+  f.binding.update(f.node);
+  assert.deepEqual(f.node.getData(), before);
+  assert.equal(f.canvas.saves, 0);
+
+  sizer.children.push({ classList: { contains: () => false } });
+  f.binding.update(f.node);
+  assert.equal(f.node.getData().height, 97);
+  assert.equal(f.canvas.saves, 1);
   f.binding.cleanup();
 });
 
@@ -265,16 +293,58 @@ test("unsupported native preview methods are untouched and measuring classes are
 test("native border-box measurements avoid zoom rounding drift in saved typography geometry", () => {
   const f = fixture();
   f.node.nodeEl.getBoundingClientRect = () => ({ width: 125.00001 });
-  f.node.nodeEl.ownerDocument.defaultView.getComputedStyle = () => f.classes.has("feuillets-note-measuring")
+  const frameStyle = f.node.nodeEl.ownerDocument.defaultView.getComputedStyle;
+  f.node.nodeEl.ownerDocument.defaultView.getComputedStyle = element => element === f.node.nodeEl ? frameStyle(element) : f.classes.has("feuillets-note-measuring")
     ? { boxSizing: "border-box", width: "120px", height: "300px" }
     : { boxSizing: "border-box", width: "248px", height: "58px" };
   assert.deepEqual(measureNoteSize(f.node), { width: 122, height: 302 });
   f.binding.update(f.node); assert.equal(f.node.getData().height, 302);
-  f.node.nodeEl.ownerDocument.defaultView.getComputedStyle = () => f.classes.has("feuillets-note-measuring")
+  f.node.nodeEl.ownerDocument.defaultView.getComputedStyle = element => element === f.node.nodeEl ? frameStyle(element) : f.classes.has("feuillets-note-measuring")
     ? { boxSizing: "border-box", width: "120px", height: "300px" }
     : { boxSizing: "border-box", width: "120px", height: "300px" };
   const saves = f.canvas.saves; f.binding.update(f.node);
   assert.equal(f.canvas.saves, saves); assert.equal(f.node.getData().height, 302);
+  f.binding.cleanup();
+});
+
+test("an intrinsic measuring box replaces a capped reading height and shrinks again", () => {
+  const f = fixture();
+  f.node.setData({ ...f.node.getData(), feuillets_note_width: "manual", height: 288 });
+  f.canvas.history.data[0] = f.canvas.getData();
+  const preview = f.node.contentEl.querySelector();
+  f.node.contentEl.querySelector = () => preview;
+  preview.getBoundingClientRect = () => ({ width: 248, height: f.classes.has("feuillets-note-measuring") ? f.node.renderedHeight : 286 });
+  f.node.renderedHeight = 367;
+  for (let attempt = 0; attempt < 4; attempt++) f.binding.update(f.node);
+  assert.equal(f.node.getData().height, 369);
+  assert.equal(f.node.getData().width, 250);
+  assert.equal(f.canvas.saves, 1);
+
+  f.node.renderedHeight = 58;
+  f.binding.update(f.node);
+  assert.equal(f.node.getData().height, 60);
+  assert.equal(f.canvas.history.data.length, 1);
+  f.binding.cleanup();
+});
+
+test("a preview capped in both modes cannot increase the node or history at each measurement", () => {
+  const f = fixture();
+  f.node.setData({ ...f.node.getData(), feuillets_note_width: "manual", height: 288 });
+  f.canvas.history.data[0] = f.canvas.getData();
+  const preview = f.node.contentEl.querySelector();
+  f.node.contentEl.querySelector = () => preview;
+  preview.getBoundingClientRect = () => ({ width: 248, height: 286 });
+  preview.clientHeight = 286;
+  preview.scrollHeight = 367;
+
+  const heights = [];
+  for (let attempt = 0; attempt < 4; attempt++) {
+    f.binding.update(f.node);
+    heights.push(f.node.getData().height);
+  }
+  assert.deepEqual(heights, [288, 288, 288, 288]);
+  assert.equal(f.canvas.saves, 0);
+  assert.equal(f.canvas.history.data.length, 1);
   f.binding.cleanup();
 });
 

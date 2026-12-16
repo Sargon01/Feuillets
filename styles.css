@@ -12579,8 +12579,15 @@ body.feuillets-writing-colors .workspace-leaf-content[data-type="feuillets-scriv
   display: none;
 }
 .feuillets-carnet-canvas .feuillets-note-measuring .markdown-preview-view {
+  flex: none;
   height: auto;
   min-height: 0;
+  max-height: none;
+}
+/* Canvas gives the Markdown sizer a zero flex basis and a cached minimum
+   height. Include the intrinsic height of the already rendered blocks. */
+.feuillets-carnet-canvas .feuillets-note-measuring .markdown-preview-sizer {
+  flex-basis: auto;
 }
 .feuillets-carnet-canvas .feuillets-note-measuring-auto .markdown-preview-view {
   width: max-content;

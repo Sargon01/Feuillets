@@ -58,27 +58,42 @@ export function measureNoteSize(node: SizedNode, typographyChanged = false): { w
   const element = node.nodeEl, preview = node.contentEl?.querySelector<HTMLElement>(".markdown-preview-view");
   const data = node.getData();
   if (!element || !preview || !preview.getClientRects().length || !data.width) return null;
+  const sizer = preview.firstElementChild;
+  // Canvas mounts the preview before rendering the Markdown sections. Its
+  // spacer alone gives a non-empty note the intrinsic dimensions of a blank one.
+  if (data.text?.trim() && sizer?.classList.contains("markdown-preview-sizer") &&
+    !Array.from(sizer.children).some((child) => !child.classList.contains("markdown-preview-pusher"))) return null;
   const scale = element.getBoundingClientRect().width / data.width;
   if (!(scale > 0)) return null;
-  const readSize = (): { width: number; height: number } => {
-    const rect = preview.getBoundingClientRect();
-    const css = element.ownerDocument.defaultView?.getComputedStyle?.(preview);
-    const width = css?.boxSizing === "border-box" ? parseFloat(css.width) : NaN;
-    const height = css?.boxSizing === "border-box" ? parseFloat(css.height) : NaN;
-    return { width: Number.isFinite(width) ? width : rect.width / scale,
-      height: Number.isFinite(height) ? height : rect.height / scale };
-  };
-  const reading = readSize();
-  const horizontalInset = Math.max(0, data.width - reading.width);
-  const verticalInset = Math.max(0, (data.height ?? 0) - reading.height);
+  const win = element.ownerDocument.defaultView;
+  // A capped preview can leave unused space inside the node. Only the box
+  // edges belong to the inset, regardless of the previous node dimensions.
+  let horizontalInset = 0, verticalInset = 0;
+  const length = (value: string | undefined): number => parseFloat(value ?? "") || 0;
+  for (let box: HTMLElement | null = preview; box; box = box.parentElement) {
+    const css = win?.getComputedStyle(box);
+    if (box !== preview) {
+      horizontalInset += length(css?.borderLeftWidth) + length(css?.borderRightWidth) + length(css?.paddingLeft) + length(css?.paddingRight);
+      verticalInset += length(css?.borderTopWidth) + length(css?.borderBottomWidth) + length(css?.paddingTop) + length(css?.paddingBottom);
+    }
+    if (box === element) break;
+    horizontalInset += length(css?.marginLeft) + length(css?.marginRight);
+    verticalInset += length(css?.marginTop) + length(css?.marginBottom);
+  }
   element.classList.add("feuillets-note-measuring");
-  element.classList.toggle("feuillets-note-measuring-auto", data.feuillets_note_width !== "manual" && !stackMembership(data));
+  const autoWidth = data.feuillets_note_width !== "manual" && !stackMembership(data);
+  element.classList.toggle("feuillets-note-measuring-auto", autoWidth);
   try {
     if (typographyChanged) refreshPreviewLayout(node);
-    const size = readSize();
-    if (!size.width || !size.height) return null;
-    return { width: data.feuillets_note_width === "manual" || stackMembership(data) ? data.width : Math.max(50, Math.ceil(size.width + horizontalInset)),
-      height: Math.max(50, Math.ceil(size.height + verticalInset)) };
+    const rect = preview.getBoundingClientRect();
+    const css = win?.getComputedStyle(preview);
+    const cssWidth = css?.boxSizing === "border-box" ? parseFloat(css.width) : NaN;
+    const cssHeight = css?.boxSizing === "border-box" ? parseFloat(css.height) : NaN;
+    const width = Number.isFinite(cssWidth) ? cssWidth : rect.width / scale;
+    const height = Number.isFinite(cssHeight) ? cssHeight : rect.height / scale;
+    if (!width || !height) return null;
+    return { width: autoWidth ? Math.max(50, Math.ceil(width + horizontalInset)) : data.width,
+      height: Math.max(50, Math.ceil(height + verticalInset)) };
   } finally { element.classList.remove("feuillets-note-measuring", "feuillets-note-measuring-auto"); }
 }
 
