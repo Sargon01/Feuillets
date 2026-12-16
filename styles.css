@@ -1681,7 +1681,7 @@ body:not(.feuillets-indent) .feuillets-indent-widget {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: var(--size-4-2);
   margin-bottom: 10px;
 }
 
@@ -1717,13 +1717,15 @@ body:not(.feuillets-indent) .feuillets-indent-widget {
   font-weight: normal;
   color: var(--text-muted);
   text-transform: capitalize;
-  min-width: 9em;
+  flex: 0 1 9em;
+  min-width: 0;
+  overflow-wrap: anywhere;
   text-align: center;
 }
 
 .feuillets-journal-grid {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: var(--size-4-1);
 }
 
@@ -5778,15 +5780,12 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
 }
 
 /* 2. NEUTRALISATION ET TRANSPARENCE TOTALE DES ICÔNES SECONDAIRES (Y COMPRIS AU SURVOL)
-   Négation par classes EXPLICITES (Phase 2) : les seuls boutons CTA Export
-   sont .feuillets-export-cta / .feuillets-compile-export-btn /
-   .feuillets-preview-export-launch — tout le reste (Éléments inclus,
-   Régler visuellement, Actualiser, fermer…) est une action secondaire
-   normale, même si sa classe contient le mot « export ». */
+   Les CTA d’export sont exclus par leurs classes explicites, notamment
+   .feuillets-edition-quickexport-cta qui conserve le style natif .mod-cta. */
 .feuillets-sidebar-tab-bar .feuillets-tab-btn,
 .feuillets-sidebar-tab-bar button,
-.feuillets-sidebar-content button:not(.feuillets-export-cta):not(.feuillets-compile-export-btn):not(.feuillets-preview-export-launch):not(.feuillets-edition-export-cta):where(:not(.feuillets-rewrite-primary, .feuillets-rewrite-current)),
-.feuillets-sidebar-container button:not(.feuillets-export-cta):not(.feuillets-compile-export-btn):not(.feuillets-preview-export-launch):not(.feuillets-edition-export-cta):where(:not(.feuillets-rewrite-primary, .feuillets-rewrite-current)),
+.feuillets-sidebar-content button:not(.feuillets-export-cta):not(.feuillets-compile-export-btn):not(.feuillets-preview-export-launch):not(.feuillets-edition-quickexport-cta):where(:not(.feuillets-rewrite-primary, .feuillets-rewrite-current)),
+.feuillets-sidebar-container button:not(.feuillets-export-cta):not(.feuillets-compile-export-btn):not(.feuillets-preview-export-launch):not(.feuillets-edition-quickexport-cta):where(:not(.feuillets-rewrite-primary, .feuillets-rewrite-current)),
 .feuillets-sidebar-content .clickable-icon,
 .feuillets-research-container button:not(.feuillets-btn-primary),
 .feuillets-research-container .clickable-icon,
@@ -5798,7 +5797,7 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
 }
 
 .feuillets-sidebar-tab-bar .feuillets-tab-btn:hover,
-.feuillets-sidebar-content button:not(.feuillets-export-cta):not(.feuillets-compile-export-btn):not(.feuillets-preview-export-launch):not(.feuillets-edition-export-cta):where(:not(.feuillets-rewrite-primary, .feuillets-rewrite-current)):hover,
+.feuillets-sidebar-content button:not(.feuillets-export-cta):not(.feuillets-compile-export-btn):not(.feuillets-preview-export-launch):not(.feuillets-edition-quickexport-cta):where(:not(.feuillets-rewrite-primary, .feuillets-rewrite-current)):hover,
 .feuillets-sidebar-content .clickable-icon:hover,
 .feuillets-research-container button:not(.feuillets-btn-primary):hover,
 .feuillets-research-container .clickable-icon:hover,
@@ -6044,7 +6043,8 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
   cursor: default;
 }
 
-.feuillets-search-bar button:focus-visible {
+.feuillets-search-bar button:focus-visible,
+.feuillets-sidebar-project .feuillets-notes-section-head.feuillets-clickable:focus-visible {
   outline: 2px solid var(--background-modifier-border-focus);
   outline-offset: 1px;
 }

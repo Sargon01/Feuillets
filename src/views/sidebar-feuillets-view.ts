@@ -552,7 +552,10 @@ export class SidebarFeuilletsView extends ItemView {
 
   private renderEditionNavRow(container: HTMLElement, icon: string, label: string, onClick: () => void): void {
     const section = container.createDiv({ cls: "feuillets-notes-section" });
-    const row = section.createDiv({ cls: "feuillets-notes-section-head feuillets-clickable" });
+    const row = section.createDiv({
+      cls: "feuillets-notes-section-head feuillets-clickable",
+      attr: { role: "button", tabindex: "0" },
+    });
     const iconSpan = row.createSpan({ cls: "feuillets-notes-section-icon" });
     setIcon(iconSpan, icon);
     row.createSpan({ cls: "feuillets-notes-section-title", text: label });
@@ -560,6 +563,12 @@ export class SidebarFeuilletsView extends ItemView {
     chevron.setAttr("style", "margin-left: auto;");
     setIcon(chevron, "chevron-right");
     row.addEventListener("click", onClick);
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        onClick();
+      }
+    });
   }
 
   /** Monte la barre « Retour à Édition » dans son conteneur dédié (s'il est

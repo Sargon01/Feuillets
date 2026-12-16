@@ -80,6 +80,7 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       HTMLElement.prototype.toggleClass = function (name, on) { this.classList.toggle(name, on); };
       HTMLElement.prototype.setText = function (value) { this.textContent = value; return this; };
       HTMLElement.prototype.setAttr = function (name, value) { this.setAttribute(name, value); };
+      HTMLElement.prototype.getAttr = function (name) { return this.getAttribute(name); };
       HTMLElement.prototype.isShown = function () { return !this.hidden; };
       document.head.appendChild(make("style", { text: ".feuillets-sidebar-container { height: 220px; overflow: auto; } .feuillets-edition-row, .setting-item { min-height: 60px; }" }));
 
@@ -416,11 +417,17 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       --font-interface: sans-serif; --font-ui-small: 13px; --font-ui-smaller: 12px;
       --size-4-1: 4px; --size-4-2: 8px; --size-4-3: 12px; --size-4-4: 16px;
       --text-normal: #222; --text-muted: #555; --background-secondary: #eee;
+      --interactive-accent: #6954b5; --interactive-accent-hover: #58439c; --text-on-accent: white;
+      --background-modifier-border-focus: #6954b5;
     } body.theme-dark { --text-normal: #eee; --text-muted: #bbb; --background-secondary: #222; }
+    button.mod-cta { background-color: var(--interactive-accent); color: var(--text-on-accent); }
+    button.mod-cta:hover { background-color: var(--interactive-accent-hover); }
     .feuillets-sidebar-container { color: var(--text-normal); background: var(--background-secondary); }` });
     const panel = page.locator(".feuillets-sidebar-container");
     const back = panel.locator(".feuillets-notes-back-bar button:visible");
     const nav = panel.locator(".feuillets-sidebar-project .feuillets-notes-section-head.feuillets-clickable");
+    const exportButton = panel.locator(".feuillets-edition-quickexport-cta");
+    const fill = () => exportButton.evaluate(button => getComputedStyle(button).backgroundColor);
     const findings = [];
     await page.mouse.move(900, 600);
     for (const locale of PANEL_LOCALES) for (const theme of PANEL_THEMES) for (const width of PANEL_WIDTHS) {
@@ -434,10 +441,20 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       }, { locale, theme, width });
       assert.equal(await panel.locator("#feuillets-tab-project").getAttribute("aria-label"), locale === "fr" ? "Édition" : "Edition");
       assert.equal(await nav.count(), 2);
+      assert.equal(await fill(), "rgb(105, 84, 181)");
+      await exportButton.hover();
+      assert.equal(await fill(), "rgb(88, 67, 156)");
+      await page.mouse.move(900, 600);
       recordPanelCase(findings, `${scenario}/home`, await inspectPanel(panel, width));
-      await nav.first().click();
+      assert.equal(await nav.first().getAttribute("role"), "button");
+      assert.equal(await nav.first().getAttribute("tabindex"), "0");
+      await exportButton.focus();
+      await page.keyboard.press("Tab");
+      assert.equal(await nav.first().evaluate(row => document.activeElement === row && getComputedStyle(row).outlineStyle === "solid"), true);
+      await page.keyboard.press("Enter");
       await back.waitFor();
       await page.mouse.move(900, 600);
+      assert.equal(await fill(), "rgb(105, 84, 181)");
       recordPanelCase(findings, `${scenario}/composition`, await inspectPanel(panel, width));
       await back.press("Space");
       await nav.first().waitFor();
@@ -458,6 +475,37 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     const mutation = [];
     recordPanelCase(mutation, "controlled-mutation", mutated);
     assert.throws(() => assertWithinBaseline(inventory([...findings, ...mutation]), baseline), /New violations/);
+  });
+
+  await t.test("Journal keeps its controls and calendar columns within the narrow panel", async (context) => {
+    const page = await open(context, "home");
+    // Obsidian gives ordinary buttons a 30px height. The calendar's square
+    // day cells must fit even when that height contributes to intrinsic sizing.
+    await page.addStyleTag({ content: `body {
+      --font-interface: sans-serif; --font-ui-small: 13px;
+      --size-4-1: 4px; --size-4-2: 8px; --size-4-4: 16px;
+    } button { height: 30px; padding: 4px 6px; }` });
+    await page.addStyleTag({ content: readFileSync("styles.css", "utf8") });
+    await page.evaluate(async () => {
+      const { container, sidebar } = window.fixture;
+      container.style.width = "250px";
+      sidebar.activeTab = "journal";
+      await sidebar.render();
+    });
+    const journal = page.locator(".feuillets-journal-container");
+    const layout = await journal.evaluate(root => {
+      const zones = [...root.querySelectorAll(".feuillets-journal-header, .feuillets-journal-grid")];
+      return zones.map(zone => {
+        const bounds = zone.getBoundingClientRect();
+        return { width: bounds.width, childrenFit: Array.from(zone.children).every(child => {
+          const item = child.getBoundingClientRect();
+          return item.left >= bounds.left - 1 && item.right <= bounds.right + 1;
+        }), columns: getComputedStyle(zone).gridTemplateColumns };
+      });
+    });
+    assert.equal(layout.length, 3);
+    assert.ok(layout.every(zone => zone.childrenFit), JSON.stringify(layout));
+    assert.equal(layout[1].columns, layout[2].columns, "Weekday labels and day cells must stay aligned");
   });
 
   await t.test("A: Structure typing survives the Vault debounce", async (context) => {

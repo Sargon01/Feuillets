@@ -141,6 +141,15 @@ try {
         };
         const verify = (condition, name, detail) => { if (!condition) recordPanelCase(findings, key, [{ name, detail }]); };
         await open(manuscript);
+        if (locale === PANEL_LOCALES[0] && theme === PANEL_THEMES[0] && width === PANEL_WIDTHS[0]) {
+          // The temporary vault can still show its first-open confirmation
+          // after enabling the local test plugin. It intercepts keyboard input.
+          const confirmation = page.locator(".modal-container.mod-confirmation:visible");
+          if (await confirmation.count()) {
+            await page.keyboard.press("Escape");
+            await confirmation.waitFor({ state: "hidden" });
+          }
+        }
         await page.evaluate(width => {
           const { leftSplit, rightSplit } = window.app.workspace;
           for (const split of [leftSplit, rightSplit]) {
