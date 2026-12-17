@@ -291,14 +291,17 @@ export async function deleteLayoutOverride(app: App, settings: FeuilletsSettings
 }
 
 export function resolveLayoutOverride(override: LayoutOverride, content: string): ResolvedSourceRange | null {
-  return override.kind === "paragraph-layout" ? resolveParagraphSourceAnchor(override.anchor, content) : resolveSourceAnchor(override.anchor, content);
+  return override.kind === "paragraph-layout" || override.kind === "image-layout"
+    ? resolveParagraphSourceAnchor(override.anchor, content)
+    : resolveSourceAnchor(override.anchor, content);
 }
 
 function refreshed(anchor: SourceAnchor, content: string): SourceAnchor | null { return refreshSourceAnchor(anchor, content); }
 
 export function refreshLayoutOverrideAnchors(override: LayoutOverride, content: string): LayoutOverride | null {
-  const range = override.kind === "paragraph-layout" ? resolveLayoutOverride(override, content) : null;
-  const anchor = override.kind === "paragraph-layout" ? (range ? createSourceAnchor(content, range.start, range.end) : null) : refreshed(override.anchor, content);
+  const strict = override.kind === "paragraph-layout" || override.kind === "image-layout";
+  const range = strict ? resolveLayoutOverride(override, content) : null;
+  const anchor = strict ? (range ? createSourceAnchor(content, range.start, range.end) : null) : refreshed(override.anchor, content);
   return anchor ? { ...override, anchor } : null;
 }
 

@@ -50,6 +50,7 @@ import { promptText } from "../ui/basic-modals.js";
 import { buildLayoutDirectiveMenu, promptCustomImageWidthPct } from "../ui/layout-directive-menu.js";
 import { LayoutDirectiveModal } from "../ui/layout-directive-modal.js";
 import {
+  applyBlockAnswerChanges,
   applyDocumentLayoutChanges,
   applyImageLayoutChange,
   applyParagraphLayoutChange,
@@ -57,6 +58,7 @@ import {
   resetBlockLayoutOverrides,
   toggleDocumentLayoutKeepWithNext,
   toggleDocumentLayoutPageBreak,
+  type BlockAnswerValue,
   type DocumentLayoutValues,
 } from "../services/document-layout-actions.js";
 import { getLocale, t } from "../i18n/index.js";
@@ -2408,8 +2410,9 @@ export class PreviewView extends ItemView {
   }
 
   private previewLayoutHeaderTitle(resolved: NonNullable<ReturnType<typeof resolvePreviewLayoutTarget>>): string {
-    if (resolved.isImage) return t("preview.layout.header.image");
+    if (resolved.isImage || resolved.isNestedImage) return t("preview.layout.header.image");
     if (resolved.questionIndex !== null) return t("preview.layout.header.question");
+    if (resolved.isQuestionsBlock) return t("preview.layout.header.questions");
     if (resolved.isParagraph) return t("preview.layout.header.paragraph");
     return t("preview.layout.header.block");
   }
@@ -2488,6 +2491,48 @@ export class PreviewView extends ItemView {
       }
     };
 
+    const openBlockAnswersModal = (initialMode: "lines" | "space"): void => {
+      const currentBlock = state.blockAnswers;
+      const modalValues = {
+        question: {
+          mode: initialMode,
+          lines: initialMode === "lines" ? (currentBlock?.mode === "lines" ? currentBlock.lines : 2) : undefined,
+          amount: initialMode === "space" ? (currentBlock?.mode === "space" ? currentBlock.amount : 3) : undefined,
+          unit: (currentBlock?.mode === "space" ? currentBlock.unit : undefined) ?? "lh",
+        },
+        pagination: false,
+      };
+      const modalContext = {
+        ...resolved.context,
+        question: { anchor: { start: resolved.context.block.start, end: resolved.context.block.start, startOffset: resolved.context.block.startOffset, endOffset: resolved.context.block.endOffset } },
+        pagination: false,
+      };
+      new LayoutDirectiveModal(this.app, modalContext, modalValues, async (next) => {
+        const nextQ = next.question;
+        if (!nextQ) return;
+        let value: BlockAnswerValue;
+        if (nextQ.mode === "default") {
+          value = { mode: "default" };
+        } else if (nextQ.mode === "lines") {
+          if (nextQ.lines === undefined || !Number.isInteger(nextQ.lines) || nextQ.lines < 0) {
+            new Notice(t("modal.layoutDirective.linesPositiveInteger"));
+            return;
+          }
+          value = nextQ.lines === 0 ? { mode: "none" } : { mode: "lines", lines: nextQ.lines };
+        } else {
+          if (nextQ.amount === undefined || !Number.isInteger(nextQ.amount) || nextQ.amount <= 0 || !nextQ.unit) {
+            new Notice(t("modal.layoutDirective.spacePositiveValue"));
+            return;
+          }
+          value = { mode: "space", amount: nextQ.amount, unit: nextQ.unit };
+        }
+        await applyMutation(({ resolved: current, content: currentContent }) =>
+          current.target.blockAnswerAnchor
+            ? applyBlockAnswerChanges(this.app, this.plugin.settings, root.path, file, currentContent, current.target.blockAnswerAnchor, value)
+            : Promise.resolve(false));
+      }, t("editorMenu.layout.blockAnswersOfBlock")).open();
+    };
+
     const menu = new Menu();
     buildLayoutDirectiveMenu(menu, resolved.questionIndex !== null, {
       pageBreak: () => applyMutation(({ resolved: current, content: currentContent }) =>
@@ -2496,13 +2541,17 @@ export class PreviewView extends ItemView {
         toggleDocumentLayoutKeepWithNext(this.app, this.plugin.settings, root.path, file, currentContent, current.context.block.anchor)),
       property: (patch) => applyMutation(({ resolved: current, content: currentContent }) =>
         applyParagraphLayoutChange(this.app, this.plugin.settings, root.path, file, currentContent, current.context.block.anchor, patch)),
-      image: (patch) => applyMutation(({ resolved: current, content: currentContent }) =>
-        applyImageLayoutChange(this.app, this.plugin.settings, root.path, file, currentContent, current.context.block.anchor, patch)),
+      image: (patch) => applyMutation(({ resolved: current, content: currentContent }) => {
+        const anchor = current.target.nestedImageAnchor ?? current.target.imageAnchor;
+        return anchor ? applyImageLayoutChange(this.app, this.plugin.settings, root.path, file, currentContent, anchor, patch) : Promise.resolve(false);
+      }),
       customImageWidth: (currentWidth) => {
         void promptCustomImageWidthPct(this.app, currentWidth).then((widthPct) => {
           if (widthPct === null) return;
-          return applyMutation(({ resolved: current, content: currentContent }) =>
-            applyImageLayoutChange(this.app, this.plugin.settings, root.path, file, currentContent, current.context.block.anchor, { widthPct }));
+          return applyMutation(({ resolved: current, content: currentContent }) => {
+            const anchor = current.target.nestedImageAnchor ?? current.target.imageAnchor;
+            return anchor ? applyImageLayoutChange(this.app, this.plugin.settings, root.path, file, currentContent, anchor, { widthPct }) : Promise.resolve(false);
+          });
         });
       },
       answer: () => {
@@ -2519,16 +2568,44 @@ export class PreviewView extends ItemView {
             return;
           }
           await applyMutation(async ({ resolved: current, content: currentContent }) => {
-            await applyDocumentLayoutChanges(this.app, this.plugin.settings, root.path, file, currentContent, current.target, next);
+            await applyDocumentLayoutChanges(this.app, this.plugin.settings, root.path, file, currentContent, {
+              questionAnchor: current.target.questionAnchor,
+              paginationAnchor: current.target.paginationAnchor,
+            }, next);
             return true;
           });
         }).open();
       },
+      blockAnswers: (value) => applyMutation(({ resolved: current, content: currentContent }) =>
+        current.target.blockAnswerAnchor
+          ? applyBlockAnswerChanges(this.app, this.plugin.settings, root.path, file, currentContent, current.target.blockAnswerAnchor, value)
+          : Promise.resolve(false)),
+      blockAnswersCustom: (mode) => { openBlockAnswersModal(mode); },
+      resetQuestion: () => applyMutation(({ resolved: current, content: currentContent }) =>
+        current.target.questionAnchor
+          ? resetBlockLayoutOverrides(this.app, this.plugin.settings, root.path, file, currentContent, { questionAnchor: current.target.questionAnchor })
+          : Promise.resolve(false)),
       reset: () => applyMutation(({ resolved: current, content: currentContent }) =>
-        resetBlockLayoutOverrides(this.app, this.plugin.settings, root.path, file, currentContent, current.target)),
+        resetBlockLayoutOverrides(
+          this.app,
+          this.plugin.settings,
+          root.path,
+          file,
+          currentContent,
+          current.isNestedImage
+            ? { nestedImageAnchor: current.target.nestedImageAnchor }
+            : {
+              paginationAnchor: current.target.paginationAnchor,
+              paragraphAnchor: current.target.paragraphAnchor,
+              imageAnchor: current.target.imageAnchor,
+              blockAnswerAnchor: current.target.blockAnswerAnchor,
+            },
+        )),
     }, {
       paragraph: resolved.isParagraph,
       image: resolved.isImage,
+      nestedImage: resolved.isNestedImage,
+      questionsBlock: resolved.isQuestionsBlock && Boolean(resolved.target.blockAnswerAnchor),
       wrapped: false,
       headerTitle: this.previewLayoutHeaderTitle(resolved),
       initialState: state,

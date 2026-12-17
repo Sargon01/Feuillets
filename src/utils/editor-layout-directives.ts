@@ -1,5 +1,12 @@
 import { createSourceAnchor, type SourceAnchor } from "../services/source-anchor.js";
-import { documentLayoutBlocks, type DocumentLayoutBlock } from "../services/document-layout.js";
+import {
+  documentLayoutBlocks,
+  nestedImageLineRanges,
+  questionsHeaderLineRange,
+  resolveNestedImageTarget,
+  resolveQuestionsBlockTarget,
+  type DocumentLayoutBlock,
+} from "../services/document-layout.js";
 import type { SemanticRole } from "./semantic-roles.js";
 import type { Editor } from "obsidian";
 import { offsetAtCoords, type EditorViewInstance } from "./cm-annotation-highlighter.js";
@@ -7,7 +14,14 @@ import { offsetAtCoords, type EditorViewInstance } from "./cm-annotation-highlig
 export interface LayoutLineRange { start: number; end: number; startOffset: number; endOffset: number; }
 export interface LayoutBlockInfo extends LayoutLineRange { kind: DocumentLayoutBlock["kind"]; role?: SemanticRole | null; anchor: SourceAnchor; }
 export interface LayoutQuestionState { anchor: LayoutLineRange; }
-export interface LayoutDirectiveContext { block: LayoutBlockInfo; question: LayoutQuestionState | null; pagination: boolean; }
+export interface LayoutNestedImageState { anchor: SourceAnchor; range: LayoutLineRange; }
+export interface LayoutDirectiveContext {
+  block: LayoutBlockInfo;
+  question: LayoutQuestionState | null;
+  blockAnswerAnchor?: SourceAnchor;
+  nestedImage?: LayoutNestedImageState | null;
+  pagination: boolean;
+}
 
 function info(markdown: string, block: DocumentLayoutBlock): LayoutBlockInfo | null {
   const anchor = createSourceAnchor(markdown, block.startOffset, block.endOffset);
@@ -26,14 +40,24 @@ function questionAtCursor(markdown: string, block: DocumentLayoutBlock, cursorLi
   if (block.role !== "questions") return null;
   const lines = markdown.split("\n");
   const mains: number[] = [];
-  for (let line = block.startLine; line <= block.endLine; line++) {
-    if (/^>\s*\d+[.)]\s+/u.test(lines[line])) mains.push(line);
+  for (let line = block.startLine + 1; line <= block.endLine; line++) {
+    if (/^\s*>\s*\d+[.)]\s+/u.test(lines[line])) mains.push(line);
   }
   const line = mains.find((start, index) => cursorLine >= start && cursorLine < (mains[index + 1] ?? block.endLine + 1));
   if (line === undefined) return null;
   let offset = 0;
   for (let index = 0; index < line; index++) offset += lines[index].length + 1;
   return lineAt(markdown, offset);
+}
+
+function nestedImageAtCursor(markdown: string, block: DocumentLayoutBlock, cursorLine: number, blocks: DocumentLayoutBlock[]): LayoutNestedImageState | null {
+  if (block.kind !== "blockquote") return null;
+  const hit = nestedImageLineRanges(markdown, block).find((entry) => entry.line === cursorLine);
+  if (!hit) return null;
+  const anchor = createSourceAnchor(markdown, hit.start, hit.end);
+  const verified = anchor ? resolveNestedImageTarget(anchor, markdown, blocks) : null;
+  if (!anchor || !verified || verified.start !== hit.start || verified.end !== hit.end) return null;
+  return { anchor, range: { start: hit.line, end: hit.line, startOffset: hit.start, endOffset: hit.end } };
 }
 
 export function resolveLayoutDirectiveContext(markdown: string, cursorLine: number): LayoutDirectiveContext | null {
@@ -43,9 +67,22 @@ export function resolveLayoutDirectiveContext(markdown: string, cursorLine: numb
   const cursorBlock = blocks[index];
   const current = info(markdown, cursorBlock);
   if (!current) return null;
+  const nestedImage = nestedImageAtCursor(markdown, cursorBlock, cursorLine, blocks);
+  if (nestedImage) {
+    return { block: current, question: null, nestedImage, pagination: false };
+  }
   const questionAnchor = questionAtCursor(markdown, cursorBlock, cursorLine);
   const question = questionAnchor ? { anchor: questionAnchor } : null;
-  return { block: current, question, pagination: true };
+  let blockAnswerAnchor: SourceAnchor | undefined;
+  if (cursorBlock.role === "questions") {
+    const header = questionsHeaderLineRange(markdown, cursorBlock);
+    const candidate = header ? createSourceAnchor(markdown, header.start, header.end) : null;
+    const verified = candidate ? resolveQuestionsBlockTarget(candidate, markdown, blocks) : null;
+    if (candidate && verified && verified.block.startOffset === cursorBlock.startOffset) {
+      blockAnswerAnchor = candidate;
+    }
+  }
+  return { block: current, question, blockAnswerAnchor, nestedImage: null, pagination: true };
 }
 
 /** A right click need not move the native editor cursor. Reuse the captured

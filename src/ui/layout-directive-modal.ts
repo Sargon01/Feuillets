@@ -10,11 +10,12 @@ export interface LayoutDirectiveValues {
 export class LayoutDirectiveModal extends Modal {
   private values: LayoutDirectiveValues;
   private readonly onApplyAsync: (values: LayoutDirectiveValues) => Promise<void>;
-  constructor(app: App, private readonly context: LayoutDirectiveContext, values: LayoutDirectiveValues, onApplyAsync: (values: LayoutDirectiveValues) => Promise<void>) {
-    super(app); this.values = structuredClone(values); this.onApplyAsync = onApplyAsync;
+  private readonly titleOverride?: string;
+  constructor(app: App, private readonly context: LayoutDirectiveContext, values: LayoutDirectiveValues, onApplyAsync: (values: LayoutDirectiveValues) => Promise<void>, titleOverride?: string) {
+    super(app); this.values = structuredClone(values); this.onApplyAsync = onApplyAsync; this.titleOverride = titleOverride;
   }
   onOpen(): void {
-    const { contentEl } = this; contentEl.createEl("h3", { text: t("modal.layoutDirective.title") });
+    const { contentEl } = this; contentEl.createEl("h3", { text: this.titleOverride ?? t("modal.layoutDirective.title") });
     if (this.context.question) this.questionSection(contentEl);
     if (this.context.pagination) new Setting(contentEl).setName(t("modal.layoutDirective.pagination")).addToggle((toggle) => toggle.setTooltip(t("modal.layoutDirective.pageBreakBefore")).setValue(this.values.pagination).onChange((value) => { this.values.pagination = value; }));
     const buttons = contentEl.createDiv({ cls: "feuillets-modal-buttons" });

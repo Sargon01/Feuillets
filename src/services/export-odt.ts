@@ -341,6 +341,17 @@ export function domToOdtContent(node: Node, opts: OdtOptions = {}): string {
     const styleName = registerParagraphStyle(opts, `Heading_20_${level}`, {}, manualBreak, keepWithNext);
     return `<text:h text:style-name="${styleName}" text:outline-level="${level}">${styledChildren}</text:h>`;
   }
+  if (tag === "figure") {
+    const imgProps = imageLayoutPropertiesOf(element);
+    const imgParent = imgProps.alignment === "left" ? "FeuilletsImageLeft" : imgProps.alignment === "right" ? "FeuilletsImageRight" : "FeuilletsImage";
+    const imgEl = element.querySelector("img");
+    const capEl = element.querySelector("figcaption");
+    const imgStyle = registerParagraphStyle(opts, imgParent, {}, manualBreak, Boolean(capEl) || keepWithNext);
+    const imgXml = imgEl ? `<text:p text:style-name="${imgStyle}">${domToOdtContent(imgEl, { ...opts, inParagraph: true, pendingBreak: false, pendingKeepWithNext: false })}</text:p>` : "";
+    const capStyle = capEl ? registerParagraphStyle(opts, "FeuilletsCaption", imgProps.alignment ? { alignment: imgProps.alignment } : {}, false, keepWithNext) : "";
+    const capXml = capEl ? `<text:p text:style-name="${capStyle}">${Array.from(capEl.childNodes).map((n) => domToOdtContent(n, { ...opts, inParagraph: true, pendingBreak: false, pendingKeepWithNext: false })).join("")}</text:p>` : "";
+    return imgXml + capXml;
+  }
   if (tag === "p") {
     const hasImg = Boolean(element.querySelector("img"));
     const imgProps = hasImg ? imageLayoutPropertiesOf(element) : {};

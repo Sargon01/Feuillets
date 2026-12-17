@@ -240,6 +240,7 @@ import { remapLayoutAfterRename, removeLayoutAfterDelete, LayoutFileCorruptedErr
 import { createSourceAnchor } from "./services/source-anchor.js";
 import { addCitationOccurrence, remapCitationRegistryAfterRename } from "./services/citation-registry.js";
 import {
+  applyBlockAnswerChanges,
   applyDocumentLayoutChanges,
   applyImageLayoutChange,
   applyParagraphLayoutChange,
@@ -247,6 +248,7 @@ import {
   resetBlockLayoutOverrides,
   toggleDocumentLayoutKeepWithNext,
   toggleDocumentLayoutPageBreak,
+  type BlockAnswerValue,
   type DocumentLayoutTarget,
 } from "./services/document-layout-actions.js";
 import { buildLayoutDirectiveMenu, promptCustomImageWidthPct, waitForLayoutMenuState } from "./ui/layout-directive-menu.js";
@@ -2691,17 +2693,23 @@ class FeuilletsPlugin extends Plugin {
         const root = this.getProjectFolder();
         if (!root) return;
         const text = editor.getValue();
-        const paragraph = isOrdinaryLayoutParagraph(text, context.block);
-        const image = context.block.kind === "image";
+        const nestedImage = Boolean(context.nestedImage);
+        const paragraph = !nestedImage && isOrdinaryLayoutParagraph(text, context.block);
+        const image = !nestedImage && context.block.kind === "image";
+        const questionsBlock = !nestedImage && context.block.role === "questions" && Boolean(context.blockAnswerAnchor);
         const questionAnchor = context.question
           ? createSourceAnchor(text, context.question.anchor.startOffset, context.question.anchor.endOffset) || undefined
           : undefined;
-        const target: DocumentLayoutTarget = {
-          paginationAnchor: context.block.anchor,
-          paragraphAnchor: paragraph ? context.block.anchor : undefined,
-          imageAnchor: image ? context.block.anchor : undefined,
-          questionAnchor,
-        };
+        const target: DocumentLayoutTarget = nestedImage
+          ? { nestedImageAnchor: context.nestedImage!.anchor }
+          : {
+            paginationAnchor: context.block.anchor,
+            paragraphAnchor: paragraph ? context.block.anchor : undefined,
+            imageAnchor: image ? context.block.anchor : undefined,
+            blockAnswerAnchor: context.blockAnswerAnchor,
+            questionAnchor,
+          };
+        const imageTargetAnchor = target.nestedImageAnchor ?? target.imageAnchor;
         const apply = (mutation: () => Promise<boolean>): Promise<void> => {
           this.layoutDirectiveUpdate = (this.layoutDirectiveUpdate ?? Promise.resolve()).then(async () => {
             if (this.getProjectFolder()?.path !== root.path || !(await mutation())) return;
@@ -2715,15 +2723,39 @@ class FeuilletsPlugin extends Plugin {
           pageBreak: () => apply(() => toggleDocumentLayoutPageBreak(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor)),
           keepWithNext: () => apply(() => toggleDocumentLayoutKeepWithNext(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor)),
           property: (patch) => apply(() => applyParagraphLayoutChange(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor, patch)),
-          image: (patch) => apply(() => applyImageLayoutChange(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor, patch)),
+          image: (patch) => apply(() => imageTargetAnchor ? applyImageLayoutChange(this.app, this.settings, root.path, file, editor.getValue(), imageTargetAnchor, patch) : Promise.resolve(false)),
           customImageWidth: (currentWidth) => {
             void promptCustomImageWidthPct(this.app, currentWidth).then((widthPct) => {
-              if (widthPct !== null) void apply(() => applyImageLayoutChange(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor, { widthPct }));
+              if (widthPct !== null && imageTargetAnchor) void apply(() => applyImageLayoutChange(this.app, this.settings, root.path, file, editor.getValue(), imageTargetAnchor, { widthPct }));
             });
           },
           answer: () => { void this.openLayoutDirectiveModal(editor, file, context); },
-          reset: () => apply(() => resetBlockLayoutOverrides(this.app, this.settings, root.path, file, editor.getValue(), target)),
-        }, { paragraph, image });
+          blockAnswers: (value) => apply(() => context.blockAnswerAnchor
+            ? applyBlockAnswerChanges(this.app, this.settings, root.path, file, editor.getValue(), context.blockAnswerAnchor, value)
+            : Promise.resolve(false)),
+          blockAnswersCustom: (mode) => {
+            if (!context.blockAnswerAnchor) return;
+            void this.openBlockAnswersModal(editor, file, context, mode);
+          },
+          resetQuestion: () => apply(() => questionAnchor
+            ? resetBlockLayoutOverrides(this.app, this.settings, root.path, file, editor.getValue(), { questionAnchor })
+            : Promise.resolve(false)),
+          reset: () => apply(() => resetBlockLayoutOverrides(
+            this.app,
+            this.settings,
+            root.path,
+            file,
+            editor.getValue(),
+            nestedImage
+              ? { nestedImageAnchor: target.nestedImageAnchor }
+              : {
+                paginationAnchor: target.paginationAnchor,
+                paragraphAnchor: target.paragraphAnchor,
+                imageAnchor: target.imageAnchor,
+                blockAnswerAnchor: target.blockAnswerAnchor,
+              },
+          )),
+        }, { paragraph, image, nestedImage, questionsBlock });
         const ready = documentLayoutValuesForTarget(this.app, this.settings, root.path, file, text, target).then(update).catch((error: unknown) => {
           new Notice(error instanceof Error ? error.message : String(error));
         });
@@ -2752,6 +2784,50 @@ class FeuilletsPlugin extends Plugin {
       await this.refreshDocumentLayoutPageBreaks(file);
       this.app.workspace.getLeavesOfType(VIEW_PREVIEW).forEach((leaf) => { if (leaf.view instanceof PreviewView) void leaf.view.refreshPreview(); });
     }).open();
+  }
+
+  async openBlockAnswersModal(
+    editor: { getValue(): string },
+    file: TFile,
+    context: NonNullable<ReturnType<typeof resolveLayoutDirectiveContext>>,
+    initialMode: "lines" | "space",
+  ): Promise<void> {
+    if (!context.blockAnswerAnchor) return;
+    const root = this.getProjectFolder();
+    if (!root) return;
+    const text = editor.getValue();
+    const values = await documentLayoutValuesForTarget(this.app, this.settings, root.path, file, text, { blockAnswerAnchor: context.blockAnswerAnchor });
+    const current = values.blockAnswers;
+    const modalValues: LayoutDirectiveValues = {
+      question: {
+        mode: initialMode,
+        lines: initialMode === "lines" ? (current?.mode === "lines" ? current.lines : 2) : undefined,
+        amount: initialMode === "space" ? (current?.mode === "space" ? current.amount : 3) : undefined,
+        unit: (current?.mode === "space" ? current.unit : undefined) ?? "lh",
+      },
+      pagination: false,
+    };
+    const modalContext = {
+      ...context,
+      question: { anchor: { start: context.block.start, end: context.block.start, startOffset: context.block.startOffset, endOffset: context.block.endOffset } },
+      pagination: false,
+    };
+    new LayoutDirectiveModal(this.app, modalContext, modalValues, async (next) => {
+      const nextQ = next.question;
+      if (!nextQ) return;
+      let nextValue: BlockAnswerValue;
+      if (nextQ.mode === "default") nextValue = { mode: "default" };
+      else if (nextQ.mode === "lines") {
+        if (nextQ.lines === undefined || !Number.isInteger(nextQ.lines) || nextQ.lines < 0) { new Notice(t("modal.layoutDirective.linesPositiveInteger")); return; }
+        nextValue = nextQ.lines === 0 ? { mode: "none" } : { mode: "lines", lines: nextQ.lines };
+      } else {
+        if (nextQ.amount === undefined || !Number.isInteger(nextQ.amount) || nextQ.amount <= 0 || !nextQ.unit) { new Notice(t("modal.layoutDirective.spacePositiveValue")); return; }
+        nextValue = { mode: "space", amount: nextQ.amount, unit: nextQ.unit };
+      }
+      await applyBlockAnswerChanges(this.app, this.settings, root.path, file, editor.getValue(), context.blockAnswerAnchor!, nextValue);
+      await this.refreshDocumentLayoutPageBreaks(file);
+      this.app.workspace.getLeavesOfType(VIEW_PREVIEW).forEach((leaf) => { if (leaf.view instanceof PreviewView) void leaf.view.refreshPreview(true); });
+    }, t("editorMenu.layout.blockAnswersOfBlock")).open();
   }
 
   async refreshDocumentLayoutPageBreaks(file: TFile): Promise<void> {

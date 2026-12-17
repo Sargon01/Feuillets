@@ -7,6 +7,7 @@ import {
   type LayoutOverride,
   type ParagraphLayoutProperties,
 } from "./layout-store.js";
+import { resolveParagraphSourceAnchor, type SourceAnchor } from "./source-anchor.js";
 import { SEMANTIC_ROLE_ALIASES, type SemanticRole } from "../utils/semantic-roles.js";
 
 export const DOCUMENT_LAYOUT_EXPORT_CSS = `
@@ -199,17 +200,130 @@ function blockAt(blocks: DocumentLayoutBlock[], start: number, end: number): Doc
   return blocks.find((block) => block.startOffset === start && block.endOffset === end) || null;
 }
 
-function markerFor(override: LayoutOverride): string | null {
+const NESTED_IMAGE_LINE_RE = /^\s*>\s*(?:!\[\[[^\]]+\]\]|!\[[^\]]*\]\([^)]+\))\s*$/u;
+const QUESTION_ITEM_LINE_RE = /^\s*>\s*\d+[.)]\s+/u;
+
+export function isNestedImageLine(line: string): boolean {
+  return NESTED_IMAGE_LINE_RE.test(line);
+}
+
+/** Enumerates standalone image lines strictly nested inside a blockquote/callout
+ * block (never the callout header line). */
+export function nestedImageLineRanges(markdown: string, block: DocumentLayoutBlock): Array<{ line: number; start: number; end: number }> {
+  if (block.kind !== "blockquote") return [];
+  const lines = lineRanges(markdown);
+  const out: Array<{ line: number; start: number; end: number }> = [];
+  for (let i = block.startLine + 1; i <= block.endLine; i++) {
+    const entry = lines[i];
+    if (entry && NESTED_IMAGE_LINE_RE.test(entry.text)) {
+      out.push({ line: i, start: entry.start, end: entry.end });
+    }
+  }
+  return out;
+}
+
+/** Exact range of the `[!questions]` callout header line. Because every
+ * numbered question sits on a strictly subsequent line (`start > block.startOffset`),
+ * collective anchors on this header line are mathematically disjoint from
+ * individual question anchors and survive adding, editing or deleting questions. */
+export function questionsHeaderLineRange(markdown: string, block: DocumentLayoutBlock): { line: number; start: number; end: number } | null {
+  if (block.kind !== "blockquote" || block.role !== "questions") return null;
+  const line = lineRanges(markdown)[block.startLine];
+  return line ? { line: block.startLine, start: line.start, end: line.end } : null;
+}
+
+function findAllOccurrences(content: string, needle: string): number[] {
+  if (!needle) return [];
+  const positions: number[] = [];
+  for (let pos = content.indexOf(needle); pos !== -1; pos = content.indexOf(needle, pos + 1)) positions.push(pos);
+  return positions;
+}
+
+/** Strict context-aware resolution for a nested image line inside a blockquote.
+ * Never falls back to stale offsets when identical images exist. */
+export function resolveNestedImageTarget(
+  anchor: SourceAnchor,
+  markdown: string,
+  blocks: DocumentLayoutBlock[] = documentLayoutBlocks(markdown),
+): { block: DocumentLayoutBlock; start: number; end: number } | null {
+  const range = resolveParagraphSourceAnchor(anchor, markdown);
+  if (!range) return null;
+  const container = blocks.find((b) => b.kind === "blockquote" && range.start > b.startOffset && range.end <= b.endOffset);
+  if (!container) return null;
+  const matched = nestedImageLineRanges(markdown, container).find((r) => r.start === range.start && r.end === range.end);
+  return matched ? { block: container, start: matched.start, end: matched.end } : null;
+}
+
+/** Resolves a collective `[!questions]` block answer anchor (anchored on the
+ * header line `> [!questions]`). Survives adding/editing/deleting questions in
+ * the block even when multiple `[!questions]` blocks coexist in the same file,
+ * while failing closed on ambiguous duplicates. */
+export function resolveQuestionsBlockTarget(
+  anchor: SourceAnchor,
+  markdown: string,
+  blocks: DocumentLayoutBlock[] = documentLayoutBlocks(markdown),
+): { block: DocumentLayoutBlock; start: number; end: number } | null {
+  const matchHeaderAt = (start: number, end: number): { block: DocumentLayoutBlock; start: number; end: number } | null => {
+    const block = blocks.find((b) => b.kind === "blockquote" && b.role === "questions" && b.startOffset === start);
+    if (!block) return null;
+    const header = questionsHeaderLineRange(markdown, block);
+    if (!header) return null;
+    if (end !== header.end && end !== block.endOffset) return null;
+    return { block, start: header.start, end: header.end };
+  };
+
+  const strict = resolveParagraphSourceAnchor(anchor, markdown);
+  if (strict) {
+    const hit = matchHeaderAt(strict.start, strict.end);
+    if (hit) return hit;
+  }
+
+  const occurrences = findAllOccurrences(markdown, anchor.quote);
+  if (occurrences.length <= 1) return null;
+  const suffixFirstLineEnd = anchor.suffix.indexOf("\n", 1);
+  const firstQuestionPrefix = suffixFirstLineEnd > 0 ? anchor.suffix.slice(0, suffixFirstLineEnd) : anchor.suffix;
+  const prefixAndFirst = occurrences.filter((pos) =>
+    (!anchor.prefix || markdown.slice(Math.max(0, pos - anchor.prefix.length), pos) === anchor.prefix)
+    && (!firstQuestionPrefix || markdown.slice(pos + anchor.quote.length, pos + anchor.quote.length + firstQuestionPrefix.length) === firstQuestionPrefix),
+  );
+  if (prefixAndFirst.length === 1) return matchHeaderAt(prefixAndFirst[0], prefixAndFirst[0] + anchor.quote.length);
+
+  if (anchor.prefix.trim().length > 0) {
+    const prefixOnly = occurrences.filter((pos) =>
+      markdown.slice(Math.max(0, pos - anchor.prefix.length), pos) === anchor.prefix,
+    );
+    if (prefixOnly.length === 1) return matchHeaderAt(prefixOnly[0], prefixOnly[0] + anchor.quote.length);
+  }
+  return null;
+}
+
+/** Strict resolution for an individual numbered question line (`> N. ...`)
+ * strictly inside a `[!questions]` block (`start > block.startOffset`). */
+export function resolveQuestionItemTarget(
+  anchor: SourceAnchor,
+  markdown: string,
+  blocks: DocumentLayoutBlock[] = documentLayoutBlocks(markdown),
+): { block: DocumentLayoutBlock; start: number; end: number } | null {
+  const range = resolveParagraphSourceAnchor(anchor, markdown);
+  if (!range) return null;
+  const container = blocks.find((b) => b.kind === "blockquote" && b.role === "questions" && range.start > b.startOffset && range.end <= b.endOffset);
+  if (!container) return null;
+  const line = markdown.slice(range.start, range.end);
+  if (!QUESTION_ITEM_LINE_RE.test(line)) return null;
+  return { block: container, start: range.start, end: range.end };
+}
+
+function markerFor(override: LayoutOverride, blockCollective = false, nestedImage = false): string | null {
   switch (override.kind) {
-    case "answer-lines": return `${PREFIX}ANSWER_LINES_${override.lines}`;
-    case "answer-space": return `${PREFIX}ANSWER_SPACE_${override.amount}_${override.unit.toUpperCase()}`;
+    case "answer-lines": return `${PREFIX}${blockCollective ? "BLOCK_" : ""}ANSWER_LINES_${override.lines}`;
+    case "answer-space": return `${PREFIX}${blockCollective ? "BLOCK_" : ""}ANSWER_SPACE_${override.amount}_${override.unit.toUpperCase()}`;
     case "page-break-before": return `${PREFIX}PAGE_BREAK_BEFORE`;
     case "keep-with-next": return `${PREFIX}KEEP_WITH_NEXT`;
     case "image-layout": return [
       override.widthPct !== undefined ? `${PREFIX}IMAGE_WIDTH_${override.widthPct}PCT` : "",
       override.alignment !== undefined ? `${PREFIX}IMAGE_ALIGN_${override.alignment.toUpperCase()}` : "",
-      override.placement !== undefined ? `${PREFIX}IMAGE_PLACEMENT_${override.placement.replace("-", "_").toUpperCase()}` : "",
-    ].filter(Boolean).join("\n\n");
+      !nestedImage && override.placement !== undefined ? `${PREFIX}IMAGE_PLACEMENT_${override.placement.replace("-", "_").toUpperCase()}` : "",
+    ].filter(Boolean).join(nestedImage ? "\n>\n> " : "\n\n");
     case "paragraph-layout": return [
       override.alignment !== undefined ? `${PREFIX}PARAGRAPH_ALIGNMENT_${override.alignment.toUpperCase()}` : "",
       override.firstLineIndentPt !== undefined ? `${PREFIX}PARAGRAPH_INDENT_${override.firstLineIndentPt}` : "",
@@ -225,23 +339,70 @@ export function injectDocumentLayoutMarkers(
 ): string {
   const blocks = documentLayoutBlocks(markdown);
   const insertions: Array<{ offset: number; end?: number; text: string; order: number }> = [];
+  const seenImageTargets = new Set<string>();
+  const seenBlockAnswerTargets = new Set<number>();
+  const seenQuestionTargets = new Set<string>();
   for (const override of overrides) {
+    if (override.kind === "answer-lines" || override.kind === "answer-space") {
+      const collective = resolveQuestionsBlockTarget(override.anchor, markdown, blocks);
+      if (collective) {
+        if (seenBlockAnswerTargets.has(collective.block.startOffset)) continue;
+        seenBlockAnswerTargets.add(collective.block.startOffset);
+        const marker = markerFor(override, true);
+        if (marker) insertions.push({ offset: collective.block.startOffset, text: `${marker}\n\n`, order: 2 });
+        continue;
+      }
+      const individual = resolveQuestionItemTarget(override.anchor, markdown, blocks);
+      if (individual) {
+        const key = `${individual.start}:${individual.end}`;
+        if (seenQuestionTargets.has(key)) continue;
+        seenQuestionTargets.add(key);
+        const marker = markerFor(override, false);
+        if (marker) insertions.push({ offset: individual.end, text: ` ${marker}`, order: 3 });
+        continue;
+      }
+      // Fallback for non-duplicated edited single question line (strictly inside a questions block, never header).
+      const resolved = resolveLayoutOverride(override, markdown);
+      if (!resolved) continue;
+      const container = blocks.find((b) => b.kind === "blockquote" && b.role === "questions" && resolved.start > b.startOffset && resolved.end <= b.endOffset);
+      if (!container) continue;
+      const lineEnd = markdown.indexOf("\n", resolved.start) === -1 ? markdown.length : markdown.indexOf("\n", resolved.start);
+      const key = `${resolved.start}:${lineEnd}`;
+      if (seenQuestionTargets.has(key)) continue;
+      seenQuestionTargets.add(key);
+      const marker = markerFor(override, false);
+      if (marker) insertions.push({ offset: lineEnd, text: ` ${marker}`, order: 3 });
+      continue;
+    }
+    if (override.kind === "image-layout") {
+      const resolved = resolveLayoutOverride(override, markdown);
+      const topTarget = resolved ? blockAt(blocks, resolved.start, resolved.end) : null;
+      if (topTarget && topTarget.kind === "image") {
+        const key = `${topTarget.startOffset}:${topTarget.endOffset}`;
+        if (seenImageTargets.has(key)) continue;
+        seenImageTargets.add(key);
+        const marker = markerFor(override, false, false);
+        if (marker) insertions.push({ offset: topTarget.startOffset, text: `${marker}\n\n`, order: 2 });
+        continue;
+      }
+      const nested = resolveNestedImageTarget(override.anchor, markdown, blocks);
+      if (!nested) continue;
+      const key = `${nested.start}:${nested.end}`;
+      if (seenImageTargets.has(key)) continue;
+      seenImageTargets.add(key);
+      const marker = markerFor(override, false, true);
+      if (marker) insertions.push({ offset: nested.start, text: `> ${marker}\n>\n`, order: 2 });
+      continue;
+    }
     const resolved = resolveLayoutOverride(override, markdown);
     if (!resolved) continue;
     const marker = markerFor(override);
     if (!marker) continue;
-    if (override.kind === "answer-lines" || override.kind === "answer-space") {
-      const start = resolved.start;
-      const lineEnd = markdown.indexOf("\n", start) === -1 ? markdown.length : markdown.indexOf("\n", start);
-      insertions.push({ offset: lineEnd, text: ` ${marker}`, order: 3 });
-    } else {
-      const target = blockAt(blocks, resolved.start, resolved.end);
-      if (!target || ((override.kind === "page-break-before" || override.kind === "keep-with-next") && target.kind === "code" && target.startOffset < resolved.start)) continue;
-      if (override.kind === "paragraph-layout" && !isOrdinaryLayoutParagraph(markdown, target)) continue;
-      if (override.kind === "image-layout" && target.kind !== "image") continue;
-      const order = override.kind === "page-break-before" ? 0 : override.kind === "keep-with-next" ? 1 : 2;
-      insertions.push({ offset: target.startOffset, text: `${marker}\n\n`, order });
-    }
+    const target = blockAt(blocks, resolved.start, resolved.end);
+    if (!target || ((override.kind === "page-break-before" || override.kind === "keep-with-next") && target.kind === "code" && target.startOffset < resolved.start)) continue;
+    if (override.kind === "paragraph-layout" && !isOrdinaryLayoutParagraph(markdown, target)) continue;
+    const order = override.kind === "page-break-before" ? 0 : override.kind === "keep-with-next" ? 1 : 2;
+    insertions.push({ offset: target.startOffset, text: `${marker}\n\n`, order });
   }
   for (const replacement of replacements) insertions.push({ offset: replacement.from, end: replacement.to, text: replacement.text, order: -1 });
   insertions.sort((a, b) => b.offset - a.offset || a.order - b.order);
@@ -251,7 +412,7 @@ export function injectDocumentLayoutMarkers(
 }
 
 /** The complete, deliberately punctuation-free in-memory protocol. */
-const DOCUMENT_MARKER = /FEUILLETS_LAYOUT_(?:ANSWER_LINES_\d+|ANSWER_SPACE_\d+_(?:LH|MM)|PAGE_BREAK_BEFORE|KEEP_WITH_NEXT|IMAGE_WIDTH_\d+PCT|IMAGE_ALIGN_(?:LEFT|CENTER|RIGHT)|IMAGE_PLACEMENT_(?:STACKED|SIDE_LEFT|SIDE_RIGHT)|PARAGRAPH_ALIGNMENT_(?:LEFT|CENTER|RIGHT|JUSTIFY)|PARAGRAPH_(?:INDENT|BEFORE|AFTER)_\d+)/gu;
+const DOCUMENT_MARKER = /FEUILLETS_LAYOUT_(?:(?:BLOCK_)?ANSWER_LINES_\d+|(?:BLOCK_)?ANSWER_SPACE_\d+_(?:LH|MM)|PAGE_BREAK_BEFORE|KEEP_WITH_NEXT|IMAGE_WIDTH_\d+PCT|IMAGE_ALIGN_(?:LEFT|CENTER|RIGHT)|IMAGE_PLACEMENT_(?:STACKED|SIDE_LEFT|SIDE_RIGHT)|PARAGRAPH_ALIGNMENT_(?:LEFT|CENTER|RIGHT|JUSTIFY)|PARAGRAPH_(?:INDENT|BEFORE|AFTER)_\d+)/gu;
 
 const PARAGRAPH_CLASSES = {
   alignment: "feuillets-paragraph-alignment-",
@@ -350,7 +511,23 @@ function nextQuestionItem(parent: HTMLElement): HTMLElement | null {
   return li;
 }
 
-function applyToken(root: HTMLElement, block: HTMLElement, parent: HTMLElement, marker: string): void {
+function targetImageBlockForMarker(root: HTMLElement, block: HTMLElement, parent: HTMLElement): Element | null {
+  if (parent !== block && parent.parentElement && parent.parentElement !== root) {
+    return nextRealLayoutBlock(parent.parentElement, parent);
+  }
+  return nextRealLayoutBlock(root, block);
+}
+
+type BlockAnswerSpec = { marker: string; isNone: boolean };
+
+function applyToken(
+  root: HTMLElement,
+  block: HTMLElement,
+  parent: HTMLElement,
+  marker: string,
+  blockAnswers: Map<Element, BlockAnswerSpec>,
+  individualItems: Set<Element>,
+): void {
   const paragraph = marker.match(/^FEUILLETS_LAYOUT_PARAGRAPH_(ALIGNMENT|INDENT|BEFORE|AFTER)_([A-Z]+|\d+)$/u);
   if (paragraph) {
     const target = nextRealLayoutBlock(root, block);
@@ -371,9 +548,17 @@ function applyToken(root: HTMLElement, block: HTMLElement, parent: HTMLElement, 
     nextRealLayoutBlock(root, block)?.classList.add("feuillets-keep-with-next");
     return;
   }
+  if (marker.startsWith(`${PREFIX}BLOCK_ANSWER_`)) {
+    const target = nextRealLayoutBlock(root, block);
+    if (target && (target.classList.contains("feuillets-role-questions") || target.getAttribute("data-callout") === "questions")) {
+      const normalized = marker.replace(`${PREFIX}BLOCK_ANSWER_`, `${PREFIX}ANSWER_`);
+      blockAnswers.set(target, { marker: normalized, isNone: normalized === `${PREFIX}ANSWER_LINES_0` });
+    }
+    return;
+  }
   const imageWidth = marker.match(/^FEUILLETS_LAYOUT_IMAGE_WIDTH_(\d+)PCT$/u);
   if (imageWidth) {
-    const target = nextRealLayoutBlock(root, block);
+    const target = targetImageBlockForMarker(root, block, parent);
     const widthPct = Number(imageWidth[1]);
     if (target instanceof HTMLElement && (target.tagName === "IMG" || Boolean(target.querySelector("img"))) && widthPct >= IMAGE_WIDTH_PCT_MIN && widthPct <= IMAGE_WIDTH_PCT_MAX) {
       target.classList.add("feuillets-image-has-width", `${IMAGE_CLASSES.widthPct}${widthPct}`);
@@ -383,7 +568,7 @@ function applyToken(root: HTMLElement, block: HTMLElement, parent: HTMLElement, 
   }
   const imageAlign = marker.match(/^FEUILLETS_LAYOUT_IMAGE_ALIGN_(LEFT|CENTER|RIGHT)$/u);
   if (imageAlign) {
-    const target = nextRealLayoutBlock(root, block);
+    const target = targetImageBlockForMarker(root, block, parent);
     if (target instanceof HTMLElement && (target.tagName === "IMG" || Boolean(target.querySelector("img")))) {
       target.classList.add(`${IMAGE_CLASSES.alignment}${imageAlign[1].toLowerCase()}`);
     }
@@ -391,6 +576,7 @@ function applyToken(root: HTMLElement, block: HTMLElement, parent: HTMLElement, 
   }
   const imagePlacement = marker.match(/^FEUILLETS_LAYOUT_IMAGE_PLACEMENT_(STACKED|SIDE_LEFT|SIDE_RIGHT)$/u);
   if (imagePlacement) {
+    if (parent !== block && parent.parentElement && parent.parentElement !== root) return;
     const target = nextRealLayoutBlock(root, block);
     if (target instanceof HTMLElement && (target.tagName === "IMG" || Boolean(target.querySelector("img")))) {
       target.classList.add(`${IMAGE_CLASSES.placement}${imagePlacement[1].toLowerCase().replace("_", "-")}`);
@@ -399,7 +585,10 @@ function applyToken(root: HTMLElement, block: HTMLElement, parent: HTMLElement, 
   }
   if (marker.startsWith(`${PREFIX}ANSWER_`)) {
     const li = nextQuestionItem(parent);
-    if (li) addAnswer(li, marker);
+    if (li) {
+      individualItems.add(li);
+      addAnswer(li, marker);
+    }
   }
 }
 
@@ -412,11 +601,33 @@ function addAnswer(li: HTMLElement, marker: string): void {
   if (space) { const el = createSpan({ cls: "feuillets-answer-space" }); el.setAttribute("style", `height: ${space[1]}${space[2].toLowerCase()};`); li.appendChild(el); }
 }
 
-function applyDefaultAnswers(root: HTMLElement): void {
+/** Applies the 5-level answer-space priority matrix (before variant filtering):
+ * Priority 1 (variant hide) runs later in `applyContentVariant`.
+ * Priority 2: collective block "none" (lines === 0) hides all answer areas in
+ *             the block without erasing preserved individual overrides.
+ * Priority 3: individual question override wins over collective uniform/default.
+ * Priority 4: collective block uniform lines/space applies to every remaining
+ *             question (including newly added ones).
+ * Priority 5: automatic default (2 lines). */
+function applyDefaultAnswers(
+  root: HTMLElement,
+  blockAnswers: ReadonlyMap<Element, BlockAnswerSpec>,
+  individualItems: ReadonlySet<Element>,
+): void {
   root.querySelectorAll(".feuillets-role-questions, [data-callout='questions']").forEach((role) => {
+    const collective = blockAnswers.get(role);
     role.querySelectorAll("li").forEach((li) => {
       if (li.parentElement?.tagName !== "OL" || li.parentElement.parentElement?.closest("li")) return;
-      if (li.classList.contains("feuillets-answer-custom")) return;
+      if (collective?.isNone) {
+        li.querySelectorAll(":scope > .feuillets-answer-line, :scope > .feuillets-answer-space").forEach((el) => el.remove());
+        li.classList.add("feuillets-answer-custom");
+        return;
+      }
+      if (individualItems.has(li) || li.classList.contains("feuillets-answer-custom")) return;
+      if (collective) {
+        addAnswer(li, collective.marker);
+        return;
+      }
       li.classList.add("feuillets-answer-custom");
       for (let i = 0; i < 2; i++) li.appendChild(createSpan({ cls: "feuillets-answer-line" }));
     });
@@ -425,11 +636,13 @@ function applyDefaultAnswers(root: HTMLElement): void {
 
 export function applyDocumentLayoutMarkers(root: HTMLElement): number {
   const collected = markerTextNodes(root);
+  const blockAnswers = new Map<Element, BlockAnswerSpec>();
+  const individualItems = new Set<Element>();
   let applied = 0;
   for (const entry of collected) {
     DOCUMENT_MARKER.lastIndex = 0;
     for (const marker of entry.node.nodeValue?.match(DOCUMENT_MARKER) || []) {
-      applyToken(root, entry.block, entry.parent, marker);
+      applyToken(root, entry.block, entry.parent, marker, blockAnswers, individualItems);
       applied++;
     }
   }
@@ -437,19 +650,23 @@ export function applyDocumentLayoutMarkers(root: HTMLElement): number {
     DOCUMENT_MARKER.lastIndex = 0;
     entry.node.nodeValue = (entry.node.nodeValue || "").replace(DOCUMENT_MARKER, "");
   }
-  const markerBlocks = new Set(collected.map((entry) => entry.block));
-  for (const child of markerBlocks) if (isLayoutMarkerOnlyBlock(child)) child.remove();
-  applyDefaultAnswers(root);
+  const markerContainers = new Set<Element>();
+  for (const entry of collected) {
+    markerContainers.add(entry.parent);
+    markerContainers.add(entry.block);
+  }
+  for (const child of markerContainers) if (child.parentNode && isLayoutMarkerOnlyBlock(child)) child.remove();
+  applyDefaultAnswers(root, blockAnswers, individualItems);
   return applied;
 }
 
 /** Translates `FEUILLETS_LAYOUT_IMAGE_WIDTH_<N>PCT` markers preceding a
- * Markdown image line into Pandoc `{width=N%}` attributes, then strips all
- * remaining internal `FEUILLETS_LAYOUT_*` markers so none leak into Pandoc. */
+ * Markdown image line (top-level or nested in a blockquote) into Pandoc
+ * `{width=N%}` attributes, then strips all remaining internal markers. */
 export function applyPandocDocumentLayoutMarkers(markdown: string): string {
   if (!markdown.includes(PREFIX)) return markdown;
   const translated = markdown.replace(
-    /^[ \t]*FEUILLETS_LAYOUT_IMAGE_WIDTH_(\d+)PCT[ \t]*(?:\r?\n)+(?:[ \t]*FEUILLETS_LAYOUT_[A-Z0-9_]+[ \t]*(?:\r?\n)+)*([ \t]*!\[[^\]]*\]\((?:<[^>]+>|[^)\n]+)\))([ \t]*\{[^}\n]*\})?[ \t]*$/gmu,
+    /^[ \t]*(?:>[ \t]*)?FEUILLETS_LAYOUT_IMAGE_WIDTH_(\d+)PCT[ \t]*(?:\r?\n(?:[ \t]*>[ \t]*\r?\n)*)+(?:[ \t]*(?:>[ \t]*)?FEUILLETS_LAYOUT_[A-Z0-9_]+[ \t]*(?:\r?\n(?:[ \t]*>[ \t]*\r?\n)*)+)*([ \t]*(?:>[ \t]*)?!\[[^\]]*\]\((?:<[^>]+>|[^)\n]+)\))([ \t]*\{[^}\n]*\})?[ \t]*$/gmu,
     (_full, pct: string, imageSyntax: string, existingAttrs?: string) => {
       const value = Number(pct);
       if (!Number.isInteger(value) || value < IMAGE_WIDTH_PCT_MIN || value > IMAGE_WIDTH_PCT_MAX) return `${imageSyntax}${existingAttrs ?? ""}`;
@@ -469,7 +686,7 @@ export function applyPandocDocumentLayoutMarkers(markdown: string): string {
 export function stripDocumentLayoutMarkers(markdown: string): string {
   if (!markdown.includes(PREFIX)) return markdown;
   const cleaned = markdown
-    .replace(/^[ \t]*FEUILLETS_LAYOUT_(?:PAGE_BREAK_BEFORE|KEEP_WITH_NEXT|IMAGE_WIDTH_\d+PCT|IMAGE_ALIGN_(?:LEFT|CENTER|RIGHT)|IMAGE_PLACEMENT_(?:STACKED|SIDE_LEFT|SIDE_RIGHT)|PARAGRAPH_ALIGNMENT_(?:LEFT|CENTER|RIGHT|JUSTIFY)|PARAGRAPH_(?:INDENT|BEFORE|AFTER)_\d+)[ \t]*(?:\r?\n){1,2}/gmu, "")
+    .replace(/^[ \t]*(?:>[ \t]*)?FEUILLETS_LAYOUT_(?:BLOCK_ANSWER_LINES_\d+|BLOCK_ANSWER_SPACE_\d+_(?:LH|MM)|PAGE_BREAK_BEFORE|KEEP_WITH_NEXT|IMAGE_WIDTH_\d+PCT|IMAGE_ALIGN_(?:LEFT|CENTER|RIGHT)|IMAGE_PLACEMENT_(?:STACKED|SIDE_LEFT|SIDE_RIGHT)|PARAGRAPH_ALIGNMENT_(?:LEFT|CENTER|RIGHT|JUSTIFY)|PARAGRAPH_(?:INDENT|BEFORE|AFTER)_\d+)[ \t]*(?:\r?\n(?:[ \t]*>[ \t]*\r?\n)?|\r?\n){1,2}/gmu, "")
     .replace(/[ \t]*FEUILLETS_LAYOUT_(?:ANSWER_LINES_\d+|ANSWER_SPACE_\d+_(?:LH|MM))/gu, "");
   DOCUMENT_MARKER.lastIndex = 0;
   return cleaned.replace(DOCUMENT_MARKER, "");

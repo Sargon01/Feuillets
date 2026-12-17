@@ -27,7 +27,15 @@
 import { frenchTypography } from "../utils/core.js";
 import { parser } from "@lezer/markdown";
 import { joinCompiledSegments } from "../services/compile-segments.js";
-import { documentLayoutBlocks, isOrdinaryLayoutParagraph } from "../services/document-layout.js";
+import {
+  documentLayoutBlocks,
+  isOrdinaryLayoutParagraph,
+  nestedImageLineRanges,
+  questionsHeaderLineRange,
+  resolveNestedImageTarget,
+  resolveQuestionItemTarget,
+  resolveQuestionsBlockTarget,
+} from "../services/document-layout.js";
 import { createSourceAnchor, resolveSourceAnchor, type SourceAnchor } from "../services/source-anchor.js";
 import type { DocumentLayoutTarget } from "../services/document-layout-actions.js";
 import type { LayoutDirectiveContext } from "../utils/editor-layout-directives.js";
@@ -184,6 +192,7 @@ export const SOURCE_END_LINE_ATTR = "data-source-end-line";
 export const SOURCE_END_COL_ATTR = "data-source-end-col";
 export const SOURCE_TEXT_ATTR = "data-source-text";
 export const SOURCE_QUESTION_INDEX_ATTR = "data-source-question-index";
+export const SOURCE_IMAGE_INDEX_ATTR = "data-source-image-index";
 const SOURCE_REPLACEMENTS_ATTR = "data-source-replacements";
 
 export function blockSourceReplacements(element: Pick<Element, "getAttribute">): SourceTextReplacement[] {
@@ -218,6 +227,37 @@ function markQuestionItems(block: Element): void {
   visit(block, false);
 }
 
+function countImgsInElement(el: Element): number {
+  let count = 0;
+  for (const child of Array.from(el.children ?? [])) {
+    if (child.tagName?.toUpperCase() === "IMG") count++;
+    else count += countImgsInElement(child);
+  }
+  return count;
+}
+
+function markNestedImages(block: Element): void {
+  const isBlockquoteOrCallout = block.tagName?.toUpperCase() === "BLOCKQUOTE"
+    || Boolean(block.classList?.contains("feuillets-semantic-role"))
+    || Boolean(block.classList?.contains("callout"))
+    || Boolean(block.getAttribute?.("data-callout"));
+  if (!isBlockquoteOrCallout) return;
+  let index = 0;
+  const visit = (node: Element): void => {
+    for (const child of Array.from(node.children ?? [])) {
+      const tag = child.tagName?.toUpperCase();
+      if (tag === "BLOCKQUOTE" || tag === "TABLE" || tag === "OL" || tag === "UL" || tag === "LI") continue;
+      if (child.classList?.contains("callout-title")) continue;
+      if ((tag === "P" || tag === "FIGURE") && countImgsInElement(child) === 1 && (child.textContent || "").trim() === "") {
+        child.setAttribute(SOURCE_IMAGE_INDEX_ATTR, String(index++));
+        continue;
+      }
+      visit(child);
+    }
+  };
+  visit(block);
+}
+
 function stampBlockSourceAttributes(el: Element, path: string, pos: SourceBlockPosition): void {
   if (typeof el.setAttribute !== "function") return;
   el.setAttribute(SOURCE_BLOCK_PATH_ATTR, path);
@@ -228,6 +268,7 @@ function stampBlockSourceAttributes(el: Element, path: string, pos: SourceBlockP
   if (pos.text !== undefined) el.setAttribute(SOURCE_TEXT_ATTR, pos.text);
   if (pos.replacements?.length) el.setAttribute(SOURCE_REPLACEMENTS_ATTR, JSON.stringify(pos.replacements));
   markQuestionItems(el);
+  markNestedImages(el);
 }
 
 /** Repérage fail-closed pour un feuillet rendu seul (sans marqueur textuel
@@ -384,6 +425,9 @@ export interface PreviewLayoutBlockTarget {
   startCol: number;
   isParagraph: boolean;
   isImage: boolean;
+  isNestedImage: boolean;
+  isQuestionsBlock: boolean;
+  nestedImageIndex: number | null;
   questionIndex: number | null;
   target: DocumentLayoutTarget;
   context: LayoutDirectiveContext;
@@ -444,7 +488,8 @@ export function resolvePreviewLayoutTarget(
     }
   }
 
-  const block = documentLayoutBlocks(currentContent).find(
+  const blocks = documentLayoutBlocks(currentContent);
+  const block = blocks.find(
     (candidate) => candidate.startOffset === startOffset && candidate.endOffset === endOffset,
   );
   if (!block) return null;
@@ -454,17 +499,74 @@ export function resolvePreviewLayoutTarget(
   const verifiedBlock = resolveSourceAnchor(blockAnchor, currentContent);
   if (!verifiedBlock || verifiedBlock.start !== block.startOffset || verifiedBlock.end !== block.endOffset) return null;
 
+  // 1. Nested standalone image inside a blockquote / semantic callout (strictly disjoint from parent block).
+  if (block.kind === "blockquote" && targetEl && typeof targetEl.closest === "function") {
+    const nestedImgEl = targetEl.closest(`[${SOURCE_IMAGE_INDEX_ATTR}]`);
+    if (nestedImgEl && nestedImgEl !== blockEl && typeof blockEl.contains === "function" && blockEl.contains(nestedImgEl)) {
+      const idx = Number.parseInt(nestedImgEl.getAttribute(SOURCE_IMAGE_INDEX_ATTR) || "", 10);
+      const imageRanges = nestedImageLineRanges(currentContent, block);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= imageRanges.length) return null;
+      const range = imageRanges[idx];
+      const nestedAnchor = createSourceAnchor(currentContent, range.start, range.end);
+      const verifiedNested = nestedAnchor ? resolveNestedImageTarget(nestedAnchor, currentContent, blocks) : null;
+      if (!nestedAnchor || !verifiedNested || verifiedNested.start !== range.start || verifiedNested.end !== range.end) return null;
+      if (diskContent !== undefined && diskContent !== currentContent) {
+        const diskNested = resolveNestedImageTarget(nestedAnchor, diskContent);
+        if (!diskNested || diskNested.start !== range.start || diskNested.end !== range.end) return null;
+      }
+      return {
+        path,
+        blockEl,
+        startLine: range.line,
+        startCol: 0,
+        isParagraph: false,
+        isImage: false,
+        isNestedImage: true,
+        isQuestionsBlock: false,
+        nestedImageIndex: idx,
+        questionIndex: null,
+        target: { nestedImageAnchor: nestedAnchor },
+        context: {
+          block: {
+            kind: block.kind,
+            role: block.role ?? null,
+            start: block.startLine,
+            end: block.endLine,
+            startOffset: block.startOffset,
+            endOffset: block.endOffset,
+            anchor: blockAnchor,
+          },
+          nestedImage: { anchor: nestedAnchor, range: { start: range.line, end: range.line, startOffset: range.start, endOffset: range.end } },
+          question: null,
+          pagination: false,
+        },
+      };
+    }
+  }
+
+  // 2. Collective `[!questions]` block header anchor (strictly disjoint from every individual question line).
+  let blockAnswerAnchor: SourceAnchor | undefined;
+  const isQuestionsBlock = block.role === "questions";
+  if (isQuestionsBlock) {
+    const header = questionsHeaderLineRange(currentContent, block);
+    const headerAnchor = header ? createSourceAnchor(currentContent, header.start, header.end) : null;
+    const verifiedHeader = headerAnchor ? resolveQuestionsBlockTarget(headerAnchor, currentContent, blocks) : null;
+    if (headerAnchor && verifiedHeader && verifiedHeader.block.startOffset === block.startOffset) {
+      blockAnswerAnchor = headerAnchor;
+    }
+  }
+
   let questionIndex: number | null = null;
   let questionAnchor: SourceAnchor | undefined;
   let questionRange: { start: number; end: number; startOffset: number; endOffset: number } | null = null;
-  if (block.role === "questions" && targetEl && typeof targetEl.closest === "function") {
+  if (isQuestionsBlock && targetEl && typeof targetEl.closest === "function") {
     const questionEl = targetEl.closest(`[${SOURCE_QUESTION_INDEX_ATTR}]`);
     if (questionEl && (questionEl === blockEl || (typeof blockEl.contains === "function" && blockEl.contains(questionEl)))) {
       const idx = Number.parseInt(questionEl.getAttribute(SOURCE_QUESTION_INDEX_ATTR) || "", 10);
       if (Number.isInteger(idx) && idx >= 0) {
         const lines = currentContent.split("\n");
         const questionLines: number[] = [];
-        for (let line = block.startLine; line <= block.endLine; line++) {
+        for (let line = block.startLine + 1; line <= block.endLine; line++) {
           if (/^\s*>\s*\d+[.)]\s+/u.test(lines[line] ?? "")) questionLines.push(line);
         }
         if (idx >= questionLines.length) return null;
@@ -473,7 +575,7 @@ export function resolvePreviewLayoutTarget(
         for (let i = 0; i < qLine; i++) qStart += lines[i].length + 1;
         const qEnd = qStart + lines[qLine].length;
         const anchor = createSourceAnchor(currentContent, qStart, qEnd);
-        const verifiedQ = anchor ? resolveSourceAnchor(anchor, currentContent) : null;
+        const verifiedQ = anchor ? resolveQuestionItemTarget(anchor, currentContent, blocks) : null;
         if (!anchor || !verifiedQ || verifiedQ.start !== qStart || verifiedQ.end !== qEnd) return null;
         questionIndex = idx;
         questionAnchor = anchor;
@@ -492,11 +594,15 @@ export function resolvePreviewLayoutTarget(
     startCol,
     isParagraph,
     isImage,
+    isNestedImage: false,
+    isQuestionsBlock,
+    nestedImageIndex: null,
     questionIndex,
     target: {
       paginationAnchor: blockAnchor,
       paragraphAnchor: isParagraph ? blockAnchor : undefined,
       imageAnchor: isImage ? blockAnchor : undefined,
+      blockAnswerAnchor,
       questionAnchor,
     },
     context: {
@@ -509,6 +615,7 @@ export function resolvePreviewLayoutTarget(
         endOffset: block.endOffset,
         anchor: blockAnchor,
       },
+      blockAnswerAnchor,
       question: questionRange ? { anchor: questionRange } : null,
       pagination: true,
     },
