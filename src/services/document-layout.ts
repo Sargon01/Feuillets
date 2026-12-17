@@ -73,6 +73,30 @@ export const DOCUMENT_LAYOUT_EXPORT_CSS = `
   width: var(--feuillets-img-width, 100%);
   margin-left: auto;
   margin-right: auto;
+}
+.feuillets-semantic-block-pair {
+  min-width: 0;
+  margin: 10pt 0;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.feuillets-semantic-block-pair-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14pt;
+  align-items: start;
+}
+.feuillets-semantic-block-pair-stacked { display: block; }
+.feuillets-semantic-block-pair-stacked > :first-child { margin-bottom: 10pt; }
+.feuillets-semantic-block-pair > * {
+  min-width: 0;
+  margin-top: 0;
+  margin-bottom: 0;
+  overflow-wrap: break-word;
+}
+.feuillets-semantic-block-pair img {
+  max-width: 100%;
+  height: auto;
 }` + ["left", "center", "right", "justify"].map((alignment) => `
 p.feuillets-paragraph-alignment-${alignment} { text-align: ${alignment}; }`).join("")
   + [0, 6, 12, 18].map((amount) => `
@@ -81,6 +105,8 @@ p.feuillets-paragraph-before-${amount} { margin-top: ${amount}pt; }
 p.feuillets-paragraph-after-${amount} { margin-bottom: ${amount}pt; }`).join("");
 
 const PREFIX = "FEUILLETS_LAYOUT_";
+export const PAIR_START_ATTR = "data-feuillets-pair-start";
+export const PAIR_PARTNER_ATTR = "data-feuillets-pair-partner";
 const BLOCK_KINDS = new Set(["heading", "hr", "table", "image", "list", "blockquote", "paragraph", "code"]);
 const PARAGRAPH_PARSER = parser.configure([Table]);
 type BlockKind = "heading" | "hr" | "table" | "image" | "list" | "blockquote" | "paragraph" | "code";
@@ -313,6 +339,40 @@ export function resolveQuestionItemTarget(
   return { block: container, start: range.start, end: range.end };
 }
 
+/** Only non-questions semantic role callouts can be explicitly paired side by side. */
+export function isPairableSemanticBlock(block: Pick<DocumentLayoutBlock, "kind" | "role"> | null | undefined): boolean {
+  return Boolean(block && block.kind === "blockquote" && block.role && block.role !== "questions");
+}
+
+/** Returns the immediately following pairable semantic block, or null if not eligible. */
+export function pairPartnerBlockFor(blockIndex: number, blocks: readonly DocumentLayoutBlock[]): DocumentLayoutBlock | null {
+  const first = blocks[blockIndex];
+  const second = blocks[blockIndex + 1];
+  return isPairableSemanticBlock(first) && isPairableSemanticBlock(second) ? second : null;
+}
+
+/** Fail-closed dual-anchor resolution for `pair-with-next`: both blocks must
+ * resolve unambiguously AND remain immediately consecutive semantic blocks
+ * (hors `[!questions]`). Any deletion, insertion in between, or replacement
+ * returns null so the first block never silently pairs with another block. */
+export function resolvePairWithNextTarget(
+  anchor: SourceAnchor,
+  partnerAnchor: SourceAnchor,
+  markdown: string,
+  blocks: DocumentLayoutBlock[] = documentLayoutBlocks(markdown),
+): { first: DocumentLayoutBlock; second: DocumentLayoutBlock } | null {
+  const r1 = resolveParagraphSourceAnchor(anchor, markdown);
+  const r2 = resolveParagraphSourceAnchor(partnerAnchor, markdown);
+  if (!r1 || !r2) return null;
+  const firstIndex = blocks.findIndex((b) => b.startOffset === r1.start && b.endOffset === r1.end);
+  if (firstIndex < 0) return null;
+  const first = blocks[firstIndex];
+  const second = blocks[firstIndex + 1];
+  if (!second || second.startOffset !== r2.start || second.endOffset !== r2.end) return null;
+  if (!isPairableSemanticBlock(first) || !isPairableSemanticBlock(second)) return null;
+  return { first, second };
+}
+
 function markerFor(override: LayoutOverride, blockCollective = false, nestedImage = false): string | null {
   switch (override.kind) {
     case "answer-lines": return `${PREFIX}${blockCollective ? "BLOCK_" : ""}ANSWER_LINES_${override.lines}`;
@@ -342,7 +402,18 @@ export function injectDocumentLayoutMarkers(
   const seenImageTargets = new Set<string>();
   const seenBlockAnswerTargets = new Set<number>();
   const seenQuestionTargets = new Set<string>();
+  const pairedBlockStarts = new Set<number>();
   for (const override of overrides) {
+    if (override.kind === "pair-with-next") {
+      const pair = resolvePairWithNextTarget(override.anchor, override.partnerAnchor, markdown, blocks);
+      if (!pair || pairedBlockStarts.has(pair.first.startOffset) || pairedBlockStarts.has(pair.second.startOffset)) continue;
+      pairedBlockStarts.add(pair.first.startOffset);
+      pairedBlockStarts.add(pair.second.startOffset);
+      const token = override.id.replace(/[^A-Za-z0-9]/gu, "").toUpperCase() || String(pairedBlockStarts.size);
+      insertions.push({ offset: pair.first.startOffset, text: `${PREFIX}PAIR_START_${token}\n\n`, order: 2 });
+      insertions.push({ offset: pair.second.startOffset, text: `${PREFIX}PAIR_PARTNER_${token}\n\n`, order: 2 });
+      continue;
+    }
     if (override.kind === "answer-lines" || override.kind === "answer-space") {
       const collective = resolveQuestionsBlockTarget(override.anchor, markdown, blocks);
       if (collective) {
@@ -412,7 +483,7 @@ export function injectDocumentLayoutMarkers(
 }
 
 /** The complete, deliberately punctuation-free in-memory protocol. */
-const DOCUMENT_MARKER = /FEUILLETS_LAYOUT_(?:(?:BLOCK_)?ANSWER_LINES_\d+|(?:BLOCK_)?ANSWER_SPACE_\d+_(?:LH|MM)|PAGE_BREAK_BEFORE|KEEP_WITH_NEXT|IMAGE_WIDTH_\d+PCT|IMAGE_ALIGN_(?:LEFT|CENTER|RIGHT)|IMAGE_PLACEMENT_(?:STACKED|SIDE_LEFT|SIDE_RIGHT)|PARAGRAPH_ALIGNMENT_(?:LEFT|CENTER|RIGHT|JUSTIFY)|PARAGRAPH_(?:INDENT|BEFORE|AFTER)_\d+)/gu;
+const DOCUMENT_MARKER = /FEUILLETS_LAYOUT_(?:(?:BLOCK_)?ANSWER_LINES_\d+|(?:BLOCK_)?ANSWER_SPACE_\d+_(?:LH|MM)|PAGE_BREAK_BEFORE|KEEP_WITH_NEXT|PAIR_(?:START|PARTNER)_[A-Z0-9]+|IMAGE_WIDTH_\d+PCT|IMAGE_ALIGN_(?:LEFT|CENTER|RIGHT)|IMAGE_PLACEMENT_(?:STACKED|SIDE_LEFT|SIDE_RIGHT)|PARAGRAPH_ALIGNMENT_(?:LEFT|CENTER|RIGHT|JUSTIFY)|PARAGRAPH_(?:INDENT|BEFORE|AFTER)_\d+)/gu;
 
 const PARAGRAPH_CLASSES = {
   alignment: "feuillets-paragraph-alignment-",
@@ -546,6 +617,16 @@ function applyToken(
   }
   if (marker === `${PREFIX}KEEP_WITH_NEXT`) {
     nextRealLayoutBlock(root, block)?.classList.add("feuillets-keep-with-next");
+    return;
+  }
+  const pairStart = marker.match(/^FEUILLETS_LAYOUT_PAIR_START_([A-Z0-9]+)$/u);
+  if (pairStart) {
+    nextRealLayoutBlock(root, block)?.setAttribute(PAIR_START_ATTR, pairStart[1]);
+    return;
+  }
+  const pairPartner = marker.match(/^FEUILLETS_LAYOUT_PAIR_PARTNER_([A-Z0-9]+)$/u);
+  if (pairPartner) {
+    nextRealLayoutBlock(root, block)?.setAttribute(PAIR_PARTNER_ATTR, pairPartner[1]);
     return;
   }
   if (marker.startsWith(`${PREFIX}BLOCK_ANSWER_`)) {

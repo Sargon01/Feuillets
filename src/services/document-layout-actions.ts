@@ -13,6 +13,7 @@ import {
   type ImageLayoutOverride,
   type ImageLayoutProperties,
   type LayoutStore,
+  type PairWithNextOverride,
   type ParagraphLayoutProperties,
   type ParagraphLayoutOverride,
   type LayoutOverride,
@@ -23,6 +24,7 @@ import {
   documentLayoutBlocks,
   isOrdinaryLayoutParagraph,
   resolveNestedImageTarget,
+  resolvePairWithNextTarget,
   resolveQuestionItemTarget,
   resolveQuestionsBlockTarget,
 } from "./document-layout.js";
@@ -32,6 +34,7 @@ export interface DocumentLayoutTarget {
   questionAnchor?: SourceAnchor;
   blockAnswerAnchor?: SourceAnchor;
   paginationAnchor?: SourceAnchor;
+  pairPartnerAnchor?: SourceAnchor;
   paragraphAnchor?: SourceAnchor;
   imageAnchor?: SourceAnchor;
   nestedImageAnchor?: SourceAnchor;
@@ -49,6 +52,8 @@ export interface DocumentLayoutValues {
   blockAnswers?: BlockAnswerValue | null;
   pagination: boolean;
   keepWithNext?: boolean;
+  pairWithNext?: boolean;
+  canPairWithNext?: boolean;
   paragraph?: ParagraphLayoutProperties;
   image?: ImageLayoutProperties;
 }
@@ -89,6 +94,24 @@ export async function documentLayoutValuesForTarget(app: App, settings: Feuillet
   const blockAnswer = overrides.find((entry) => sameQuestionsBlockAnswer(entry, target.blockAnswerAnchor, content));
   const pagination = overrides.some((entry) => entry.kind === "page-break-before" && sameAnchor(entry, target.paginationAnchor, content));
   const keepWithNext = overrides.some((entry) => entry.kind === "keep-with-next" && sameAnchor(entry, target.paginationAnchor, content));
+  let pairWithNext = false;
+  let canPairWithNext = false;
+  if (target.paginationAnchor && target.pairPartnerAnchor) {
+    const blocks = documentLayoutBlocks(content);
+    const candidate = resolvePairWithNextTarget(target.paginationAnchor, target.pairPartnerAnchor, content, blocks);
+    if (candidate) {
+      const activePairs = overrides
+        .filter((entry): entry is PairWithNextOverride => entry.kind === "pair-with-next")
+        .map((entry) => resolvePairWithNextTarget(entry.anchor, entry.partnerAnchor, content, blocks))
+        .filter((pair): pair is NonNullable<typeof pair> => pair !== null);
+      pairWithNext = activePairs.some((pair) => pair.first.startOffset === candidate.first.startOffset && pair.second.startOffset === candidate.second.startOffset);
+      const blockedByNeighbor = activePairs.some((pair) =>
+        pair.second.startOffset === candidate.first.startOffset
+        || pair.first.startOffset === candidate.second.startOffset,
+      );
+      canPairWithNext = pairWithNext || !blockedByNeighbor;
+    }
+  }
   const paragraph = overrides.find((entry): entry is ParagraphLayoutOverride => entry.kind === "paragraph-layout" && sameAnchor(entry, target.paragraphAnchor, content));
   const activeImageAnchor = target.nestedImageAnchor ?? target.imageAnchor;
   const image = overrides.find((entry): entry is ImageLayoutOverride => entry.kind === "image-layout" && sameAnchor(entry, activeImageAnchor, content));
@@ -104,6 +127,8 @@ export async function documentLayoutValuesForTarget(app: App, settings: Feuillet
     blockAnswers,
     pagination,
     keepWithNext,
+    pairWithNext,
+    canPairWithNext,
     paragraph: paragraph ? { alignment: paragraph.alignment, firstLineIndentPt: paragraph.firstLineIndentPt, spacingBeforePt: paragraph.spacingBeforePt, spacingAfterPt: paragraph.spacingAfterPt } : {},
     image: image ? { widthPct: image.widthPct, alignment: image.alignment, ...(target.nestedImageAnchor ? {} : { placement: image.placement }) } : {},
   };
@@ -225,6 +250,64 @@ export async function toggleDocumentLayoutKeepWithNext(app: App, settings: Feuil
   return true;
 }
 
+/** Toggles `pair-with-next` strictly between two adjacent pairable semantic
+ * blocks (hors `[!questions]`), forbidding chaining or overlapping pairs. */
+export function togglePairWithNextOverride(
+  store: LayoutStore,
+  file: string,
+  content: string,
+  anchor: SourceAnchor,
+  partnerAnchor: SourceAnchor,
+): LayoutStore | null {
+  const blocks = documentLayoutBlocks(content);
+  const candidate = resolvePairWithNextTarget(anchor, partnerAnchor, content, blocks);
+  if (!candidate) return null;
+  const filePairs = store.overrides.filter((entry): entry is PairWithNextOverride => entry.kind === "pair-with-next" && entry.file === file);
+  const matches = filePairs.filter((entry) => {
+    const resolved = resolvePairWithNextTarget(entry.anchor, entry.partnerAnchor, content, blocks);
+    return !!resolved && resolved.first.startOffset === candidate.first.startOffset;
+  });
+  const overrides = store.overrides.filter((entry) => !matches.some((m) => m === entry));
+  if (matches.length === 0) {
+    const conflict = filePairs.some((entry) => {
+      const resolved = resolvePairWithNextTarget(entry.anchor, entry.partnerAnchor, content, blocks);
+      return !!resolved && (
+        resolved.second.startOffset === candidate.first.startOffset
+        || resolved.first.startOffset === candidate.second.startOffset
+      );
+    });
+    if (conflict) return null;
+    const refreshedFirst = createSourceAnchor(content, candidate.first.startOffset, candidate.first.endOffset);
+    const refreshedSecond = createSourceAnchor(content, candidate.second.startOffset, candidate.second.endOffset);
+    if (!refreshedFirst || !refreshedSecond) return null;
+    overrides.push({
+      id: newLayoutOverrideId(),
+      file,
+      kind: "pair-with-next",
+      anchor: refreshedFirst,
+      partnerAnchor: refreshedSecond,
+    });
+  }
+  return { ...store, overrides };
+}
+
+export async function toggleDocumentLayoutPairWithNext(
+  app: App,
+  settings: FeuilletsSettings,
+  manuscriptPath: string,
+  file: TFile,
+  content: string,
+  anchor: SourceAnchor,
+  partnerAnchor: SourceAnchor,
+): Promise<boolean> {
+  const relative = relativeDocumentLayoutPath(manuscriptPath, file);
+  if (!relative) return false;
+  const next = togglePairWithNextOverride(await loadLayoutStore(app, settings), relative, content, anchor, partnerAnchor);
+  if (!next) return false;
+  await saveLayoutStore(app, settings, next);
+  return true;
+}
+
 /** Removes local layout overrides strictly scoped to the provided target anchors.
  * Resetting a nested image never removes parent-block directives; resetting a
  * block never silently erases nested image or individual question overrides. */
@@ -237,7 +320,7 @@ export async function resetBlockLayoutOverrides(app: App, settings: FeuilletsSet
     if (override.file !== relative) return true;
     if (sameIndividualQuestionAnswer(override, target.questionAnchor, content)) return false;
     if (sameQuestionsBlockAnswer(override, target.blockAnswerAnchor, content)) return false;
-    if ((override.kind === "page-break-before" || override.kind === "keep-with-next") && sameAnchor(override, target.paginationAnchor, content)) return false;
+    if ((override.kind === "page-break-before" || override.kind === "keep-with-next" || override.kind === "pair-with-next") && sameAnchor(override, target.paginationAnchor, content)) return false;
     if (override.kind === "paragraph-layout" && sameAnchor(override, target.paragraphAnchor, content)) return false;
     if (override.kind === "image-layout" && sameAnchor(override, target.nestedImageAnchor ?? target.imageAnchor, content)) return false;
     return true;

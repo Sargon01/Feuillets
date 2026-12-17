@@ -1718,6 +1718,7 @@ export const de = {
   "editorMenu.layout.before": "Vorher",
   "editorMenu.layout.after": "Nachher",
   "editorMenu.layout.keepWithNext": "Mit nächstem Block zusammenhalten",
+  "editorMenu.layout.pairWithNext": "Nebeneinander mit dem nächsten Block anordnen",
   "editorMenu.layout.reset": "Layout zurücksetzen",
   "editorMenu.layout.resetImage": "Bildlayout zurücksetzen",
   "editorMenu.layout.resetQuestion": "Diese Frage zurücksetzen",

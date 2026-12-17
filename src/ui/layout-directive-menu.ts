@@ -10,6 +10,8 @@ export const IMAGE_WIDTH_PRESETS = [25, 33, 50, 66, 75, 100] as const;
 export interface LayoutMenuState {
   pagination: boolean;
   keepWithNext?: boolean;
+  pairWithNext?: boolean;
+  canPairWithNext?: boolean;
   paragraph?: ParagraphLayoutProperties;
   image?: ImageLayoutProperties;
   question?: { mode: "default" | "lines" | "space"; lines?: number; amount?: number; unit?: "lh" | "mm" } | null;
@@ -19,6 +21,7 @@ export interface LayoutMenuState {
 export interface LayoutDirectiveMenuActions {
   pageBreak: () => Promise<void>;
   keepWithNext?: () => Promise<void>;
+  pairWithNext?: () => Promise<void>;
   answer: () => void;
   blockAnswers?: (value: BlockAnswerValue) => Promise<void>;
   blockAnswersCustom?: (mode: "lines" | "space") => void;
@@ -34,6 +37,7 @@ export interface LayoutDirectiveMenuOptions {
   image?: boolean;
   nestedImage?: boolean;
   questionsBlock?: boolean;
+  pairWithNext?: boolean;
   wrapped?: boolean;
   headerTitle?: string;
   initialState?: LayoutMenuState;
@@ -68,7 +72,7 @@ export function hasActiveQuestionOverride(state: LayoutMenuState): boolean {
 }
 
 export function hasActiveBlockOverride(state: LayoutMenuState): boolean {
-  if (state.pagination || state.keepWithNext) return true;
+  if (state.pagination || state.keepWithNext || state.pairWithNext) return true;
   if (state.blockAnswers && state.blockAnswers.mode !== "default") return true;
   if (state.paragraph && (
     state.paragraph.alignment !== undefined
@@ -343,6 +347,14 @@ export function buildLayoutDirectiveMenu(
         title: t("editorMenu.layout.keepWithNext"),
         checked: (state) => Boolean(state.keepWithNext),
         run: actions.keepWithNext,
+      });
+    }
+    if (options.pairWithNext && actions.pairWithNext && (!initial || initial.canPairWithNext || initial.pairWithNext)) {
+      entries.push({
+        title: t("editorMenu.layout.pairWithNext"),
+        checked: (state) => Boolean(state.pairWithNext),
+        disabled: (state) => !(state.canPairWithNext || state.pairWithNext),
+        run: actions.pairWithNext,
       });
     }
 

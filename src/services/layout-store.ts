@@ -16,6 +16,7 @@ export interface AnswerLinesOverride { id: string; file: string; kind: "answer-l
 export interface AnswerSpaceOverride { id: string; file: string; kind: "answer-space"; anchor: SourceAnchor; amount: number; unit: "lh" | "mm"; }
 export interface PageBreakBeforeOverride { id: string; file: string; kind: "page-break-before"; anchor: SourceAnchor; }
 export interface KeepWithNextOverride { id: string; file: string; kind: "keep-with-next"; anchor: SourceAnchor; }
+export interface PairWithNextOverride { id: string; file: string; kind: "pair-with-next"; anchor: SourceAnchor; partnerAnchor: SourceAnchor; }
 export interface SlideLayoutOverride { id: string; file: string; kind: "slide-layout"; anchor: SourceAnchor; layout: "flow" | "columns" | "image-left" | "image-right"; }
 export type ImageLayoutAlignment = "left" | "center" | "right";
 export type ImageLayoutPlacement = "stacked" | "side-left" | "side-right";
@@ -37,6 +38,7 @@ export type LayoutOverride =
   | AnswerSpaceOverride
   | PageBreakBeforeOverride
   | KeepWithNextOverride
+  | PairWithNextOverride
   | SlideLayoutOverride
   | ImageLayoutOverride
   | ParagraphLayoutOverride;
@@ -47,6 +49,7 @@ export type NewLayoutInput =
   | Omit<AnswerSpaceOverride, "id">
   | Omit<PageBreakBeforeOverride, "id">
   | Omit<KeepWithNextOverride, "id">
+  | Omit<PairWithNextOverride, "id">
   | Omit<SlideLayoutOverride, "id">
   | Omit<ImageLayoutOverride, "id">
   | Omit<ParagraphLayoutOverride, "id">;
@@ -126,6 +129,7 @@ function validOverride(value: unknown): value is LayoutOverride {
     case "answer-space": return validAnchor(o.anchor) && finitePositiveInteger(o.amount) && typeof o.unit === "string" && UNITS.includes(o.unit as AnswerSpaceOverride["unit"]);
     case "page-break-before": return validAnchor(o.anchor);
     case "keep-with-next": return validAnchor(o.anchor);
+    case "pair-with-next": return validAnchor(o.anchor) && validAnchor(o.partnerAnchor);
     case "slide-layout": return validAnchor(o.anchor) && typeof o.layout === "string" && SLIDE_LAYOUTS.includes(o.layout as SlideLayoutOverride["layout"]);
     case "image-layout": return validAnchor(o.anchor) && validImageLayoutProperties(o) && hasImageLayoutProperties(o);
     case "paragraph-layout": return validAnchor(o.anchor) && validParagraphLayoutProperties(o) && hasParagraphLayoutProperties(o);
@@ -291,7 +295,7 @@ export async function deleteLayoutOverride(app: App, settings: FeuilletsSettings
 }
 
 export function resolveLayoutOverride(override: LayoutOverride, content: string): ResolvedSourceRange | null {
-  return override.kind === "paragraph-layout" || override.kind === "image-layout"
+  return override.kind === "paragraph-layout" || override.kind === "image-layout" || override.kind === "pair-with-next"
     ? resolveParagraphSourceAnchor(override.anchor, content)
     : resolveSourceAnchor(override.anchor, content);
 }
@@ -299,6 +303,14 @@ export function resolveLayoutOverride(override: LayoutOverride, content: string)
 function refreshed(anchor: SourceAnchor, content: string): SourceAnchor | null { return refreshSourceAnchor(anchor, content); }
 
 export function refreshLayoutOverrideAnchors(override: LayoutOverride, content: string): LayoutOverride | null {
+  if (override.kind === "pair-with-next") {
+    const first = resolveParagraphSourceAnchor(override.anchor, content);
+    const second = resolveParagraphSourceAnchor(override.partnerAnchor, content);
+    if (!first || !second || second.start < first.end) return null;
+    const anchor = createSourceAnchor(content, first.start, first.end);
+    const partnerAnchor = createSourceAnchor(content, second.start, second.end);
+    return anchor && partnerAnchor ? { ...override, anchor, partnerAnchor } : null;
+  }
   const strict = override.kind === "paragraph-layout" || override.kind === "image-layout";
   const range = strict ? resolveLayoutOverride(override, content) : null;
   const anchor = strict ? (range ? createSourceAnchor(content, range.start, range.end) : null) : refreshed(override.anchor, content);

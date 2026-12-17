@@ -1719,6 +1719,7 @@ export const es = {
   "editorMenu.layout.before": "Antes",
   "editorMenu.layout.after": "Después",
   "editorMenu.layout.keepWithNext": "Mantener con el bloque siguiente",
+  "editorMenu.layout.pairWithNext": "Colocar junto al bloque siguiente",
   "editorMenu.layout.reset": "Restablecer disposición",
   "editorMenu.layout.resetImage": "Restablecer disposición de la imagen",
   "editorMenu.layout.resetQuestion": "Restablecer esta pregunta",

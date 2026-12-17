@@ -31,8 +31,10 @@ import {
   documentLayoutBlocks,
   isOrdinaryLayoutParagraph,
   nestedImageLineRanges,
+  pairPartnerBlockFor,
   questionsHeaderLineRange,
   resolveNestedImageTarget,
+  resolvePairWithNextTarget,
   resolveQuestionItemTarget,
   resolveQuestionsBlockTarget,
 } from "../services/document-layout.js";
@@ -489,10 +491,11 @@ export function resolvePreviewLayoutTarget(
   }
 
   const blocks = documentLayoutBlocks(currentContent);
-  const block = blocks.find(
+  const blockIndex = blocks.findIndex(
     (candidate) => candidate.startOffset === startOffset && candidate.endOffset === endOffset,
   );
-  if (!block) return null;
+  if (blockIndex < 0) return null;
+  const block = blocks[blockIndex];
 
   const blockAnchor = createSourceAnchor(currentContent, block.startOffset, block.endOffset);
   if (!blockAnchor) return null;
@@ -587,6 +590,21 @@ export function resolvePreviewLayoutTarget(
   const isParagraph = isOrdinaryLayoutParagraph(currentContent, block);
   const isImage = block.kind === "image";
 
+  let pairPartnerAnchor: SourceAnchor | undefined;
+  const partnerBlock = pairPartnerBlockFor(blockIndex, blocks);
+  if (partnerBlock) {
+    const candidatePartner = createSourceAnchor(currentContent, partnerBlock.startOffset, partnerBlock.endOffset);
+    const verifiedPair = candidatePartner ? resolvePairWithNextTarget(blockAnchor, candidatePartner, currentContent, blocks) : null;
+    if (candidatePartner && verifiedPair && verifiedPair.first.startOffset === block.startOffset && verifiedPair.second.startOffset === partnerBlock.startOffset) {
+      let diskOk = true;
+      if (diskContent !== undefined && diskContent !== currentContent) {
+        const diskPair = resolvePairWithNextTarget(blockAnchor, candidatePartner, diskContent);
+        diskOk = Boolean(diskPair && diskPair.first.startOffset === block.startOffset && diskPair.second.startOffset === partnerBlock.startOffset);
+      }
+      if (diskOk) pairPartnerAnchor = candidatePartner;
+    }
+  }
+
   return {
     path,
     blockEl,
@@ -600,6 +618,7 @@ export function resolvePreviewLayoutTarget(
     questionIndex,
     target: {
       paginationAnchor: blockAnchor,
+      pairPartnerAnchor,
       paragraphAnchor: isParagraph ? blockAnchor : undefined,
       imageAnchor: isImage ? blockAnchor : undefined,
       blockAnswerAnchor,
@@ -616,6 +635,7 @@ export function resolvePreviewLayoutTarget(
         anchor: blockAnchor,
       },
       blockAnswerAnchor,
+      pairPartnerAnchor,
       question: questionRange ? { anchor: questionRange } : null,
       pagination: true,
     },

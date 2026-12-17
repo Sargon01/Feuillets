@@ -35,6 +35,7 @@ import {
   TableBorders,
   TableRow,
   TableCell,
+  VerticalAlign,
   WidthType,
   DropCapType,
   FrameAnchorType,
@@ -765,6 +766,32 @@ export function blockToParagraphs(
         borders: TableBorders.NONE,
         width: { size: 100, type: WidthType.PERCENTAGE },
         rows: [new TableRow({ cantSplit: true, children: isRight ? [textCell, figCell] : [figCell, textCell] })],
+      });
+      return manualPageBreak ? [new Paragraph({ pageBreakBefore: true }), table] : [table];
+    }
+  }
+  if (el.classList.contains("feuillets-semantic-block-pair")) {
+    const pairChildren = Array.from(el.children);
+    if (pairChildren.length === 2) {
+      const baseWidth = imageLayout?.widthTwips ?? 9000;
+      const baseHeight = imageLayout?.heightTwips ?? 13000;
+      const colLayout: DocxImageLayout = {
+        widthTwips: Math.max(1200, Math.floor(baseWidth * 0.5) - 240),
+        heightTwips: baseHeight,
+      };
+      const leftBlocks = blockToParagraphs(pairChildren[0], footnoteIdByHref, tpl, headings, images, null, listDepth, undefined, colLayout);
+      const rightBlocks = blockToParagraphs(pairChildren[1], footnoteIdByHref, tpl, headings, images, null, listDepth, undefined, colLayout);
+      const cellMargins = { top: 0, bottom: 0, left: 100, right: 100 };
+      const cell = (children: DocxBlock[]) => new TableCell({
+        width: { size: 50, type: WidthType.PERCENTAGE },
+        verticalAlign: VerticalAlign.TOP,
+        margins: cellMargins,
+        children: children.length ? children : [new Paragraph({})],
+      });
+      const table = new Table({
+        borders: TableBorders.NONE,
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        rows: [new TableRow({ cantSplit: true, children: [cell(leftBlocks), cell(rightBlocks)] })],
       });
       return manualPageBreak ? [new Paragraph({ pageBreakBefore: true }), table] : [table];
     }

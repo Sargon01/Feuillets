@@ -1847,6 +1847,7 @@ export const fr = {
   "editorMenu.layout.before": "Avant",
   "editorMenu.layout.after": "Après",
   "editorMenu.layout.keepWithNext": "Maintenir avec le bloc suivant",
+  "editorMenu.layout.pairWithNext": "Placer côte à côte avec le bloc suivant",
   "editorMenu.layout.reset": "Réinitialiser la disposition",
   "editorMenu.layout.resetImage": "Réinitialiser la disposition de l'image",
   "editorMenu.layout.resetQuestion": "Réinitialiser cette question",

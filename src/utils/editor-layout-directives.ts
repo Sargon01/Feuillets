@@ -2,8 +2,10 @@ import { createSourceAnchor, type SourceAnchor } from "../services/source-anchor
 import {
   documentLayoutBlocks,
   nestedImageLineRanges,
+  pairPartnerBlockFor,
   questionsHeaderLineRange,
   resolveNestedImageTarget,
+  resolvePairWithNextTarget,
   resolveQuestionsBlockTarget,
   type DocumentLayoutBlock,
 } from "../services/document-layout.js";
@@ -19,6 +21,7 @@ export interface LayoutDirectiveContext {
   block: LayoutBlockInfo;
   question: LayoutQuestionState | null;
   blockAnswerAnchor?: SourceAnchor;
+  pairPartnerAnchor?: SourceAnchor;
   nestedImage?: LayoutNestedImageState | null;
   pagination: boolean;
 }
@@ -82,7 +85,16 @@ export function resolveLayoutDirectiveContext(markdown: string, cursorLine: numb
       blockAnswerAnchor = candidate;
     }
   }
-  return { block: current, question, blockAnswerAnchor, nestedImage: null, pagination: true };
+  let pairPartnerAnchor: SourceAnchor | undefined;
+  const partnerBlock = pairPartnerBlockFor(index, blocks);
+  if (partnerBlock) {
+    const candidate = createSourceAnchor(markdown, partnerBlock.startOffset, partnerBlock.endOffset);
+    const verified = candidate ? resolvePairWithNextTarget(current.anchor, candidate, markdown, blocks) : null;
+    if (candidate && verified && verified.first.startOffset === cursorBlock.startOffset && verified.second.startOffset === partnerBlock.startOffset) {
+      pairPartnerAnchor = candidate;
+    }
+  }
+  return { block: current, question, blockAnswerAnchor, pairPartnerAnchor, nestedImage: null, pagination: true };
 }
 
 /** A right click need not move the native editor cursor. Reuse the captured

@@ -1718,6 +1718,7 @@ export const ptBR = {
   "editorMenu.layout.before": "Antes",
   "editorMenu.layout.after": "Depois",
   "editorMenu.layout.keepWithNext": "Manter com o bloco seguinte",
+  "editorMenu.layout.pairWithNext": "Colocar lado a lado com o bloco seguinte",
   "editorMenu.layout.reset": "Redefinir disposição",
   "editorMenu.layout.resetImage": "Redefinir disposição da imagem",
   "editorMenu.layout.resetQuestion": "Redefinir esta questão",

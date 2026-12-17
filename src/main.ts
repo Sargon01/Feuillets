@@ -248,6 +248,7 @@ import {
   resetBlockLayoutOverrides,
   toggleDocumentLayoutKeepWithNext,
   toggleDocumentLayoutPageBreak,
+  toggleDocumentLayoutPairWithNext,
   type BlockAnswerValue,
   type DocumentLayoutTarget,
 } from "./services/document-layout-actions.js";
@@ -2704,6 +2705,7 @@ class FeuilletsPlugin extends Plugin {
           ? { nestedImageAnchor: context.nestedImage!.anchor }
           : {
             paginationAnchor: context.block.anchor,
+            pairPartnerAnchor: context.pairPartnerAnchor,
             paragraphAnchor: paragraph ? context.block.anchor : undefined,
             imageAnchor: image ? context.block.anchor : undefined,
             blockAnswerAnchor: context.blockAnswerAnchor,
@@ -2722,6 +2724,9 @@ class FeuilletsPlugin extends Plugin {
         const update = buildLayoutDirectiveMenu(menu, !!context.question, {
           pageBreak: () => apply(() => toggleDocumentLayoutPageBreak(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor)),
           keepWithNext: () => apply(() => toggleDocumentLayoutKeepWithNext(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor)),
+          pairWithNext: () => apply(() => context.pairPartnerAnchor
+            ? toggleDocumentLayoutPairWithNext(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor, context.pairPartnerAnchor)
+            : Promise.resolve(false)),
           property: (patch) => apply(() => applyParagraphLayoutChange(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor, patch)),
           image: (patch) => apply(() => imageTargetAnchor ? applyImageLayoutChange(this.app, this.settings, root.path, file, editor.getValue(), imageTargetAnchor, patch) : Promise.resolve(false)),
           customImageWidth: (currentWidth) => {
@@ -2755,7 +2760,7 @@ class FeuilletsPlugin extends Plugin {
                 blockAnswerAnchor: target.blockAnswerAnchor,
               },
           )),
-        }, { paragraph, image, nestedImage, questionsBlock });
+        }, { paragraph, image, nestedImage, questionsBlock, pairWithNext: Boolean(!nestedImage && context.pairPartnerAnchor) });
         const ready = documentLayoutValuesForTarget(this.app, this.settings, root.path, file, text, target).then(update).catch((error: unknown) => {
           new Notice(error instanceof Error ? error.message : String(error));
         });

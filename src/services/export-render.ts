@@ -3,7 +3,7 @@ import type { App } from "obsidian";
 import { t } from "../i18n/index.js";
 import { TITLE_ROLE_MARKER } from "../utils/title-roles.js";
 import { applySemanticRoles } from "../utils/semantic-roles.js";
-import { applyDocumentLayoutMarkers, imageLayoutPropertiesOf, injectDocumentLayoutMarkers } from "./document-layout.js";
+import { applyDocumentLayoutMarkers, imageLayoutPropertiesOf, injectDocumentLayoutMarkers, PAIR_PARTNER_ATTR, PAIR_START_ATTR } from "./document-layout.js";
 import type { LayoutOverride } from "./layout-store.js";
 import { applyContentVariant } from "./content-variant-render.js";
 import type { ContentVariant } from "./content-variants.js";
@@ -267,6 +267,44 @@ function isSemanticRoleBlock(node: Element | null): node is HTMLElement {
   return !!node && node.classList.contains("feuillets-semantic-role");
 }
 
+function isPairableRoleElement(node: Element | null): node is HTMLElement {
+  return isSemanticRoleBlock(node) && !node.classList.contains("feuillets-role-questions");
+}
+
+/** Composes explicit `pair-with-next` semantic block pairs AFTER variant
+ * filtering. Requires matching globally unique start/partner tokens on two
+ * immediately consecutive non-questions semantic blocks and respects manual
+ * page breaks on the second block; never chains 3+ blocks. */
+export function composeExplicitBlockPairs(container: HTMLElement): void {
+  for (const el of Array.from(container.children)) {
+    const pairId = el.getAttribute(PAIR_START_ATTR);
+    if (!pairId || !isPairableRoleElement(el)) continue;
+    const next = el.nextElementSibling;
+    if (
+      !next
+      || next.getAttribute(PAIR_PARTNER_ATTR) !== pairId
+      || !isPairableRoleElement(next)
+      || hasManualPageBreak(next)
+    ) continue;
+    const pair = createDiv({ cls: "feuillets-semantic-block-pair feuillets-semantic-block-pair-side" });
+    if (hasManualPageBreak(el)) {
+      el.classList.remove("feuillets-page-break-before");
+      pair.classList.add("feuillets-page-break-before");
+    }
+    if (hasKeepWithNext(next)) {
+      next.classList.remove("feuillets-keep-with-next");
+      pair.classList.add("feuillets-keep-with-next");
+    }
+    container.insertBefore(pair, el);
+    pair.appendChild(el);
+    pair.appendChild(next);
+  }
+  for (const node of Array.from(container.querySelectorAll(`[${PAIR_START_ATTR}], [${PAIR_PARTNER_ATTR}]`))) {
+    node.removeAttribute(PAIR_START_ATTR);
+    node.removeAttribute(PAIR_PARTNER_ATTR);
+  }
+}
+
 function composeDocumentMediaRoles(container: HTMLElement): void {
   const children = () => Array.from(container.children);
   for (const media of children()) {
@@ -320,6 +358,7 @@ export function composeDocumentMedia(
   images: Map<HTMLImageElement, DocumentMediaImage>,
   explicitOnly = false,
 ): void {
+  composeExplicitBlockPairs(container);
   for (const [image, dimensions] of images) {
     const block = directBlockForImage(container, image);
     if (!block || block.className.includes(DOCUMENT_MEDIA_BLOCK)) continue;
@@ -856,7 +895,9 @@ function stripObsidianCruft(container: HTMLElement, keepAttribute?: (element: El
   container.querySelectorAll("*").forEach((el) => {
     for (const attr of Array.from(el.attributes)) {
       if (attr.name.startsWith("data-") && attr.name !== "data-footnote-id"
-        && attr.name !== CSL_BIBLIOGRAPHY_ANCHOR_ATTR && !keepAttribute?.(el, attr.name)) {
+        && attr.name !== CSL_BIBLIOGRAPHY_ANCHOR_ATTR
+        && attr.name !== PAIR_START_ATTR && attr.name !== PAIR_PARTNER_ATTR
+        && !keepAttribute?.(el, attr.name)) {
         el.removeAttribute(attr.name);
       }
     }

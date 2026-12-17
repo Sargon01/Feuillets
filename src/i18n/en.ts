@@ -1847,6 +1847,7 @@ export const en = {
   "editorMenu.layout.before": "Before",
   "editorMenu.layout.after": "After",
   "editorMenu.layout.keepWithNext": "Keep with next block",
+  "editorMenu.layout.pairWithNext": "Place side by side with next block",
   "editorMenu.layout.reset": "Reset layout",
   "editorMenu.layout.resetImage": "Reset image layout",
   "editorMenu.layout.resetQuestion": "Reset this question",

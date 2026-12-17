@@ -58,6 +58,7 @@ import {
   resetBlockLayoutOverrides,
   toggleDocumentLayoutKeepWithNext,
   toggleDocumentLayoutPageBreak,
+  toggleDocumentLayoutPairWithNext,
   type BlockAnswerValue,
   type DocumentLayoutValues,
 } from "../services/document-layout-actions.js";
@@ -2539,6 +2540,10 @@ export class PreviewView extends ItemView {
         toggleDocumentLayoutPageBreak(this.app, this.plugin.settings, root.path, file, currentContent, current.context.block.anchor)),
       keepWithNext: () => applyMutation(({ resolved: current, content: currentContent }) =>
         toggleDocumentLayoutKeepWithNext(this.app, this.plugin.settings, root.path, file, currentContent, current.context.block.anchor)),
+      pairWithNext: () => applyMutation(({ resolved: current, content: currentContent }) =>
+        current.target.pairPartnerAnchor
+          ? toggleDocumentLayoutPairWithNext(this.app, this.plugin.settings, root.path, file, currentContent, current.context.block.anchor, current.target.pairPartnerAnchor)
+          : Promise.resolve(false)),
       property: (patch) => applyMutation(({ resolved: current, content: currentContent }) =>
         applyParagraphLayoutChange(this.app, this.plugin.settings, root.path, file, currentContent, current.context.block.anchor, patch)),
       image: (patch) => applyMutation(({ resolved: current, content: currentContent }) => {
@@ -2606,6 +2611,7 @@ export class PreviewView extends ItemView {
       image: resolved.isImage,
       nestedImage: resolved.isNestedImage,
       questionsBlock: resolved.isQuestionsBlock && Boolean(resolved.target.blockAnswerAnchor),
+      pairWithNext: Boolean(resolved.target.pairPartnerAnchor),
       wrapped: false,
       headerTitle: this.previewLayoutHeaderTitle(resolved),
       initialState: state,

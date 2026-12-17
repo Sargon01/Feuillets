@@ -285,7 +285,9 @@ function isHeading(node: Element): boolean {
 }
 
 function isDocumentMediaBlock(node: Element): boolean {
-  return node.classList.contains("feuillets-doc-media-block") || node.classList.contains("feuillets-document-media-role-pair");
+  return node.classList.contains("feuillets-doc-media-block")
+    || node.classList.contains("feuillets-document-media-role-pair")
+    || node.classList.contains("feuillets-semantic-block-pair");
 }
 
 export function documentMediaGroupAfter(heading: Element, following: Element[]): Element[] | null {
@@ -322,7 +324,8 @@ function needsDocumentMediaFallback(node: Element): boolean {
     || node.classList.contains("feuillets-doc-media-landscape-context")
     || node.classList.contains("feuillets-doc-media-side-left")
     || node.classList.contains("feuillets-doc-media-side-right")
-    || node.classList.contains("feuillets-document-media-role-pair");
+    || node.classList.contains("feuillets-document-media-role-pair")
+    || node.classList.contains("feuillets-semantic-block-pair");
 }
 
 function addClass(node: Element, name: string): void {
@@ -330,6 +333,11 @@ function addClass(node: Element, name: string): void {
 }
 
 function applyDocumentMediaStackedFallback(node: Element): void {
+  if (node.classList.contains("feuillets-semantic-block-pair")) {
+    node.classList.remove("feuillets-semantic-block-pair-side");
+    node.classList.add("feuillets-semantic-block-pair-stacked");
+    return;
+  }
   if (node.classList.contains("feuillets-document-media-role-pair")) {
     node.classList.remove("feuillets-document-media-role-pair-side");
     node.classList.add("feuillets-document-media-role-pair-stacked");
@@ -339,7 +347,7 @@ function applyDocumentMediaStackedFallback(node: Element): void {
 }
 
 function stackedDocumentMediaChildren(node: Element): Element[] {
-  if (node.classList.contains("feuillets-document-media-role-pair")) {
+  if (node.classList.contains("feuillets-document-media-role-pair") || node.classList.contains("feuillets-semantic-block-pair")) {
     return Array.from(node.children).map((child) => child.cloneNode(true) as Element);
   }
   const figure = node.querySelector(".feuillets-doc-media-figure");

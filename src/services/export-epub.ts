@@ -9,7 +9,7 @@ import {
   CITATION_RENDER_CSS,
   type StaticCslSource,
 } from "./pandoc-citation-static-csl.js";
-import { DOCUMENT_LAYOUT_EXPORT_CSS } from "./document-layout.js";
+import { DOCUMENT_LAYOUT_EXPORT_CSS, PAIR_PARTNER_ATTR, PAIR_START_ATTR } from "./document-layout.js";
 import { resolveExportTemplateV2 } from "./export-templates-custom.js";
 import { shouldGenerateGenericTitlePage } from "./export-template-v2.js";
 import { templateV2ToEpubCss } from "./export-template-v2-css.js";
@@ -105,6 +105,10 @@ export async function exportEpub(app: App, settings: FeuilletsSettings, { markdo
       }
     : undefined;
   const { containerEl, footnotes } = await renderManuscriptHtmlWithFrontPages(app, markdown, segments, sourcePath, contentVariant ?? null, undefined, afterVariant, separator);
+  for (const node of Array.from(containerEl.querySelectorAll(`[${PAIR_START_ATTR}], [${PAIR_PARTNER_ATTR}]`))) {
+    node.removeAttribute(PAIR_START_ATTR);
+    node.removeAttribute(PAIR_PARTNER_ATTR);
+  }
   const bodyXhtml = serializeXhtmlBody(containerEl);
   const css = templateV2ToEpubCss(template) + FRONT_PAGE_CSS + DOCUMENT_LAYOUT_EXPORT_CSS + "\n" + CITATION_RENDER_CSS;
   const lang = settings.epubLanguage || "fr";

@@ -1718,6 +1718,7 @@ export const tr = {
   "editorMenu.layout.before": "Önce",
   "editorMenu.layout.after": "Sonra",
   "editorMenu.layout.keepWithNext": "Sonraki blokla birlikte tut",
+  "editorMenu.layout.pairWithNext": "Sonraki blokla yan yana yerleştir",
   "editorMenu.layout.reset": "Yerleşimi sıfırla",
   "editorMenu.layout.resetImage": "Görsel yerleşimini sıfırla",
   "editorMenu.layout.resetQuestion": "Bu soruyu sıfırla",
