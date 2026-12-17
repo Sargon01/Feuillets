@@ -48,6 +48,7 @@ export type PdfExportInput = {
 type PaginationResult = {
   pagesHtml: string;
   totalPages: number;
+  oversizedPages?: number[];
 };
 
 type PreparedManuscriptPagination = {
@@ -651,7 +652,13 @@ export function paginateManuscript(
 
   if (options.cover) logicalPagesHtml.unshift(coverPageHtml(options.cover, geometry));
   const pagesHtml = imposePagesHtml(logicalPagesHtml, outputLayout, packetHeader);
-  return { pagesHtml: pagesHtml.join("\n"), totalPages };
+  const oversizedPages = rawPages
+    .map((page, index) => (page.bodyNodes.some((node) => node.getAttribute("data-pagination-oversized") === "true") ? index + 1 : 0))
+    .filter((pageNum) => pageNum > 0);
+  if (oversizedPages.length > 0) {
+    console.warn(`Feuillets pagination: ${oversizedPages.length} oversized block(s) exceed available page height on page(s) ${oversizedPages.join(", ")}`);
+  }
+  return { pagesHtml: pagesHtml.join("\n"), totalPages, ...(oversizedPages.length > 0 ? { oversizedPages } : {}) };
 }
 
 /** Preview seul : compose avec le même moteur puis réutilise l'assemblage final. */
@@ -706,7 +713,7 @@ export async function preparePdfPrintDocument(app: App, settings: FeuilletsSetti
       }
     : undefined;
   const { containerEl, footnotes, images } = await renderManuscriptHtmlWithFrontPages(app, markdown, segments, sourcePath, contentVariant ?? null, undefined, afterVariant, separator, tpl.dropCap?.enabled);
-  if (tpl.profile === "document") composeDocumentMedia(containerEl, images);
+  composeDocumentMedia(containerEl, images, tpl.profile !== "document");
 
   /* Pas de page de titre générique si l'autrice a déjà composé sa propre
      page Front de type "titre" — voir même choix dans export-docx.js. */

@@ -15,7 +15,16 @@ import {
 export interface AnswerLinesOverride { id: string; file: string; kind: "answer-lines"; anchor: SourceAnchor; lines: number; }
 export interface AnswerSpaceOverride { id: string; file: string; kind: "answer-space"; anchor: SourceAnchor; amount: number; unit: "lh" | "mm"; }
 export interface PageBreakBeforeOverride { id: string; file: string; kind: "page-break-before"; anchor: SourceAnchor; }
+export interface KeepWithNextOverride { id: string; file: string; kind: "keep-with-next"; anchor: SourceAnchor; }
 export interface SlideLayoutOverride { id: string; file: string; kind: "slide-layout"; anchor: SourceAnchor; layout: "flow" | "columns" | "image-left" | "image-right"; }
+export type ImageLayoutAlignment = "left" | "center" | "right";
+export type ImageLayoutPlacement = "stacked" | "side-left" | "side-right";
+export interface ImageLayoutProperties {
+  widthPct?: number;
+  alignment?: ImageLayoutAlignment;
+  placement?: ImageLayoutPlacement;
+}
+export interface ImageLayoutOverride extends ImageLayoutProperties { id: string; file: string; kind: "image-layout"; anchor: SourceAnchor; }
 export interface ParagraphLayoutProperties {
   alignment?: "left" | "center" | "right" | "justify";
   firstLineIndentPt?: number;
@@ -23,19 +32,32 @@ export interface ParagraphLayoutProperties {
   spacingAfterPt?: number;
 }
 export interface ParagraphLayoutOverride extends ParagraphLayoutProperties { id: string; file: string; kind: "paragraph-layout"; anchor: SourceAnchor; }
-export type LayoutOverride = AnswerLinesOverride | AnswerSpaceOverride | PageBreakBeforeOverride | SlideLayoutOverride | ParagraphLayoutOverride;
+export type LayoutOverride =
+  | AnswerLinesOverride
+  | AnswerSpaceOverride
+  | PageBreakBeforeOverride
+  | KeepWithNextOverride
+  | SlideLayoutOverride
+  | ImageLayoutOverride
+  | ParagraphLayoutOverride;
 export interface LayoutStore { version: 2; overrides: LayoutOverride[]; }
 export type NewLayoutOverride = Omit<LayoutOverride, "id">;
 export type NewLayoutInput =
   | Omit<AnswerLinesOverride, "id">
   | Omit<AnswerSpaceOverride, "id">
   | Omit<PageBreakBeforeOverride, "id">
+  | Omit<KeepWithNextOverride, "id">
   | Omit<SlideLayoutOverride, "id">
+  | Omit<ImageLayoutOverride, "id">
   | Omit<ParagraphLayoutOverride, "id">;
 
 const LAYOUT_FILE_NAME = "layout.json";
 const UNITS = ["lh", "mm"] as const;
 const SLIDE_LAYOUTS = ["flow", "columns", "image-left", "image-right"] as const;
+const IMAGE_ALIGNMENTS = ["left", "center", "right"] as const;
+const IMAGE_PLACEMENTS = ["stacked", "side-left", "side-right"] as const;
+export const IMAGE_WIDTH_PCT_MIN = 10;
+export const IMAGE_WIDTH_PCT_MAX = 100;
 
 export class LayoutFileCorruptedError extends Error {
   readonly originalError?: unknown;
@@ -83,6 +105,19 @@ export function hasParagraphLayoutProperties(properties: ParagraphLayoutProperti
   return properties.alignment !== undefined || properties.firstLineIndentPt !== undefined || properties.spacingBeforePt !== undefined || properties.spacingAfterPt !== undefined;
 }
 
+export function validImageLayoutProperties(value: unknown): value is ImageLayoutProperties {
+  const properties = record(value);
+  if (!properties) return false;
+  if (properties.widthPct !== undefined && (typeof properties.widthPct !== "number" || !Number.isInteger(properties.widthPct) || properties.widthPct < IMAGE_WIDTH_PCT_MIN || properties.widthPct > IMAGE_WIDTH_PCT_MAX)) return false;
+  if (properties.alignment !== undefined && (typeof properties.alignment !== "string" || !IMAGE_ALIGNMENTS.includes(properties.alignment as ImageLayoutAlignment))) return false;
+  if (properties.placement !== undefined && (typeof properties.placement !== "string" || !IMAGE_PLACEMENTS.includes(properties.placement as ImageLayoutPlacement))) return false;
+  return true;
+}
+
+export function hasImageLayoutProperties(properties: ImageLayoutProperties): boolean {
+  return properties.widthPct !== undefined || properties.alignment !== undefined || properties.placement !== undefined;
+}
+
 function validOverride(value: unknown): value is LayoutOverride {
   const o = record(value);
   if (!o || typeof o.id !== "string" || !o.id || !validRelativeMarkdownPath(o.file) || typeof o.kind !== "string") return false;
@@ -90,7 +125,9 @@ function validOverride(value: unknown): value is LayoutOverride {
     case "answer-lines": return validAnchor(o.anchor) && finiteNonNegativeInteger(o.lines);
     case "answer-space": return validAnchor(o.anchor) && finitePositiveInteger(o.amount) && typeof o.unit === "string" && UNITS.includes(o.unit as AnswerSpaceOverride["unit"]);
     case "page-break-before": return validAnchor(o.anchor);
+    case "keep-with-next": return validAnchor(o.anchor);
     case "slide-layout": return validAnchor(o.anchor) && typeof o.layout === "string" && SLIDE_LAYOUTS.includes(o.layout as SlideLayoutOverride["layout"]);
+    case "image-layout": return validAnchor(o.anchor) && validImageLayoutProperties(o) && hasImageLayoutProperties(o);
     case "paragraph-layout": return validAnchor(o.anchor) && validParagraphLayoutProperties(o) && hasParagraphLayoutProperties(o);
     default: return false;
   }

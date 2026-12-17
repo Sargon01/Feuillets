@@ -2224,7 +2224,7 @@ export class PreviewView extends ItemView {
     }
 
     if (hasRemainingDocumentLayoutMarker(containerEl)) throw new Error("Residual document layout marker in DOM.");
-    if (tpl.profile === "document") composeDocumentMedia(containerEl, images);
+    composeDocumentMedia(containerEl, images, tpl.profile !== "document");
 
     /* Page de titre générique : seulement pour le manuscrit complet, et
        seulement si l'autrice n'a pas composé la sienne. Une scène ou un

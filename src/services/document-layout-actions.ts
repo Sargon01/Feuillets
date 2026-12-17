@@ -6,8 +6,12 @@ import {
   relativeLayoutFilePath,
   resolveLayoutOverride,
   saveLayoutStore,
+  hasImageLayoutProperties,
   hasParagraphLayoutProperties,
+  validImageLayoutProperties,
   validParagraphLayoutProperties,
+  type ImageLayoutOverride,
+  type ImageLayoutProperties,
   type LayoutStore,
   type ParagraphLayoutProperties,
   type ParagraphLayoutOverride,
@@ -22,12 +26,15 @@ export interface DocumentLayoutTarget {
   questionAnchor?: SourceAnchor;
   paginationAnchor?: SourceAnchor;
   paragraphAnchor?: SourceAnchor;
+  imageAnchor?: SourceAnchor;
 }
 
 export interface DocumentLayoutValues {
   question: { mode: "default" | "lines" | "space"; lines?: number; amount?: number; unit?: "lh" | "mm" } | null;
   pagination: boolean;
+  keepWithNext?: boolean;
   paragraph?: ParagraphLayoutProperties;
+  image?: ImageLayoutProperties;
 }
 
 function sameAnchor(override: LayoutOverride, anchor: SourceAnchor | undefined, content: string): boolean {
@@ -47,11 +54,15 @@ export async function documentLayoutValuesForTarget(app: App, settings: Feuillet
   const overrides = relative ? layoutOverridesForFile(await loadLayoutStore(app, settings), relative) : [];
   const answer = overrides.find((entry) => (entry.kind === "answer-lines" || entry.kind === "answer-space") && sameAnchor(entry, target.questionAnchor, content));
   const pagination = overrides.some((entry) => entry.kind === "page-break-before" && sameAnchor(entry, target.paginationAnchor, content));
+  const keepWithNext = overrides.some((entry) => entry.kind === "keep-with-next" && sameAnchor(entry, target.paginationAnchor, content));
   const paragraph = overrides.find((entry): entry is ParagraphLayoutOverride => entry.kind === "paragraph-layout" && sameAnchor(entry, target.paragraphAnchor, content));
+  const image = overrides.find((entry): entry is ImageLayoutOverride => entry.kind === "image-layout" && sameAnchor(entry, target.imageAnchor, content));
   return {
     question: target.questionAnchor ? (answer?.kind === "answer-lines" ? { mode: "lines", lines: answer.lines } : answer?.kind === "answer-space" ? { mode: "space", amount: answer.amount, unit: answer.unit } : { mode: "default" }) : null,
     pagination,
+    keepWithNext,
     paragraph: paragraph ? { alignment: paragraph.alignment, firstLineIndentPt: paragraph.firstLineIndentPt, spacingBeforePt: paragraph.spacingBeforePt, spacingAfterPt: paragraph.spacingAfterPt } : {},
+    image: image ? { widthPct: image.widthPct, alignment: image.alignment, placement: image.placement } : {},
   };
 }
 
@@ -80,6 +91,78 @@ export async function applyParagraphLayoutChange(app: App, settings: FeuilletsSe
   const next = updateParagraphLayoutOverride(await loadLayoutStore(app, settings), relative, content, anchor, patch);
   if (!next) return false;
   await saveLayoutStore(app, settings, next);
+  return true;
+}
+
+/** Updating one image-layout property retains sibling properties and breaks;
+ * clearing every property deletes the override to restore exact auto/Markdown behavior. */
+export function updateImageLayoutOverride(store: LayoutStore, file: string, content: string, anchor: SourceAnchor, patch: ImageLayoutProperties): LayoutStore | null {
+  if (!validImageLayoutProperties(patch)) return null;
+  const range = resolveSourceAnchor(anchor, content);
+  const block = range && documentLayoutBlocks(content).find((entry) => entry.startOffset === range.start && entry.endOffset === range.end);
+  if (!block || block.kind !== "image") return null;
+  const matches = store.overrides.filter((entry): entry is ImageLayoutOverride => entry.kind === "image-layout" && entry.file === file && sameAnchor(entry, anchor, content));
+  const existing = matches[0];
+  const properties: ImageLayoutProperties = {
+    ...(existing ? { widthPct: existing.widthPct, alignment: existing.alignment, placement: existing.placement } : {}),
+    ...patch,
+  };
+  for (const key of ["widthPct", "alignment", "placement"] as const) if (properties[key] === undefined) delete properties[key];
+  const overrides = store.overrides.filter((entry) => !matches.some((candidate) => candidate === entry));
+  const refreshed = createSourceAnchor(content, block.startOffset, block.endOffset);
+  if (hasImageLayoutProperties(properties) && refreshed) overrides.push({ id: existing?.id ?? newLayoutOverrideId(), file, kind: "image-layout", anchor: refreshed, ...properties });
+  return { ...store, overrides };
+}
+
+export async function applyImageLayoutChange(app: App, settings: FeuilletsSettings, manuscriptPath: string, file: TFile, content: string, anchor: SourceAnchor, patch: ImageLayoutProperties): Promise<boolean> {
+  const relative = relativeDocumentLayoutPath(manuscriptPath, file);
+  if (!relative) return false;
+  const next = updateImageLayoutOverride(await loadLayoutStore(app, settings), relative, content, anchor, patch);
+  if (!next) return false;
+  await saveLayoutStore(app, settings, next);
+  return true;
+}
+
+export function toggleKeepWithNextOverride(store: LayoutStore, file: string, content: string, anchor: SourceAnchor): LayoutStore | null {
+  const range = resolveSourceAnchor(anchor, content);
+  const block = range && documentLayoutBlocks(content).find((entry) => entry.startOffset === range.start && entry.endOffset === range.end);
+  if (!block) return null;
+  const matches = store.overrides.filter((entry) => entry.kind === "keep-with-next" && entry.file === file && sameAnchor(entry, anchor, content));
+  const overrides = store.overrides.filter((entry) => !matches.some((candidate) => candidate === entry));
+  if (matches.length === 0) {
+    const refreshed = createSourceAnchor(content, block.startOffset, block.endOffset);
+    if (!refreshed) return null;
+    overrides.push({ id: newLayoutOverrideId(), file, kind: "keep-with-next", anchor: refreshed });
+  }
+  return { ...store, overrides };
+}
+
+export async function toggleDocumentLayoutKeepWithNext(app: App, settings: FeuilletsSettings, manuscriptPath: string, file: TFile, content: string, anchor: SourceAnchor): Promise<boolean> {
+  const relative = relativeDocumentLayoutPath(manuscriptPath, file);
+  if (!relative) return false;
+  const next = toggleKeepWithNextOverride(await loadLayoutStore(app, settings), relative, content, anchor);
+  if (!next) return false;
+  await saveLayoutStore(app, settings, next);
+  return true;
+}
+
+/** Removes every local layout override targeting this block (and optional question line),
+ * guaranteeing full reversibility back to automatic composition. */
+export async function resetBlockLayoutOverrides(app: App, settings: FeuilletsSettings, manuscriptPath: string, file: TFile, content: string, target: DocumentLayoutTarget): Promise<boolean> {
+  const relative = relativeDocumentLayoutPath(manuscriptPath, file);
+  if (!relative) return false;
+  const store = await loadLayoutStore(app, settings);
+  const before = store.overrides.length;
+  store.overrides = store.overrides.filter((override) => {
+    if (override.file !== relative) return true;
+    if ((override.kind === "answer-lines" || override.kind === "answer-space") && sameAnchor(override, target.questionAnchor, content)) return false;
+    if ((override.kind === "page-break-before" || override.kind === "keep-with-next") && sameAnchor(override, target.paginationAnchor, content)) return false;
+    if (override.kind === "paragraph-layout" && sameAnchor(override, target.paragraphAnchor, content)) return false;
+    if (override.kind === "image-layout" && sameAnchor(override, target.imageAnchor, content)) return false;
+    return true;
+  });
+  if (store.overrides.length === before) return false;
+  await saveLayoutStore(app, settings, store);
   return true;
 }
 

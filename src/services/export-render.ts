@@ -3,7 +3,7 @@ import type { App } from "obsidian";
 import { t } from "../i18n/index.js";
 import { TITLE_ROLE_MARKER } from "../utils/title-roles.js";
 import { applySemanticRoles } from "../utils/semantic-roles.js";
-import { applyDocumentLayoutMarkers, injectDocumentLayoutMarkers } from "./document-layout.js";
+import { applyDocumentLayoutMarkers, imageLayoutPropertiesOf, injectDocumentLayoutMarkers } from "./document-layout.js";
 import type { LayoutOverride } from "./layout-store.js";
 import { applyContentVariant } from "./content-variant-render.js";
 import type { ContentVariant } from "./content-variants.js";
@@ -164,6 +164,34 @@ const DOCUMENT_MEDIA_PORTRAIT_FLOW = "feuillets-doc-media-portrait-flow";
 const DOCUMENT_MEDIA_PORTRAIT_FLOW_CLEAR = "feuillets-doc-media-portrait-flow-clear";
 const DOCUMENT_MEDIA_LANDSCAPE = "feuillets-doc-media-landscape";
 const DOCUMENT_MEDIA_LANDSCAPE_CONTEXT = "feuillets-doc-media-landscape-context";
+const DOCUMENT_MEDIA_SIDE_LEFT = "feuillets-doc-media-side-left";
+const DOCUMENT_MEDIA_SIDE_RIGHT = "feuillets-doc-media-side-right";
+
+function hasKeepWithNext(block: Element | null | undefined): boolean {
+  return !!block && block.classList.contains("feuillets-keep-with-next");
+}
+
+function transferBlockLayoutHints(source: HTMLElement, target: HTMLElement): void {
+  if (hasManualPageBreak(source)) {
+    source.classList.remove("feuillets-page-break-before");
+    target.classList.add("feuillets-page-break-before");
+  }
+  if (hasKeepWithNext(source)) {
+    source.classList.remove("feuillets-keep-with-next");
+    target.classList.add("feuillets-keep-with-next");
+  }
+  const props = imageLayoutPropertiesOf(source);
+  if (props.widthPct !== undefined) {
+    target.classList.add("feuillets-image-has-width", `feuillets-image-width-${props.widthPct}`);
+    target.style.setProperty("--feuillets-img-width", `${props.widthPct}%`);
+  }
+  if (props.alignment !== undefined) {
+    target.classList.add(`feuillets-image-align-${props.alignment}`);
+  }
+  if (props.placement !== undefined) {
+    target.classList.add(`feuillets-image-placement-${props.placement}`);
+  }
+}
 
 function directBlockForImage(container: HTMLElement, image: HTMLImageElement): HTMLElement | null {
   let block = image.parentElement;
@@ -242,7 +270,12 @@ function isSemanticRoleBlock(node: Element | null): node is HTMLElement {
 function composeDocumentMediaRoles(container: HTMLElement): void {
   const children = () => Array.from(container.children);
   for (const media of children()) {
-    if (!media.classList.contains(DOCUMENT_MEDIA_BLOCK) || media.classList.contains("feuillets-document-media-role-pair")) continue;
+    if (
+      !media.classList.contains(DOCUMENT_MEDIA_BLOCK)
+      || media.classList.contains("feuillets-document-media-role-pair")
+      || media.classList.contains(DOCUMENT_MEDIA_SIDE_LEFT)
+      || media.classList.contains(DOCUMENT_MEDIA_SIDE_RIGHT)
+    ) continue;
     // Never nest an already 2-column portrait+text block inside another 2-column pair.
     if (media.classList.contains(DOCUMENT_MEDIA_PORTRAIT) && media.querySelector(".feuillets-doc-media-content")) continue;
     const role = media.nextElementSibling;
@@ -253,6 +286,10 @@ function composeDocumentMediaRoles(container: HTMLElement): void {
       media.classList.remove("feuillets-page-break-before");
       pair.classList.add("feuillets-page-break-before");
     }
+    if (hasKeepWithNext(role)) {
+      role.classList.remove("feuillets-keep-with-next");
+      pair.classList.add("feuillets-keep-with-next");
+    }
     container.insertBefore(pair, media);
     pair.appendChild(media);
     pair.appendChild(role);
@@ -260,19 +297,68 @@ function composeDocumentMediaRoles(container: HTMLElement): void {
   container.querySelectorAll(".feuillets-directive, .feuillets-directive-dessous").forEach((marker) => marker.remove());
 }
 
+function collectExplicitSideSiblings(block: HTMLElement): Element[] {
+  const first = block.nextElementSibling;
+  if (!first || hasManualPageBreak(first)) return [];
+  if (isSemanticRoleBlock(first)) return [first];
+  if (!isSimpleTextBlock(first)) return [];
+  const collected: Element[] = [];
+  let sibling: Element | null = first;
+  while (sibling && isSimpleTextBlock(sibling) && !hasManualPageBreak(sibling)) {
+    collected.push(sibling);
+    sibling = sibling.nextElementSibling;
+  }
+  return collected;
+}
+
 /** Transforme le DOM déjà rendu en blocs média stables. Les dimensions viennent
- * exclusivement de l'image effectivement résolue et inlinée par Feuillets. */
-export function composeDocumentMedia(container: HTMLElement, images: Map<HTMLImageElement, DocumentMediaImage>): void {
+ * exclusivement de l'image effectivement résolue et inlinée par Feuillets.
+ * En mode `explicitOnly`, seules les images portant une directive locale
+ * explicite `side-left` ou `side-right` sont composées en 2 colonnes. */
+export function composeDocumentMedia(
+  container: HTMLElement,
+  images: Map<HTMLImageElement, DocumentMediaImage>,
+  explicitOnly = false,
+): void {
   for (const [image, dimensions] of images) {
     const block = directBlockForImage(container, image);
     if (!block || block.className.includes(DOCUMENT_MEDIA_BLOCK)) continue;
+    const layout = imageLayoutPropertiesOf(block);
+
+    // Explicit "stacked" neutralizes all automatic document composition on this image.
+    if (layout.placement === "stacked") continue;
+
+    if (layout.placement === "side-left" || layout.placement === "side-right") {
+      const companions = collectExplicitSideSiblings(block);
+      if (companions.length === 0) continue;
+      const sideClass = layout.placement === "side-right" ? DOCUMENT_MEDIA_SIDE_RIGHT : DOCUMENT_MEDIA_SIDE_LEFT;
+      const wrapper = createDiv({ cls: `${DOCUMENT_MEDIA_BLOCK} ${sideClass}` });
+      transferBlockLayoutHints(block, wrapper);
+      const lastCompanion = companions[companions.length - 1];
+      if (hasKeepWithNext(lastCompanion)) {
+        lastCompanion.classList.remove("feuillets-keep-with-next");
+        wrapper.classList.add("feuillets-keep-with-next");
+      }
+      const figure = createDiv({ cls: "feuillets-doc-media-figure" });
+      const content = createDiv({ cls: "feuillets-doc-media-content" });
+      container.insertBefore(wrapper, block);
+      figure.appendChild(block);
+      companions.forEach((companion) => content.appendChild(companion));
+      if (layout.placement === "side-right") {
+        wrapper.appendChild(content);
+        wrapper.appendChild(figure);
+      } else {
+        wrapper.appendChild(figure);
+        wrapper.appendChild(content);
+      }
+      continue;
+    }
+
+    if (explicitOnly) continue;
 
     const portrait = isPortraitLike(dimensions, block.nextElementSibling);
     const wrapper = createDiv({ cls: `${DOCUMENT_MEDIA_BLOCK} ${portrait ? DOCUMENT_MEDIA_PORTRAIT : DOCUMENT_MEDIA_LANDSCAPE}` });
-    if (hasManualPageBreak(block)) {
-      block.classList.remove("feuillets-page-break-before");
-      wrapper.classList.add("feuillets-page-break-before");
-    }
+    transferBlockLayoutHints(block, wrapper);
     const figure = createDiv({ cls: "feuillets-doc-media-figure" });
     container.insertBefore(wrapper, block);
     figure.appendChild(block);
@@ -296,9 +382,16 @@ export function composeDocumentMedia(container: HTMLElement, images: Map<HTMLIma
       content.appendChild(sibling);
       sibling = next;
     }
-    if (content.children.length > 0) wrapper.appendChild(content);
+    if (content.children.length > 0) {
+      const last = content.children[content.children.length - 1];
+      if (hasKeepWithNext(last)) {
+        last.classList.remove("feuillets-keep-with-next");
+        wrapper.classList.add("feuillets-keep-with-next");
+      }
+      wrapper.appendChild(content);
+    }
   }
-  composeDocumentMediaRoles(container);
+  if (!explicitOnly) composeDocumentMediaRoles(container);
 }
 
 /** CSS pour les pages Front (titre/dédicace/épigraphe) une fois isolées par

@@ -1,11 +1,22 @@
 import { parser, Table } from "@lezer/markdown";
-import { resolveLayoutOverride, type LayoutOverride, type ParagraphLayoutProperties } from "./layout-store.js";
+import {
+  IMAGE_WIDTH_PCT_MAX,
+  IMAGE_WIDTH_PCT_MIN,
+  resolveLayoutOverride,
+  type ImageLayoutProperties,
+  type LayoutOverride,
+  type ParagraphLayoutProperties,
+} from "./layout-store.js";
 import { SEMANTIC_ROLE_ALIASES, type SemanticRole } from "../utils/semantic-roles.js";
 
 export const DOCUMENT_LAYOUT_EXPORT_CSS = `
 .feuillets-page-break-before {
   break-before: page;
   page-break-before: always;
+}
+.feuillets-keep-with-next {
+  break-after: avoid;
+  page-break-after: avoid;
 }
 .feuillets-answer-line {
   display: block;
@@ -18,6 +29,49 @@ export const DOCUMENT_LAYOUT_EXPORT_CSS = `
 .feuillets-answer-space {
   display: block;
   width: 100%;
+}
+.feuillets-image-has-width img {
+  display: block;
+  width: var(--feuillets-img-width);
+  max-width: 100%;
+  height: auto;
+  margin-left: auto;
+  margin-right: auto;
+}
+.feuillets-image-align-left { text-align: left; }
+.feuillets-image-align-left img { display: block; margin-left: 0; margin-right: auto; }
+.feuillets-image-align-center { text-align: center; }
+.feuillets-image-align-center img { display: block; margin-left: auto; margin-right: auto; }
+.feuillets-image-align-right { text-align: right; }
+.feuillets-image-align-right img { display: block; margin-left: auto; margin-right: 0; }
+.feuillets-doc-media-side-left {
+  display: grid;
+  grid-template-columns: minmax(0, var(--feuillets-img-width, 45%)) minmax(0, 1fr);
+  gap: 18pt;
+  align-items: start;
+}
+.feuillets-doc-media-side-right {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, var(--feuillets-img-width, 45%));
+  gap: 18pt;
+  align-items: start;
+}
+.feuillets-doc-media-side-left .feuillets-doc-media-figure img,
+.feuillets-doc-media-side-right .feuillets-doc-media-figure img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+}
+.feuillets-doc-media-side-left.feuillets-doc-media-stacked,
+.feuillets-doc-media-side-right.feuillets-doc-media-stacked { display: block; }
+.feuillets-doc-media-side-left.feuillets-doc-media-stacked .feuillets-doc-media-figure,
+.feuillets-doc-media-side-right.feuillets-doc-media-stacked .feuillets-doc-media-figure { margin-bottom: 1em; }
+.feuillets-doc-media-side-left.feuillets-doc-media-stacked .feuillets-doc-media-figure img,
+.feuillets-doc-media-side-right.feuillets-doc-media-stacked .feuillets-doc-media-figure img {
+  width: var(--feuillets-img-width, 100%);
+  margin-left: auto;
+  margin-right: auto;
 }` + ["left", "center", "right", "justify"].map((alignment) => `
 p.feuillets-paragraph-alignment-${alignment} { text-align: ${alignment}; }`).join("")
   + [0, 6, 12, 18].map((amount) => `
@@ -150,6 +204,12 @@ function markerFor(override: LayoutOverride): string | null {
     case "answer-lines": return `${PREFIX}ANSWER_LINES_${override.lines}`;
     case "answer-space": return `${PREFIX}ANSWER_SPACE_${override.amount}_${override.unit.toUpperCase()}`;
     case "page-break-before": return `${PREFIX}PAGE_BREAK_BEFORE`;
+    case "keep-with-next": return `${PREFIX}KEEP_WITH_NEXT`;
+    case "image-layout": return [
+      override.widthPct !== undefined ? `${PREFIX}IMAGE_WIDTH_${override.widthPct}PCT` : "",
+      override.alignment !== undefined ? `${PREFIX}IMAGE_ALIGN_${override.alignment.toUpperCase()}` : "",
+      override.placement !== undefined ? `${PREFIX}IMAGE_PLACEMENT_${override.placement.replace("-", "_").toUpperCase()}` : "",
+    ].filter(Boolean).join("\n\n");
     case "paragraph-layout": return [
       override.alignment !== undefined ? `${PREFIX}PARAGRAPH_ALIGNMENT_${override.alignment.toUpperCase()}` : "",
       override.firstLineIndentPt !== undefined ? `${PREFIX}PARAGRAPH_INDENT_${override.firstLineIndentPt}` : "",
@@ -176,9 +236,11 @@ export function injectDocumentLayoutMarkers(
       insertions.push({ offset: lineEnd, text: ` ${marker}`, order: 3 });
     } else {
       const target = blockAt(blocks, resolved.start, resolved.end);
-      if (!target || (override.kind === "page-break-before" && target.kind === "code" && target.startOffset < resolved.start)) continue;
+      if (!target || ((override.kind === "page-break-before" || override.kind === "keep-with-next") && target.kind === "code" && target.startOffset < resolved.start)) continue;
       if (override.kind === "paragraph-layout" && !isOrdinaryLayoutParagraph(markdown, target)) continue;
-      insertions.push({ offset: target.startOffset, text: `${marker}\n\n`, order: override.kind === "page-break-before" ? 0 : 2 });
+      if (override.kind === "image-layout" && target.kind !== "image") continue;
+      const order = override.kind === "page-break-before" ? 0 : override.kind === "keep-with-next" ? 1 : 2;
+      insertions.push({ offset: target.startOffset, text: `${marker}\n\n`, order });
     }
   }
   for (const replacement of replacements) insertions.push({ offset: replacement.from, end: replacement.to, text: replacement.text, order: -1 });
@@ -189,7 +251,7 @@ export function injectDocumentLayoutMarkers(
 }
 
 /** The complete, deliberately punctuation-free in-memory protocol. */
-const DOCUMENT_MARKER = /FEUILLETS_LAYOUT_(?:ANSWER_LINES_\d+|ANSWER_SPACE_\d+_(?:LH|MM)|PAGE_BREAK_BEFORE|PARAGRAPH_ALIGNMENT_(?:LEFT|CENTER|RIGHT|JUSTIFY)|PARAGRAPH_(?:INDENT|BEFORE|AFTER)_\d+)/gu;
+const DOCUMENT_MARKER = /FEUILLETS_LAYOUT_(?:ANSWER_LINES_\d+|ANSWER_SPACE_\d+_(?:LH|MM)|PAGE_BREAK_BEFORE|KEEP_WITH_NEXT|IMAGE_WIDTH_\d+PCT|IMAGE_ALIGN_(?:LEFT|CENTER|RIGHT)|IMAGE_PLACEMENT_(?:STACKED|SIDE_LEFT|SIDE_RIGHT)|PARAGRAPH_ALIGNMENT_(?:LEFT|CENTER|RIGHT|JUSTIFY)|PARAGRAPH_(?:INDENT|BEFORE|AFTER)_\d+)/gu;
 
 const PARAGRAPH_CLASSES = {
   alignment: "feuillets-paragraph-alignment-",
@@ -197,6 +259,32 @@ const PARAGRAPH_CLASSES = {
   spacingBeforePt: "feuillets-paragraph-before-",
   spacingAfterPt: "feuillets-paragraph-after-",
 } as const;
+
+const IMAGE_CLASSES = {
+  widthPct: "feuillets-image-width-",
+  alignment: "feuillets-image-align-",
+  placement: "feuillets-image-placement-",
+} as const;
+
+export function imageLayoutPropertiesOf(element: { getAttribute(name: string): string | null }): ImageLayoutProperties {
+  const result: ImageLayoutProperties = {};
+  for (const name of (element.getAttribute("class") || "").split(/\s+/u)) {
+    if (name.startsWith(IMAGE_CLASSES.widthPct)) {
+      const value = name.slice(IMAGE_CLASSES.widthPct.length);
+      const parsed = Number(value);
+      if (/^\d+$/u.test(value) && Number.isInteger(parsed) && parsed >= IMAGE_WIDTH_PCT_MIN && parsed <= IMAGE_WIDTH_PCT_MAX) {
+        result.widthPct = parsed;
+      }
+    } else if (name.startsWith(IMAGE_CLASSES.alignment)) {
+      const value = name.slice(IMAGE_CLASSES.alignment.length);
+      if (value === "left" || value === "center" || value === "right") result.alignment = value;
+    } else if (name.startsWith(IMAGE_CLASSES.placement)) {
+      const value = name.slice(IMAGE_CLASSES.placement.length);
+      if (value === "stacked" || value === "side-left" || value === "side-right") result.placement = value;
+    }
+  }
+  return result;
+}
 
 /** Classes survive the common DOM cleanup and serialization into EPUB.
  * Exporters read only the declared local properties, never computed defaults. */
@@ -279,6 +367,36 @@ function applyToken(root: HTMLElement, block: HTMLElement, parent: HTMLElement, 
     nextRealLayoutBlock(root, block)?.classList.add("feuillets-page-break-before");
     return;
   }
+  if (marker === `${PREFIX}KEEP_WITH_NEXT`) {
+    nextRealLayoutBlock(root, block)?.classList.add("feuillets-keep-with-next");
+    return;
+  }
+  const imageWidth = marker.match(/^FEUILLETS_LAYOUT_IMAGE_WIDTH_(\d+)PCT$/u);
+  if (imageWidth) {
+    const target = nextRealLayoutBlock(root, block);
+    const widthPct = Number(imageWidth[1]);
+    if (target instanceof HTMLElement && (target.tagName === "IMG" || Boolean(target.querySelector("img"))) && widthPct >= IMAGE_WIDTH_PCT_MIN && widthPct <= IMAGE_WIDTH_PCT_MAX) {
+      target.classList.add("feuillets-image-has-width", `${IMAGE_CLASSES.widthPct}${widthPct}`);
+      target.style.setProperty("--feuillets-img-width", `${widthPct}%`);
+    }
+    return;
+  }
+  const imageAlign = marker.match(/^FEUILLETS_LAYOUT_IMAGE_ALIGN_(LEFT|CENTER|RIGHT)$/u);
+  if (imageAlign) {
+    const target = nextRealLayoutBlock(root, block);
+    if (target instanceof HTMLElement && (target.tagName === "IMG" || Boolean(target.querySelector("img")))) {
+      target.classList.add(`${IMAGE_CLASSES.alignment}${imageAlign[1].toLowerCase()}`);
+    }
+    return;
+  }
+  const imagePlacement = marker.match(/^FEUILLETS_LAYOUT_IMAGE_PLACEMENT_(STACKED|SIDE_LEFT|SIDE_RIGHT)$/u);
+  if (imagePlacement) {
+    const target = nextRealLayoutBlock(root, block);
+    if (target instanceof HTMLElement && (target.tagName === "IMG" || Boolean(target.querySelector("img")))) {
+      target.classList.add(`${IMAGE_CLASSES.placement}${imagePlacement[1].toLowerCase().replace("_", "-")}`);
+    }
+    return;
+  }
   if (marker.startsWith(`${PREFIX}ANSWER_`)) {
     const li = nextQuestionItem(parent);
     if (li) addAnswer(li, marker);
@@ -325,12 +443,33 @@ export function applyDocumentLayoutMarkers(root: HTMLElement): number {
   return applied;
 }
 
+/** Translates `FEUILLETS_LAYOUT_IMAGE_WIDTH_<N>PCT` markers preceding a
+ * Markdown image line into Pandoc `{width=N%}` attributes, then strips all
+ * remaining internal `FEUILLETS_LAYOUT_*` markers so none leak into Pandoc. */
+export function applyPandocDocumentLayoutMarkers(markdown: string): string {
+  if (!markdown.includes(PREFIX)) return markdown;
+  const translated = markdown.replace(
+    /^[ \t]*FEUILLETS_LAYOUT_IMAGE_WIDTH_(\d+)PCT[ \t]*(?:\r?\n)+(?:[ \t]*FEUILLETS_LAYOUT_[A-Z0-9_]+[ \t]*(?:\r?\n)+)*([ \t]*!\[[^\]]*\]\((?:<[^>]+>|[^)\n]+)\))([ \t]*\{[^}\n]*\})?[ \t]*$/gmu,
+    (_full, pct: string, imageSyntax: string, existingAttrs?: string) => {
+      const value = Number(pct);
+      if (!Number.isInteger(value) || value < IMAGE_WIDTH_PCT_MIN || value > IMAGE_WIDTH_PCT_MAX) return `${imageSyntax}${existingAttrs ?? ""}`;
+      if (!existingAttrs) return `${imageSyntax}{width=${value}%}`;
+      const inner = existingAttrs.trim().slice(1, -1).trim();
+      const updated = /\bwidth\s*=\s*\S+/u.test(inner)
+        ? inner.replace(/\bwidth\s*=\s*\S+/u, `width=${value}%`)
+        : `${inner ? `${inner} ` : ""}width=${value}%`;
+      return `${imageSyntax}{${updated}}`;
+    },
+  );
+  return stripDocumentLayoutMarkers(translated);
+}
+
 /** Removes any in-memory `FEUILLETS_LAYOUT_*` markers from Markdown text
  * (used by text-based exports such as Pandoc so internal tokens never leak). */
 export function stripDocumentLayoutMarkers(markdown: string): string {
   if (!markdown.includes(PREFIX)) return markdown;
   const cleaned = markdown
-    .replace(/^[ \t]*FEUILLETS_LAYOUT_(?:PAGE_BREAK_BEFORE|PARAGRAPH_ALIGNMENT_(?:LEFT|CENTER|RIGHT|JUSTIFY)|PARAGRAPH_(?:INDENT|BEFORE|AFTER)_\d+)[ \t]*(?:\r?\n){1,2}/gmu, "")
+    .replace(/^[ \t]*FEUILLETS_LAYOUT_(?:PAGE_BREAK_BEFORE|KEEP_WITH_NEXT|IMAGE_WIDTH_\d+PCT|IMAGE_ALIGN_(?:LEFT|CENTER|RIGHT)|IMAGE_PLACEMENT_(?:STACKED|SIDE_LEFT|SIDE_RIGHT)|PARAGRAPH_ALIGNMENT_(?:LEFT|CENTER|RIGHT|JUSTIFY)|PARAGRAPH_(?:INDENT|BEFORE|AFTER)_\d+)[ \t]*(?:\r?\n){1,2}/gmu, "")
     .replace(/[ \t]*FEUILLETS_LAYOUT_(?:ANSWER_LINES_\d+|ANSWER_SPACE_\d+_(?:LH|MM))/gu, "");
   DOCUMENT_MARKER.lastIndex = 0;
   return cleaned.replace(DOCUMENT_MARKER, "");

@@ -262,6 +262,24 @@ function isManualPageBreak(node: Element): boolean {
   return node.classList.contains("feuillets-page-break-before");
 }
 
+function isKeepWithNext(node: Element): boolean {
+  return node.classList.contains("feuillets-keep-with-next");
+}
+
+const MAX_KEEP_WITH_NEXT_CHAIN = 10;
+
+export function keepWithNextGroup(source: Element, following: Element[], geometry: PaginationGeometry): Element[] | null {
+  if (!isKeepWithNext(source)) return null;
+  const group: Element[] = [source];
+  for (let i = 0; i < following.length && group.length < MAX_KEEP_WITH_NEXT_CHAIN; i++) {
+    const candidate = following[i];
+    if (isManualPageBreak(candidate) || isFrontPage(candidate) || isForcedPage(candidate, geometry)) break;
+    group.push(candidate);
+    if (!isKeepWithNext(candidate)) break;
+  }
+  return group.length > 1 ? group : null;
+}
+
 function isHeading(node: Element): boolean {
   return /^h[1-6]$/.test(node.tagName.toLowerCase());
 }
@@ -302,6 +320,8 @@ function setDocumentMediaScale(node: Element, scale: number): void {
 function needsDocumentMediaFallback(node: Element): boolean {
   return node.classList.contains("feuillets-doc-media-portrait")
     || node.classList.contains("feuillets-doc-media-landscape-context")
+    || node.classList.contains("feuillets-doc-media-side-left")
+    || node.classList.contains("feuillets-doc-media-side-right")
     || node.classList.contains("feuillets-document-media-role-pair");
 }
 
@@ -743,15 +763,21 @@ function* paginateDomSteps(nodes: Element[], geometry: PaginationGeometry): Gene
       if (isForcedPage(source, geometry) && page.nodes.length) nextPage(front);
       else if (front) page = createPage(true);
 
-      /* Garde le titre avec son premier média documentaire, avec au plus un
-         paragraphe introductif. Si le groupe dépasse une page entière, il
-         revient au flux normal plutôt que de créer une page vide. */
-      const mediaGroup = documentMediaGroupAfter(source, pending) ?? semanticHeadingGroupAfter(source, pending);
-      if (mediaGroup && page.nodes.length && !groupFits(page.content, mediaGroup)) {
-        const media = mediaGroup.find(isLandscapeContextDocumentMedia);
-        const scale = media ? largestFittingDocumentMediaScale((value) => groupFits(page.content, mediaGroup, value)) : null;
-        if (media && scale !== null && scale < 1) setDocumentMediaScale(media, scale);
-        else if (groupFitsOnEmptyPage(mediaGroup)) nextPage();
+      /* Garde le bloc avec le(s) suivant(s) si keep-with-next est posé, ou le
+         titre avec son premier média documentaire / rôle sémantique. Si le
+         groupe dépasse une page entière, il revient au flux normal afin de
+         toujours privilégier la conservation du contenu sans page blanche. */
+      const explicitKeepGroup = keepWithNextGroup(source, pending, geometry);
+      if (explicitKeepGroup && page.nodes.length && !groupFits(page.content, explicitKeepGroup)) {
+        if (groupFitsOnEmptyPage(explicitKeepGroup)) nextPage();
+      } else {
+        const mediaGroup = documentMediaGroupAfter(source, pending) ?? semanticHeadingGroupAfter(source, pending);
+        if (mediaGroup && page.nodes.length && !groupFits(page.content, mediaGroup)) {
+          const media = mediaGroup.find(isLandscapeContextDocumentMedia);
+          const scale = media ? largestFittingDocumentMediaScale((value) => groupFits(page.content, mediaGroup, value)) : null;
+          if (media && scale !== null && scale < 1) setDocumentMediaScale(media, scale);
+          else if (groupFitsOnEmptyPage(mediaGroup)) nextPage();
+        }
       }
 
       let sourceFits = appendIfFits(source);

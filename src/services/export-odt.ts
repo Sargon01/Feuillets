@@ -17,7 +17,7 @@ import type { ContentVariant } from "./content-variants.js";
 import type { BibliographyLayout } from "../api/citation-contract.js";
 import { CSL_BIBLIOGRAPHY_ANCHOR_ATTR } from "./csl-bibliography-anchor.js";
 import { readCslBibliographyLayout, cslBibliographyTabPositionPt } from "./csl-bibliography-layout.js";
-import { paragraphLayoutPropertiesOf } from "./document-layout.js";
+import { imageLayoutPropertiesOf, paragraphLayoutPropertiesOf } from "./document-layout.js";
 import { hasParagraphLayoutProperties, type ParagraphLayoutProperties } from "./layout-store.js";
 
 /** Premier nom de la liste `fontFamily` CSS du modèle (ex. "'Times New
@@ -89,6 +89,7 @@ type OdtOptions = {
   bodyFontSizePt?: number;
   bodyLineHeight?: number;
   pendingBreak?: boolean;
+  pendingKeepWithNext?: boolean;
   images?: ReadonlyMap<Element, OdtImage>;
   imageSources?: ReadonlyMap<string, OdtImage>;
   unavailableImages?: Map<string, string>;
@@ -99,7 +100,7 @@ type OdtOptions = {
 
 type OdtImage = { path: string; bytes: Uint8Array; mime: string; widthCm: number; heightCm: number };
 
-export interface OdtParagraphLayoutStyle { parent: string; properties: ParagraphLayoutProperties; pageBreak: boolean; }
+export interface OdtParagraphLayoutStyle { parent: string; properties: ParagraphLayoutProperties; pageBreak: boolean; keepWithNext?: boolean; }
 
 export function paragraphLayoutStyleXml(name: string, style: OdtParagraphLayoutStyle): string {
   const local = style.properties;
@@ -111,13 +112,14 @@ export function paragraphLayoutStyleXml(name: string, style: OdtParagraphLayoutS
     local.spacingBeforePt !== undefined ? `fo:margin-top="${local.spacingBeforePt}pt"` : first ? 'fo:margin-top="4cm"' : "",
     local.spacingAfterPt !== undefined ? `fo:margin-bottom="${local.spacingAfterPt}pt"` : "",
     style.pageBreak || first ? 'fo:break-before="page"' : "",
+    style.keepWithNext ? 'fo:keep-with-next="always"' : "",
   ].filter(Boolean).join(" ");
   return `<style:style style:name="${escapeXml(name)}" style:family="paragraph" style:parent-style-name="${escapeXml(style.parent)}"><style:paragraph-properties ${rules}/></style:style>`;
 }
 
-function registerParagraphStyle(opts: OdtOptions, parent: string, properties: ParagraphLayoutProperties, pageBreak: boolean): string {
-  if (!opts.paragraphStyles || (!hasParagraphLayoutProperties(properties) && !pageBreak)) return parent;
-  const style: OdtParagraphLayoutStyle = { parent, properties, pageBreak };
+function registerParagraphStyle(opts: OdtOptions, parent: string, properties: ParagraphLayoutProperties, pageBreak: boolean, keepWithNext = false): string {
+  if (!opts.paragraphStyles || (!hasParagraphLayoutProperties(properties) && !pageBreak && !keepWithNext)) return parent;
+  const style: OdtParagraphLayoutStyle = { parent, properties, pageBreak, ...(keepWithNext ? { keepWithNext: true } : {}) };
   const existing = [...opts.paragraphStyles].find(([, value]) => JSON.stringify(value) === JSON.stringify(style));
   const name = existing?.[0] ?? `FeuilletsParagraph${opts.paragraphStyles.size + 1}`;
   if (!existing) opts.paragraphStyles.set(name, style);
@@ -193,6 +195,7 @@ export function domToOdtContent(node: Node, opts: OdtOptions = {}): string {
   }
 
   const manualBreak = Boolean(opts.pendingBreak || element.classList?.contains("feuillets-page-break-before"));
+  const keepWithNext = Boolean(opts.pendingKeepWithNext || element.classList?.contains("feuillets-keep-with-next"));
   if (element.classList?.contains("feuillets-answer-line") || element.classList?.contains("feuillets-answer-space")) {
     return opts.inParagraph ? "" : renderOdtAnswerBlock(element, opts);
   }
@@ -264,15 +267,15 @@ export function domToOdtContent(node: Node, opts: OdtOptions = {}): string {
         inlineNodes.push(child);
       }
     }
-    const inlineXml = inlineNodes.map((n) => domToOdtContent(n, { ...opts, pendingBreak: false, inParagraph: true })).join("");
-    const itemStyle = registerParagraphStyle(opts, "P1", {}, manualBreak);
+    const inlineXml = inlineNodes.map((n) => domToOdtContent(n, { ...opts, pendingBreak: false, pendingKeepWithNext: false, inParagraph: true })).join("");
+    const itemStyle = registerParagraphStyle(opts, "P1", {}, manualBreak, keepWithNext);
     const answersXml = answerNodes.map((n) => renderOdtAnswerBlock(n, opts)).join("");
     return `<text:list-item><text:p text:style-name="${itemStyle}">${inlineXml}</text:p>${answersXml}</text:list-item>`;
   }
   if (tag === "ul" || tag === "ol") {
     let pending = manualBreak;
     const listChildren = Array.from(element.childNodes).map((n) => {
-      const rendered = domToOdtContent(n, { ...opts, pendingBreak: pending, inParagraph: false });
+      const rendered = domToOdtContent(n, { ...opts, pendingBreak: pending, pendingKeepWithNext: keepWithNext, inParagraph: false });
       if (rendered.trim()) pending = false;
       return rendered;
     }).join("");
@@ -280,15 +283,15 @@ export function domToOdtContent(node: Node, opts: OdtOptions = {}): string {
   }
   const isContainerBlock = !inParagraph && !["strong", "b", "em", "i", "code", "figcaption", "a", "hr", "span"].includes(tag);
   let childrenXml: string;
-  if (isContainerBlock && manualBreak) {
-    let pending = true;
+  if (isContainerBlock && (manualBreak || keepWithNext)) {
+    let pending = manualBreak;
     childrenXml = Array.from(element.childNodes).map((n) => {
-      const rendered = domToOdtContent(n, { ...opts, pendingBreak: pending, inParagraph });
+      const rendered = domToOdtContent(n, { ...opts, pendingBreak: pending, pendingKeepWithNext: keepWithNext, inParagraph });
       if (rendered.trim()) pending = false;
       return rendered;
     }).join("");
   } else {
-    childrenXml = Array.from(element.childNodes).map((n) => domToOdtContent(n, { ...opts, pendingBreak: false, inParagraph })).join("");
+    childrenXml = Array.from(element.childNodes).map((n) => domToOdtContent(n, { ...opts, pendingBreak: false, pendingKeepWithNext: false, inParagraph })).join("");
   }
 
   let styledChildren = childrenXml;
@@ -335,21 +338,24 @@ export function domToOdtContent(node: Node, opts: OdtOptions = {}): string {
   }
   if (/^h[1-6]$/.test(tag)) {
     const level = tag.slice(1);
-    const styleName = registerParagraphStyle(opts, `Heading_20_${level}`, {}, manualBreak);
+    const styleName = registerParagraphStyle(opts, `Heading_20_${level}`, {}, manualBreak, keepWithNext);
     return `<text:h text:style-name="${styleName}" text:outline-level="${level}">${styledChildren}</text:h>`;
   }
   if (tag === "p") {
-    const parent = opts.cellStyle || opts.frontStyle || (element.querySelector("img") ? "FeuilletsImage" : "Standard");
+    const hasImg = Boolean(element.querySelector("img"));
+    const imgProps = hasImg ? imageLayoutPropertiesOf(element) : {};
+    const imgParent = imgProps.alignment === "left" ? "FeuilletsImageLeft" : imgProps.alignment === "right" ? "FeuilletsImageRight" : "FeuilletsImage";
+    const parent = opts.cellStyle || opts.frontStyle || (hasImg ? imgParent : "Standard");
     const properties = paragraphLayoutPropertiesOf(element);
-    const styleName = registerParagraphStyle(opts, parent, properties, manualBreak);
+    const styleName = registerParagraphStyle(opts, parent, properties, manualBreak, keepWithNext);
     return `<text:p text:style-name="${styleName}">${styledChildren}</text:p>`;
   }
   if (tag === "blockquote") {
-    const styleName = registerParagraphStyle(opts, opts.frontStyle || "Quotations", {}, manualBreak);
+    const styleName = registerParagraphStyle(opts, opts.frontStyle || "Quotations", {}, manualBreak, keepWithNext);
     return `<text:p text:style-name="${styleName}">${styledChildren}</text:p>`;
   }
   if (tag === "hr") {
-    const styleName = registerParagraphStyle(opts, "Horizontal_20_Line", {}, manualBreak);
+    const styleName = registerParagraphStyle(opts, "Horizontal_20_Line", {}, manualBreak, keepWithNext);
     return `<text:p text:style-name="${styleName}">${escapeXml(opts.sceneDivider || "* * *")}</text:p>`;
   }
 
@@ -399,7 +405,15 @@ export async function exportOdt(app: App, settings: FeuilletsSettings, { markdow
   for (const [element, image] of images) {
     const mime = IMAGE_MIME_BY_EXTENSION[image.ext];
     if (!mime || mime === "image/webp") continue;
-    const width = image.width * 2.54 / 96, height = image.height * 2.54 / 96;
+    let widthPct: number | undefined;
+    let ancestor: Element | null = element.parentElement;
+    while (ancestor && widthPct === undefined) {
+      widthPct = imageLayoutPropertiesOf(ancestor).widthPct;
+      if (ancestor.tagName === "P" || ancestor.tagName === "FIGURE") break;
+      ancestor = ancestor.parentElement;
+    }
+    const width = widthPct !== undefined ? contentWidthCm * (widthPct / 100) : image.width * 2.54 / 96;
+    const height = widthPct !== undefined ? width * (image.height / Math.max(1, image.width)) : image.height * 2.54 / 96;
     const scale = Math.min(1, contentWidthCm / width, contentHeightCm / height);
     const resource: OdtImage = { path: `Pictures/image${odtImages.size + 1}.${image.ext}`, bytes: image.bytes, mime,
       widthCm: Number((width * scale).toFixed(4)), heightCm: Number((height * scale).toFixed(4)) };
@@ -514,6 +528,8 @@ export async function exportOdt(app: App, settings: FeuilletsSettings, { markdow
     <style:style style:name="FeuilletsTableCell" style:family="table-cell"><style:table-cell-properties fo:padding="0.08cm" fo:border="0.5pt solid #b0b0b0"/></style:style>
     ${["Cell", "Header"].flatMap((kind) => ["Left", "Center", "Right"].map((align) => `<style:style style:name="FeuilletsTable${kind}${align}" style:family="paragraph"><style:paragraph-properties fo:text-align="${align.toLowerCase()}" fo:text-indent="0cm" fo:margin-top="0cm" fo:margin-bottom="0cm"/>${kind === "Header" ? '<style:text-properties fo:font-weight="bold"/>' : ""}</style:style>`)).join("\n")}
     <style:style style:name="FeuilletsImage" style:family="paragraph"><style:paragraph-properties fo:text-align="center" fo:text-indent="0cm" fo:keep-with-next="always"/></style:style>
+    <style:style style:name="FeuilletsImageLeft" style:family="paragraph"><style:paragraph-properties fo:text-align="left" fo:text-indent="0cm" fo:keep-with-next="always"/></style:style>
+    <style:style style:name="FeuilletsImageRight" style:family="paragraph"><style:paragraph-properties fo:text-align="right" fo:text-indent="0cm" fo:keep-with-next="always"/></style:style>
     <style:style style:name="FeuilletsCaption" style:family="paragraph"><style:paragraph-properties fo:text-align="center" fo:text-indent="0cm"/><style:text-properties fo:font-style="italic"/></style:style>
     ${[...bibliographyStyles].map(([name, layout]) => cslBibliographyStyleXml(name, layout, body.fontSizePt)).join("\n")}
     ${[...answerStyles].map(([name, spec]) => answerParagraphStyleXml(name, spec)).join("\n")}
