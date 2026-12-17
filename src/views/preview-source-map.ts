@@ -27,6 +27,11 @@
 import { frenchTypography } from "../utils/core.js";
 import { parser } from "@lezer/markdown";
 import { joinCompiledSegments } from "../services/compile-segments.js";
+import { documentLayoutBlocks, isOrdinaryLayoutParagraph } from "../services/document-layout.js";
+import { createSourceAnchor, resolveSourceAnchor, type SourceAnchor } from "../services/source-anchor.js";
+import type { DocumentLayoutTarget } from "../services/document-layout-actions.js";
+import type { LayoutDirectiveContext } from "../utils/editor-layout-directives.js";
+import { lineColToOffset } from "../utils/scrivenings-editor-adapter.js";
 
 export type SourceSegment = {
   path: string | null;
@@ -370,4 +375,142 @@ export function renderedOffsetToSourceOffset(source: string, rendered: string, o
   const text = substitutedText(source, replacements);
   const transformed = text === rendered ? offset : verifiedTextOffsets(text, rendered)?.rendered[offset];
   return transformed === null || transformed === undefined ? null : substitutedOffset(transformed, replacements, true);
+}
+
+export interface PreviewLayoutBlockTarget {
+  path: string;
+  blockEl: Element;
+  startLine: number;
+  startCol: number;
+  isParagraph: boolean;
+  isImage: boolean;
+  questionIndex: number | null;
+  target: DocumentLayoutTarget;
+  context: LayoutDirectiveContext;
+}
+
+/** Finds the source-mapped block element for a Preview DOM event target,
+ * including padding clicks inside `.feuillets-doc-media-figure`. */
+export function previewLayoutBlockElement(targetEl: Element | null): Element | null {
+  if (!targetEl || typeof targetEl.closest !== "function") return null;
+  const direct = targetEl.closest(`[${SOURCE_START_LINE_ATTR}]`);
+  if (direct) return direct;
+  const figure = targetEl.closest(".feuillets-doc-media-figure");
+  if (!figure) return null;
+  const candidates = figure.querySelectorAll(`[${SOURCE_START_LINE_ATTR}]`);
+  return candidates.length === 1 ? candidates[0] : null;
+}
+
+/** Strict fail-closed resolution of a clicked Preview block back to its exact
+ * Markdown source block and optional numbered question item. Returns null if
+ * any attribute is missing, if the block belongs to a front page, if the live
+ * or disk content no longer matches the rendered source text verbatim at the
+ * exact line/column offsets, or if the anchor cannot round-trip unambiguously. */
+export function resolvePreviewLayoutTarget(
+  targetEl: Element | null,
+  currentContent: string,
+  diskContent?: string,
+): PreviewLayoutBlockTarget | null {
+  const blockEl = previewLayoutBlockElement(targetEl);
+  if (!blockEl) return null;
+  if (typeof blockEl.closest === "function" && blockEl.closest(".feuillets-frontpage")) return null;
+
+  const path = blockEl.getAttribute(SOURCE_BLOCK_PATH_ATTR);
+  const startLine = Number(blockEl.getAttribute(SOURCE_START_LINE_ATTR));
+  const startCol = Number(blockEl.getAttribute(SOURCE_START_COL_ATTR));
+  const endLine = Number(blockEl.getAttribute(SOURCE_END_LINE_ATTR));
+  const endCol = Number(blockEl.getAttribute(SOURCE_END_COL_ATTR));
+  const expectedText = blockEl.getAttribute(SOURCE_TEXT_ATTR);
+
+  if (
+    !path || expectedText === null || expectedText.length === 0
+    || !Number.isInteger(startLine) || startLine < 0
+    || !Number.isInteger(startCol) || startCol < 0
+    || !Number.isInteger(endLine) || endLine < startLine
+    || !Number.isInteger(endCol) || endCol < 0
+  ) {
+    return null;
+  }
+
+  const startOffset = lineColToOffset(currentContent, { line: startLine, ch: startCol });
+  const endOffset = lineColToOffset(currentContent, { line: endLine, ch: endCol });
+  if (endOffset <= startOffset || currentContent.slice(startOffset, endOffset) !== expectedText) return null;
+
+  if (diskContent !== undefined && diskContent !== currentContent) {
+    const diskStart = lineColToOffset(diskContent, { line: startLine, ch: startCol });
+    const diskEnd = lineColToOffset(diskContent, { line: endLine, ch: endCol });
+    if (diskStart !== startOffset || diskEnd !== endOffset || diskContent.slice(diskStart, diskEnd) !== expectedText) {
+      return null;
+    }
+  }
+
+  const block = documentLayoutBlocks(currentContent).find(
+    (candidate) => candidate.startOffset === startOffset && candidate.endOffset === endOffset,
+  );
+  if (!block) return null;
+
+  const blockAnchor = createSourceAnchor(currentContent, block.startOffset, block.endOffset);
+  if (!blockAnchor) return null;
+  const verifiedBlock = resolveSourceAnchor(blockAnchor, currentContent);
+  if (!verifiedBlock || verifiedBlock.start !== block.startOffset || verifiedBlock.end !== block.endOffset) return null;
+
+  let questionIndex: number | null = null;
+  let questionAnchor: SourceAnchor | undefined;
+  let questionRange: { start: number; end: number; startOffset: number; endOffset: number } | null = null;
+  if (block.role === "questions" && targetEl && typeof targetEl.closest === "function") {
+    const questionEl = targetEl.closest(`[${SOURCE_QUESTION_INDEX_ATTR}]`);
+    if (questionEl && (questionEl === blockEl || (typeof blockEl.contains === "function" && blockEl.contains(questionEl)))) {
+      const idx = Number.parseInt(questionEl.getAttribute(SOURCE_QUESTION_INDEX_ATTR) || "", 10);
+      if (Number.isInteger(idx) && idx >= 0) {
+        const lines = currentContent.split("\n");
+        const questionLines: number[] = [];
+        for (let line = block.startLine; line <= block.endLine; line++) {
+          if (/^\s*>\s*\d+[.)]\s+/u.test(lines[line] ?? "")) questionLines.push(line);
+        }
+        if (idx >= questionLines.length) return null;
+        const qLine = questionLines[idx];
+        let qStart = 0;
+        for (let i = 0; i < qLine; i++) qStart += lines[i].length + 1;
+        const qEnd = qStart + lines[qLine].length;
+        const anchor = createSourceAnchor(currentContent, qStart, qEnd);
+        const verifiedQ = anchor ? resolveSourceAnchor(anchor, currentContent) : null;
+        if (!anchor || !verifiedQ || verifiedQ.start !== qStart || verifiedQ.end !== qEnd) return null;
+        questionIndex = idx;
+        questionAnchor = anchor;
+        questionRange = { start: qLine, end: qLine, startOffset: qStart, endOffset: qEnd };
+      }
+    }
+  }
+
+  const isParagraph = isOrdinaryLayoutParagraph(currentContent, block);
+  const isImage = block.kind === "image";
+
+  return {
+    path,
+    blockEl,
+    startLine,
+    startCol,
+    isParagraph,
+    isImage,
+    questionIndex,
+    target: {
+      paginationAnchor: blockAnchor,
+      paragraphAnchor: isParagraph ? blockAnchor : undefined,
+      imageAnchor: isImage ? blockAnchor : undefined,
+      questionAnchor,
+    },
+    context: {
+      block: {
+        kind: block.kind,
+        role: block.role ?? null,
+        start: block.startLine,
+        end: block.endLine,
+        startOffset: block.startOffset,
+        endOffset: block.endOffset,
+        anchor: blockAnchor,
+      },
+      question: questionRange ? { anchor: questionRange } : null,
+      pagination: true,
+    },
+  };
 }

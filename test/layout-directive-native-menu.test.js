@@ -169,9 +169,20 @@ test("native layout: incompatible blocks keep typography unavailable and existin
   for (const source of ["# Heading", "- List item", "```js\nconst value = 1;\n```", "![[image.png]]"]) {
     const h = harness(source, 0);
     const entries = layoutEntries(await h.open());
-    assert.equal(entries.length, 1);
-    assert.equal(entries[0].title, t("modal.layoutDirective.pageBreakBefore"));
-    await click(entries[0]);
+    const titles = entries.filter((item) => item.title).map((item) => item.title);
+    assert.ok(!titles.includes(t("editorMenu.layout.indent")));
+    assert.ok(!titles.includes(t("editorMenu.layout.spacing")));
+    const pageBreak = entries.find((item) => item.title === t("modal.layoutDirective.pageBreakBefore"));
+    const keepWithNext = entries.find((item) => item.title === t("editorMenu.layout.keepWithNext"));
+    const reset = entries.find((item) => item.title === t("editorMenu.layout.reset"));
+    assert.ok(pageBreak);
+    assert.ok(keepWithNext);
+    assert.equal(reset.enabled, false, "reset is disabled until an override is active");
+    if (source.includes("image.png")) {
+      assert.ok(titles.includes(t("editorMenu.layout.imageWidth")));
+      assert.ok(titles.includes(t("editorMenu.layout.imagePlacement")));
+    }
+    await click(pageBreak);
     assert.equal((await loadLayoutStore(h.plugin.app, h.plugin.settings)).overrides[0].kind, "page-break-before");
     assert.deepEqual(Buffer.from(await h.plugin.app.vault.read(h.file)), Buffer.from(source));
   }

@@ -761,8 +761,20 @@ async function inlineImages(
       if (caption && !img.closest("figure")?.querySelector("figcaption")) {
         // Créés via createEl() : img appartient à container (voir
         // renderManuscriptHtml ci-dessus), détaché du document Obsidian.
+        // En HTML5, un <figure> imbriqué dans <p> force la fermeture de <p> à
+        // la sérialisation/relecture, séparant les attributs de source et de
+        // disposition de l'image. Quand le <p> ne contient que cette image, on
+        // promeut donc directement <figure> à sa place en transférant ses attributs.
         const figure = createEl("figure");
-        img.replaceWith(figure);
+        const soloHost = soloImageParagraphOf(img);
+        if (soloHost) {
+          for (const attr of Array.from(soloHost.attributes ?? [])) {
+            figure.setAttribute(attr.name, attr.value);
+          }
+          soloHost.replaceWith(figure);
+        } else {
+          img.replaceWith(figure);
+        }
         figure.appendChild(img);
         const figcaption = createEl("figcaption");
         figcaption.textContent = caption;
@@ -776,6 +788,17 @@ async function inlineImages(
     }
   }
   return { images, missingResources: Array.from(missingResources), captions };
+}
+
+function soloImageParagraphOf(img: HTMLImageElement): HTMLElement | null {
+  let host = img.parentElement;
+  while (host && host.tagName !== "P") {
+    if (host.classList?.contains("internal-embed") || host.tagName === "SPAN") host = host.parentElement;
+    else return null;
+  }
+  if (!host || host.tagName !== "P") return null;
+  if (host.querySelectorAll("img").length !== 1) return null;
+  return (host.textContent || "").trim() === "" ? host : null;
 }
 
 function positiveNumber(value: string | null): number | null {

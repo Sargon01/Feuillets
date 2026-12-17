@@ -169,8 +169,20 @@ test("layout menu: typography is omitted for headings, images, lists, code and q
     const menu = new Menu();
     handlers["editor-menu"][0](menu, fakeEditor(source, source.includes("questions") ? 1 : 0), markdownView(file));
     const entries = menu.items[0].submenu.items;
-    assert.equal(entries[0].title, t("modal.layoutDirective.pageBreakBefore"));
-    assert.equal(entries.length, source.includes("questions") ? 2 : 1);
+    const titles = entries.filter((item) => !item.separator).map((item) => item.title);
+    assert.ok(!titles.includes(t("editorMenu.layout.indent")), `paragraph indent must be omitted for ${source}`);
+    assert.ok(!titles.includes(t("editorMenu.layout.spacing")), `paragraph spacing must be omitted for ${source}`);
+    assert.ok(titles.includes(t("modal.layoutDirective.pageBreakBefore")));
+    assert.ok(titles.includes(t("editorMenu.layout.keepWithNext")));
+    assert.ok(titles.includes(t("editorMenu.layout.reset")));
+    if (source.includes("image.png")) {
+      assert.ok(titles.includes(t("editorMenu.layout.imageWidth")));
+      assert.ok(titles.includes(t("editorMenu.layout.imagePlacement")));
+    } else {
+      assert.ok(!titles.includes(t("editorMenu.layout.imageWidth")));
+      assert.ok(!titles.includes(t("editorMenu.layout.imagePlacement")));
+    }
+    assert.equal(titles.includes(t("editorMenu.layout.answerArea")), source.includes("questions"));
   }
 });
 

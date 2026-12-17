@@ -1,16 +1,69 @@
-import { Platform, type Menu, type MenuItem } from "obsidian";
+import { Notice, Platform, type App, type Menu, type MenuItem } from "obsidian";
 import { t } from "../i18n/index.js";
-import type { ParagraphLayoutProperties } from "../services/layout-store.js";
+import { IMAGE_WIDTH_PCT_MAX, IMAGE_WIDTH_PCT_MIN, type ImageLayoutPlacement, type ImageLayoutProperties, type ParagraphLayoutProperties } from "../services/layout-store.js";
+import { promptText } from "./basic-modals.js";
 
-type SubmenuItem = MenuItem & { setSubmenu?: () => Menu };
-export interface LayoutMenuState { pagination: boolean; paragraph?: ParagraphLayoutProperties; }
+type SubmenuItem = MenuItem & { setSubmenu?: () => Menu; setIsLabel?: (isLabel: boolean) => MenuItem };
+export const IMAGE_WIDTH_PRESETS = [25, 33, 50, 66, 75, 100] as const;
+
+export interface LayoutMenuState {
+  pagination: boolean;
+  keepWithNext?: boolean;
+  paragraph?: ParagraphLayoutProperties;
+  image?: ImageLayoutProperties;
+  question?: { mode: "default" | "lines" | "space"; lines?: number; amount?: number; unit?: "lh" | "mm" } | null;
+}
+
+export interface LayoutDirectiveMenuActions {
+  pageBreak: () => Promise<void>;
+  keepWithNext?: () => Promise<void>;
+  answer: () => void;
+  property?: (patch: ParagraphLayoutProperties) => Promise<void>;
+  image?: (patch: ImageLayoutProperties) => Promise<void>;
+  customImageWidth?: (current?: number) => Promise<void> | void;
+  reset?: () => Promise<void>;
+}
+
+export interface LayoutDirectiveMenuOptions {
+  paragraph?: boolean;
+  image?: boolean;
+  wrapped?: boolean;
+  headerTitle?: string;
+  initialState?: LayoutMenuState;
+}
+
 interface LayoutMenuAction {
   title: string;
   checked?: (state: LayoutMenuState) => boolean;
+  disabled?: (state: LayoutMenuState) => boolean;
+  warning?: boolean;
   run: () => Promise<void> | void;
 }
 interface LayoutMenuGroup { title: string; icon?: string; children: LayoutMenuEntry[]; }
-type LayoutMenuEntry = LayoutMenuAction | LayoutMenuGroup;
+interface LayoutMenuSeparator { separator: true; }
+type LayoutMenuEntry = LayoutMenuAction | LayoutMenuGroup | LayoutMenuSeparator;
+interface LayoutMenuCheck {
+  item: MenuItem;
+  checked?: (state: LayoutMenuState) => boolean;
+  disabled?: (state: LayoutMenuState) => boolean;
+}
+
+export function hasActiveLayoutOverride(state: LayoutMenuState): boolean {
+  if (state.pagination || state.keepWithNext) return true;
+  if (state.question && state.question.mode !== "default") return true;
+  if (state.paragraph && (
+    state.paragraph.alignment !== undefined
+    || state.paragraph.firstLineIndentPt !== undefined
+    || state.paragraph.spacingBeforePt !== undefined
+    || state.paragraph.spacingAfterPt !== undefined
+  )) return true;
+  if (state.image && (
+    state.image.widthPct !== undefined
+    || state.image.alignment !== undefined
+    || state.image.placement !== undefined
+  )) return true;
+  return false;
+}
 
 /** Electron copies item states when Obsidian shows a native menu. Prepare
  * this menu instance before that copy, retaining the host's native display,
@@ -28,24 +81,31 @@ export function waitForLayoutMenuState(menu: Menu, ready: Promise<void>): void {
 
 function flatActions(entries: LayoutMenuEntry[], prefix: string): LayoutMenuAction[] {
   return entries.flatMap((entry) => {
+    if ("separator" in entry) return [];
     const title = `${prefix} : ${entry.title}`;
     return "children" in entry ? flatActions(entry.children, title) : [{ ...entry, title }];
   });
 }
 
-function configureAction(item: MenuItem, entry: LayoutMenuAction, checks: Array<{ item: MenuItem; checked: (state: LayoutMenuState) => boolean }>): void {
+function configureAction(item: MenuItem, entry: LayoutMenuAction, checks: LayoutMenuCheck[]): void {
   item.setTitle(entry.title).setDisabled(true).onClick(entry.run);
-  checks.push({ item, checked: entry.checked ?? (() => false) });
+  if (entry.warning && typeof item.setWarning === "function") item.setWarning(true);
+  checks.push({ item, checked: entry.checked, disabled: entry.disabled });
 }
 
 /** Use the same optional native submenu API as the footnote menu. Older
  * Obsidian versions receive fully labelled, immediately usable actions. */
-function addEntries(menu: Menu, entries: LayoutMenuEntry[], checks: Array<{ item: MenuItem; checked: (state: LayoutMenuState) => boolean }>, prefix = ""): void {
+function addEntries(menu: Menu, entries: LayoutMenuEntry[], checks: LayoutMenuCheck[], prefix = ""): void {
   for (const entry of entries) {
+    if ("separator" in entry) {
+      menu.addSeparator();
+      continue;
+    }
     const title = prefix ? `${prefix} : ${entry.title}` : entry.title;
     if ("children" in entry) {
       let supported = false;
       const fallback = flatActions(entry.children, title);
+      if (!fallback.length) continue;
       menu.addItem((item) => {
         if (entry.icon) item.setIcon(entry.icon);
         const submenuItem = item as SubmenuItem;
@@ -66,28 +126,178 @@ function addEntries(menu: Menu, entries: LayoutMenuEntry[], checks: Array<{ item
   }
 }
 
-export function buildLayoutDirectiveMenu(menu: Menu, answer: boolean, actions: { pageBreak: () => Promise<void>; answer: () => void; property?: (patch: ParagraphLayoutProperties) => Promise<void> }, paragraph = false): (state: LayoutMenuState) => void {
+function answerAreaTitle(question: LayoutMenuState["question"]): string {
+  if (!question || question.mode === "default") return t("editorMenu.layout.answerArea");
+  if (question.mode === "lines") {
+    if (question.lines === 0) return t("editorMenu.layout.answerAreaNone");
+    if (question.lines !== undefined) return t("editorMenu.layout.answerAreaLines", { count: String(question.lines) });
+  }
+  if (question.mode === "space" && question.amount && question.unit) {
+    return t("editorMenu.layout.answerAreaSpace", { amount: String(question.amount), unit: question.unit });
+  }
+  return t("editorMenu.layout.answerArea");
+}
+
+function isSidePlacement(placement: ImageLayoutPlacement | undefined): boolean {
+  return placement === "side-left" || placement === "side-right";
+}
+
+export function buildLayoutDirectiveMenu(
+  menu: Menu,
+  answer: boolean,
+  actions: LayoutDirectiveMenuActions,
+  paragraphOrOptions: boolean | LayoutDirectiveMenuOptions = false,
+): (state: LayoutMenuState) => void {
+  const options: LayoutDirectiveMenuOptions = typeof paragraphOrOptions === "boolean"
+    ? { paragraph: paragraphOrOptions }
+    : paragraphOrOptions;
+  const paragraph = Boolean(options.paragraph);
+  const image = Boolean(options.image && actions.image);
+  const wrapped = options.wrapped ?? true;
+  const initial = options.initialState;
   const entries: LayoutMenuEntry[] = [];
-  if (paragraph) entries.push({ title: t("editorMenu.layout.alignment"), children: ([undefined, "left", "center", "right", "justify"] as const).map((alignment) => ({
-    title: t(alignment ? `editorMenu.layout.${alignment}` : "editorMenu.layout.default"),
-    checked: (state: LayoutMenuState) => state.paragraph?.alignment === alignment,
-    run: () => actions.property?.({ alignment }),
-  })) });
-  const amounts = (key: "firstLineIndentPt" | "spacingBeforePt" | "spacingAfterPt", values: readonly (number | undefined)[]): LayoutMenuEntry[] => values.map((value) => ({
-    title: value === undefined ? t("editorMenu.layout.default") : value === 0 ? t("editorMenu.layout.none") : t(key === "firstLineIndentPt" ? "editorMenu.layout.indentPt" : "editorMenu.layout.points", { value: String(value) }),
-    checked: (state) => state.paragraph?.[key] === value,
-    run: () => actions.property?.({ [key]: value }),
-  }));
-  if (paragraph) entries.push(
-    { title: t("editorMenu.layout.indent"), children: amounts("firstLineIndentPt", [undefined, 0, 12, 18]) },
-    { title: t("editorMenu.layout.spacing"), children: [
-      { title: t("editorMenu.layout.before"), children: amounts("spacingBeforePt", [undefined, 0, 6, 12]) },
-      { title: t("editorMenu.layout.after"), children: amounts("spacingAfterPt", [undefined, 0, 6, 12]) },
-    ] },
-  );
+
+  if (paragraph) {
+    entries.push({ title: t("editorMenu.layout.alignment"), children: ([undefined, "left", "center", "right", "justify"] as const).map((alignment) => ({
+      title: t(alignment ? `editorMenu.layout.${alignment}` : "editorMenu.layout.default"),
+      checked: (state: LayoutMenuState) => state.paragraph?.alignment === alignment,
+      run: () => actions.property?.({ alignment }),
+    })) });
+    const amounts = (key: "firstLineIndentPt" | "spacingBeforePt" | "spacingAfterPt", values: readonly (number | undefined)[]): LayoutMenuEntry[] => values.map((value) => ({
+      title: value === undefined ? t("editorMenu.layout.default") : value === 0 ? t("editorMenu.layout.none") : t(key === "firstLineIndentPt" ? "editorMenu.layout.indentPt" : "editorMenu.layout.points", { value: String(value) }),
+      checked: (state) => state.paragraph?.[key] === value,
+      run: () => actions.property?.({ [key]: value }),
+    }));
+    entries.push(
+      { title: t("editorMenu.layout.indent"), children: amounts("firstLineIndentPt", [undefined, 0, 12, 18]) },
+      { title: t("editorMenu.layout.spacing"), children: [
+        { title: t("editorMenu.layout.before"), children: amounts("spacingBeforePt", [undefined, 0, 6, 12]) },
+        { title: t("editorMenu.layout.after"), children: amounts("spacingAfterPt", [undefined, 0, 6, 12]) },
+      ] },
+    );
+  }
+
+  if (image) {
+    const isCustomWidth = (widthPct: number | undefined): boolean => widthPct !== undefined
+      && !(IMAGE_WIDTH_PRESETS as readonly number[]).includes(widthPct);
+    const widthChildren: LayoutMenuEntry[] = [
+      {
+        title: t("editorMenu.layout.imageWidthAuto"),
+        checked: (state) => state.image?.widthPct === undefined,
+        run: () => actions.image?.({ widthPct: undefined }),
+      },
+      ...IMAGE_WIDTH_PRESETS.map((widthPct): LayoutMenuAction => ({
+        title: `${widthPct} %`,
+        checked: (state) => state.image?.widthPct === widthPct,
+        run: () => actions.image?.({ widthPct }),
+      })),
+    ];
+    if (actions.customImageWidth) {
+      const activeCustom = initial?.image?.widthPct;
+      widthChildren.push({
+        title: isCustomWidth(activeCustom)
+          ? t("editorMenu.layout.imageWidthCustomValue", { value: String(activeCustom) })
+          : t("editorMenu.layout.imageWidthCustom"),
+        checked: (state) => isCustomWidth(state.image?.widthPct),
+        run: () => actions.customImageWidth?.(activeCustom),
+      });
+    }
+    entries.push({ title: t("editorMenu.layout.imageWidth"), children: widthChildren });
+
+    if (!isSidePlacement(initial?.image?.placement)) {
+      entries.push({
+        title: t("editorMenu.layout.alignment"),
+        children: ([undefined, "left", "center", "right"] as const).map((alignment): LayoutMenuAction => ({
+          title: alignment ? t(`editorMenu.layout.${alignment}`) : t("editorMenu.layout.imageWidthAuto"),
+          checked: (state) => state.image?.alignment === alignment,
+          disabled: (state) => isSidePlacement(state.image?.placement),
+          run: () => actions.image?.({ alignment }),
+        })),
+      });
+    }
+
+    const placements: ReadonlyArray<{ value: ImageLayoutPlacement | undefined; key: string }> = [
+      { value: undefined, key: "editorMenu.layout.imagePlacementAuto" },
+      { value: "stacked", key: "editorMenu.layout.imagePlacementStacked" },
+      { value: "side-left", key: "editorMenu.layout.imagePlacementSideLeft" },
+      { value: "side-right", key: "editorMenu.layout.imagePlacementSideRight" },
+    ];
+    entries.push({
+      title: t("editorMenu.layout.imagePlacement"),
+      children: placements.map(({ value, key }): LayoutMenuAction => ({
+        title: t(key),
+        checked: (state) => state.image?.placement === value,
+        run: () => actions.image?.({ placement: value }),
+      })),
+    });
+  }
+
+  if (answer && !wrapped) {
+    entries.push({
+      title: answerAreaTitle(initial?.question),
+      checked: (state) => Boolean(state.question && state.question.mode !== "default"),
+      run: actions.answer,
+    });
+  }
+
+  if (!wrapped && entries.length > 0) entries.push({ separator: true });
   entries.push({ title: t("modal.layoutDirective.pageBreakBefore"), checked: (state) => state.pagination, run: actions.pageBreak });
-  if (answer) entries.push({ title: t("editorMenu.layout.answerArea"), run: actions.answer });
-  const checks: Array<{ item: MenuItem; checked: (state: LayoutMenuState) => boolean }> = [];
-  addEntries(menu, [{ title: t("editorMenu.layoutDirective"), icon: "layout-panel-left", children: entries }], checks);
-  return (state) => checks.forEach(({ item, checked }) => item.setChecked(checked(state)).setDisabled(false));
+  if (answer && wrapped) {
+    entries.push({
+      title: answerAreaTitle(initial?.question),
+      checked: (state) => Boolean(state.question && state.question.mode !== "default"),
+      run: actions.answer,
+    });
+  }
+  if (actions.keepWithNext) {
+    entries.push({
+      title: t("editorMenu.layout.keepWithNext"),
+      checked: (state) => Boolean(state.keepWithNext),
+      run: actions.keepWithNext,
+    });
+  }
+  if (actions.reset && (!initial || hasActiveLayoutOverride(initial))) {
+    entries.push({ separator: true });
+    entries.push({
+      title: t("editorMenu.layout.reset"),
+      warning: true,
+      disabled: (state) => !hasActiveLayoutOverride(state),
+      run: actions.reset,
+    });
+  }
+
+  const checks: LayoutMenuCheck[] = [];
+  if (wrapped) {
+    addEntries(menu, [{ title: t("editorMenu.layoutDirective"), icon: "layout-panel-left", children: entries }], checks);
+  } else {
+    if (options.headerTitle) {
+      menu.addItem((item) => {
+        item.setTitle(options.headerTitle!);
+        const labelItem = item as SubmenuItem;
+        if (typeof labelItem.setIsLabel === "function") labelItem.setIsLabel(true);
+      });
+    }
+    addEntries(menu, entries, checks);
+  }
+
+  const update = (state: LayoutMenuState): void => {
+    checks.forEach(({ item, checked, disabled }) => {
+      if (checked) item.setChecked(checked(state));
+      item.setDisabled(disabled ? disabled(state) : false);
+    });
+  };
+  if (initial) update(initial);
+  return update;
+}
+
+export async function promptCustomImageWidthPct(app: App, current?: number): Promise<number | null> {
+  const raw = await promptText(app, t("editorMenu.layout.imageWidthCustomPrompt"), current !== undefined ? String(current) : "");
+  if (raw === null) return null;
+  const cleaned = raw.trim().replace(/\s*%$/u, "");
+  const parsed = Number(cleaned);
+  if (!Number.isInteger(parsed) || parsed < IMAGE_WIDTH_PCT_MIN || parsed > IMAGE_WIDTH_PCT_MAX) {
+    new Notice(t("editorMenu.layout.imageWidthInvalid"));
+    return null;
+  }
+  return parsed;
 }

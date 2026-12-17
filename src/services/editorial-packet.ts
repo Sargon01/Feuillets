@@ -1,4 +1,4 @@
-import { TFile, TFolder, type App } from "obsidian";
+import { Notice, TFile, TFolder, type App } from "obsidian";
 import { stripFrontmatter } from "./frontmatter.js";
 import { editionRootPaths, getProjectFolder } from "./folder-structure.js";
 import { EDITORIAL_EXPORTS_FOLDER, isEditorialSourceFolder } from "./editorial-document.js";
@@ -213,6 +213,8 @@ export function preparePacketOutputs(
     ...(entries[0].kind === "attachment" ? { existingDocx: true as const } : {}),
     ...(format === "pdf" ? { preparePdf: async () => {
       const parts: PrintablePacketPart[] = [];
+      const oversizedPages: number[] = [];
+      let pageOffset = 0;
       for (const entry of entries) {
         const courrier = entry.kind === "letter" ? letter : letters.get(entry.path);
         if (entry.kind === "letter" || courrier) {
@@ -221,8 +223,21 @@ export function preparePacketOutputs(
           continue;
         }
         const part = await preparePdfPrintDocument(app, scopedSettings, { ...await getContext(entry), packetHeader });
+        if (part.oversizedPages?.length) {
+          oversizedPages.push(...part.oversizedPages.map((page) => page + pageOffset));
+        }
+        pageOffset += part.totalPages;
         parts.push({ html: part.pagesHtml, css: part.css, lang: scopedSettings.epubLanguage || "fr",
           size: part.geometry.size, orientation: part.geometry.orientation });
+      }
+      if (oversizedPages.length > 0) {
+        new Notice(
+          t("export.pdf.oversizedWarning", {
+            count: String(oversizedPages.length),
+            pages: oversizedPages.join(", "),
+          }),
+          10000,
+        );
       }
       return assemblePacketPrint(plan.name, parts, packetHeader);
     } } : { prepareDocx: async () => {

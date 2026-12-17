@@ -239,8 +239,17 @@ import { addWorkNote, deleteWorkNote, updateWorkNote, remapWorkNotesAfterRename 
 import { remapLayoutAfterRename, removeLayoutAfterDelete, LayoutFileCorruptedError } from "./services/layout-store.js";
 import { createSourceAnchor } from "./services/source-anchor.js";
 import { addCitationOccurrence, remapCitationRegistryAfterRename } from "./services/citation-registry.js";
-import { applyDocumentLayoutChanges, applyParagraphLayoutChange, documentLayoutValuesForTarget, toggleDocumentLayoutPageBreak, type DocumentLayoutTarget } from "./services/document-layout-actions.js";
-import { buildLayoutDirectiveMenu, waitForLayoutMenuState } from "./ui/layout-directive-menu.js";
+import {
+  applyDocumentLayoutChanges,
+  applyImageLayoutChange,
+  applyParagraphLayoutChange,
+  documentLayoutValuesForTarget,
+  resetBlockLayoutOverrides,
+  toggleDocumentLayoutKeepWithNext,
+  toggleDocumentLayoutPageBreak,
+  type DocumentLayoutTarget,
+} from "./services/document-layout-actions.js";
+import { buildLayoutDirectiveMenu, promptCustomImageWidthPct, waitForLayoutMenuState } from "./ui/layout-directive-menu.js";
 import { isOrdinaryLayoutParagraph } from "./services/document-layout.js";
 import { remapCrossReferencesAfterRename } from "./services/cross-reference-store.js";
 import { CrossReferenceEditorController } from "./services/cross-reference-editor-controller.js";
@@ -2681,23 +2690,41 @@ class FeuilletsPlugin extends Plugin {
         const file = view.file;
         const root = this.getProjectFolder();
         if (!root) return;
-        const paragraph = isOrdinaryLayoutParagraph(editor.getValue(), context.block);
-        const target: DocumentLayoutTarget = { paginationAnchor: context.block.anchor, paragraphAnchor: paragraph ? context.block.anchor : undefined };
+        const text = editor.getValue();
+        const paragraph = isOrdinaryLayoutParagraph(text, context.block);
+        const image = context.block.kind === "image";
+        const questionAnchor = context.question
+          ? createSourceAnchor(text, context.question.anchor.startOffset, context.question.anchor.endOffset) || undefined
+          : undefined;
+        const target: DocumentLayoutTarget = {
+          paginationAnchor: context.block.anchor,
+          paragraphAnchor: paragraph ? context.block.anchor : undefined,
+          imageAnchor: image ? context.block.anchor : undefined,
+          questionAnchor,
+        };
         const apply = (mutation: () => Promise<boolean>): Promise<void> => {
           this.layoutDirectiveUpdate = (this.layoutDirectiveUpdate ?? Promise.resolve()).then(async () => {
             if (this.getProjectFolder()?.path !== root.path || !(await mutation())) return;
             await this.refreshDocumentLayoutPageBreaks(file);
-            this.app.workspace.getLeavesOfType(VIEW_PREVIEW).forEach((leaf) => { if (leaf.view instanceof PreviewView) void leaf.view.refreshPreview(); });
+            this.app.workspace.getLeavesOfType(VIEW_PREVIEW).forEach((leaf) => { if (leaf.view instanceof PreviewView) void leaf.view.refreshPreview(true); });
             update(await documentLayoutValuesForTarget(this.app, this.settings, root.path, file, editor.getValue(), target));
           }).catch((error: unknown) => { new Notice(error instanceof Error ? error.message : String(error)); });
           return this.layoutDirectiveUpdate;
         };
         const update = buildLayoutDirectiveMenu(menu, !!context.question, {
           pageBreak: () => apply(() => toggleDocumentLayoutPageBreak(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor)),
+          keepWithNext: () => apply(() => toggleDocumentLayoutKeepWithNext(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor)),
           property: (patch) => apply(() => applyParagraphLayoutChange(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor, patch)),
+          image: (patch) => apply(() => applyImageLayoutChange(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor, patch)),
+          customImageWidth: (currentWidth) => {
+            void promptCustomImageWidthPct(this.app, currentWidth).then((widthPct) => {
+              if (widthPct !== null) void apply(() => applyImageLayoutChange(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor, { widthPct }));
+            });
+          },
           answer: () => { void this.openLayoutDirectiveModal(editor, file, context); },
-        }, paragraph);
-        const ready = documentLayoutValuesForTarget(this.app, this.settings, root.path, file, editor.getValue(), target).then(update).catch((error: unknown) => {
+          reset: () => apply(() => resetBlockLayoutOverrides(this.app, this.settings, root.path, file, editor.getValue(), target)),
+        }, { paragraph, image });
+        const ready = documentLayoutValuesForTarget(this.app, this.settings, root.path, file, text, target).then(update).catch((error: unknown) => {
           new Notice(error instanceof Error ? error.message : String(error));
         });
         waitForLayoutMenuState(menu, ready);

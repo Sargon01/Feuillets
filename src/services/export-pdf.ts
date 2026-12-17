@@ -733,9 +733,9 @@ export async function preparePdfPrintDocument(app: App, settings: FeuilletsSetti
 
   const cover = fullPageCover?.enabled ? await resolveCoverImage(app, fullPageCover) : undefined;
   if (fullPageCover?.enabled && !cover) new Notice(t("frontMatter.cover.unavailable", { path: fullPageCover.path }));
-  const { pagesHtml, totalPages } = paginateManuscript(containerEl, footnotes, settings, tpl, title, author, { packetHeader, cover });
+  const { pagesHtml, totalPages, oversizedPages } = paginateManuscript(containerEl, footnotes, settings, tpl, title, author, { packetHeader, cover });
   const css = templateToCss(tpl) + FRONT_PAGE_CSS + DOCUMENT_LAYOUT_EXPORT_CSS + "\n" + titleRoleCss(tpl) + "\n" + CITATION_RENDER_CSS;
-  return { pagesHtml, totalPages, css, geometry: physicalPageGeometry(tpl, settings) };
+  return { pagesHtml, totalPages, ...(oversizedPages?.length ? { oversizedPages } : {}), css, geometry: physicalPageGeometry(tpl, settings) };
 }
 
 const activePdfExports = new WeakMap<App, AbortController>();
@@ -906,6 +906,15 @@ export async function exportPdf(
     await waitForPrintResources(doc, signal);
     if (signal.aborted) return;
     clearNotice();
+    if (prepared.oversizedPages?.length) {
+      new Notice(
+        t("export.pdf.oversizedWarning", {
+          count: String(prepared.oversizedPages.length),
+          pages: prepared.oversizedPages.join(", "),
+        }),
+        10000,
+      );
+    }
     new Notice(t("export.pdf.printBoxHint"), 6000);
     await waitForNoticePaint(signal);
     if (signal.aborted) return;

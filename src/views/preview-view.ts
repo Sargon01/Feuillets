@@ -11,7 +11,7 @@ import {
   resolveCompileScopeFiles,
   type CompileScope,
 } from "../services/compile-scope.js";
-import { ItemView, MarkdownView, Menu, TFile, TFolder, normalizePath, setIcon, setTooltip, type App, type WorkspaceLeaf } from "obsidian";
+import { ItemView, MarkdownView, Menu, Notice, TFile, TFolder, normalizePath, setIcon, setTooltip, type App, type WorkspaceLeaf } from "obsidian";
 import { VIEW_PREVIEW } from "../constants.js";
 import type { ScriveningsScrollAnchor } from "../utils/cm-scrivenings-scroll.js";
 import { resolveExportTemplate, updateTemplateTitlePage } from "../services/export-templates-custom.js";
@@ -47,6 +47,18 @@ import { compiledTitleFor, fmOf, shortTitleFor, splitFrontmatter, stripFrontmatt
 import { readTitleRoleValue, setTitleRoleValue } from "../utils/title-roles.js";
 import { countWords } from "../utils/core.js";
 import { promptText } from "../ui/basic-modals.js";
+import { buildLayoutDirectiveMenu, promptCustomImageWidthPct } from "../ui/layout-directive-menu.js";
+import { LayoutDirectiveModal } from "../ui/layout-directive-modal.js";
+import {
+  applyDocumentLayoutChanges,
+  applyImageLayoutChange,
+  applyParagraphLayoutChange,
+  documentLayoutValuesForTarget,
+  resetBlockLayoutOverrides,
+  toggleDocumentLayoutKeepWithNext,
+  toggleDocumentLayoutPageBreak,
+  type DocumentLayoutValues,
+} from "../services/document-layout-actions.js";
 import { getLocale, t } from "../i18n/index.js";
 import { compositionCrossReferencePlan, applySourceCrossReferenceReplacements, type CrossReferenceCompositionSource } from "../services/cross-reference-composition.js";
 import { createCrossReferenceDetectionSession, crossReferenceBoundaryScope } from "../services/cross-reference-context.js";
@@ -60,6 +72,8 @@ import {
   applySourceMarkers,
   markManuscript,
   markSegments,
+  previewLayoutBlockElement,
+  resolvePreviewLayoutTarget,
   SOURCE_BLOCK_PATH_ATTR,
   SOURCE_END_COL_ATTR,
   SOURCE_END_LINE_ATTR,
@@ -146,6 +160,7 @@ export type PreviewViewPlugin = {
   settings: PreviewViewSettings;
   getProjectFolder(): TFolder | null;
   getWorkspaceFolder?(): TFolder | null;
+  refreshDocumentLayoutPageBreaks?(file: TFile): Promise<void>;
   refreshEditionContext?(): Promise<void>;
   updatePreviewStatusBar?(): void;
   cslCitationHost?: CslCitationHost | null;
@@ -2388,7 +2403,139 @@ export class PreviewView extends ItemView {
     const doc = frame.contentDocument;
     if (!doc || typeof doc.addEventListener !== "function") return;
     doc.addEventListener("click", (event: MouseEvent) => this.onPreviewBlockClick(event));
+    doc.addEventListener("contextmenu", (event: MouseEvent) => { void this.onPreviewBlockContextMenu(frame, event); });
     for (const event of ["wheel", "pointerdown", "keydown"]) doc.addEventListener(event, () => this.onPreviewInteraction(), { passive: true, capture: true });
+  }
+
+  private previewLayoutHeaderTitle(resolved: NonNullable<ReturnType<typeof resolvePreviewLayoutTarget>>): string {
+    if (resolved.isImage) return t("preview.layout.header.image");
+    if (resolved.questionIndex !== null) return t("preview.layout.header.question");
+    if (resolved.isParagraph) return t("preview.layout.header.paragraph");
+    return t("preview.layout.header.block");
+  }
+
+  private async onPreviewBlockContextMenu(
+    frame: HTMLIFrameElement,
+    event: { target: unknown; clientX: number; clientY: number; preventDefault(): void },
+  ): Promise<void> {
+    const target = event.target as Element | null;
+    if (!target || typeof target.closest !== "function") return;
+    if (target.closest(PROTECTED_PREVIEW_CLICK_SELECTOR)) return;
+
+    const blockEl = previewLayoutBlockElement(target);
+    if (!blockEl) return;
+    if (blockEl.closest(".feuillets-frontpage")) return;
+
+    const path = blockEl.getAttribute(SOURCE_BLOCK_PATH_ATTR);
+    if (!path) return;
+    const root = this.plugin.getProjectFolder();
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!root || !(file instanceof TFile) || file.extension !== "md" || !relativeLayoutFilePath(root.path, file.path)) return;
+
+    event.preventDefault();
+    this.onPreviewInteraction();
+
+    const verifyTarget = async (): Promise<{ resolved: NonNullable<ReturnType<typeof resolvePreviewLayoutTarget>>; content: string } | null> => {
+      if (this.plugin.getProjectFolder()?.path !== root.path) return null;
+      const diskContent = await this.app.vault.read(file);
+      const liveContent = await this.readFileForPreview(file, () => Promise.resolve(diskContent));
+      const resolved = resolvePreviewLayoutTarget(target, liveContent, diskContent);
+      return resolved ? { resolved, content: liveContent } : null;
+    };
+
+    const initial = await verifyTarget();
+    if (!initial) {
+      new Notice(t("preview.layout.uncertainTarget"));
+      return;
+    }
+
+    const { resolved, content } = initial;
+    this.markFollowedBlock(this.fragmentsForAnchor({
+      path: resolved.path,
+      progress: 0,
+      block: { line: resolved.startLine, col: resolved.startCol, progress: 0, viewportRatio: 0 },
+    }));
+
+    let state: DocumentLayoutValues;
+    try {
+      state = await documentLayoutValuesForTarget(this.app, this.plugin.settings, root.path, file, content, resolved.target);
+    } catch (error: unknown) {
+      new Notice(error instanceof Error ? error.message : String(error));
+      return;
+    }
+
+    const refreshAfterMutation = async (): Promise<void> => {
+      await this.plugin.refreshDocumentLayoutPageBreaks?.(file);
+      await this.refreshPreview(true);
+      this.app.workspace.getLeavesOfType(VIEW_PREVIEW).forEach((leaf) => {
+        if (leaf.view instanceof PreviewView && leaf.view !== this) void leaf.view.refreshPreview(true);
+      });
+    };
+
+    const applyMutation = async (
+      mutate: (verified: NonNullable<Awaited<ReturnType<typeof verifyTarget>>>) => Promise<boolean>,
+    ): Promise<void> => {
+      try {
+        const verified = await verifyTarget();
+        if (!verified) {
+          new Notice(t("preview.layout.uncertainTarget"));
+          return;
+        }
+        if (!(await mutate(verified))) return;
+        await refreshAfterMutation();
+      } catch (error: unknown) {
+        new Notice(error instanceof Error ? error.message : String(error));
+      }
+    };
+
+    const menu = new Menu();
+    buildLayoutDirectiveMenu(menu, resolved.questionIndex !== null, {
+      pageBreak: () => applyMutation(({ resolved: current, content: currentContent }) =>
+        toggleDocumentLayoutPageBreak(this.app, this.plugin.settings, root.path, file, currentContent, current.context.block.anchor)),
+      keepWithNext: () => applyMutation(({ resolved: current, content: currentContent }) =>
+        toggleDocumentLayoutKeepWithNext(this.app, this.plugin.settings, root.path, file, currentContent, current.context.block.anchor)),
+      property: (patch) => applyMutation(({ resolved: current, content: currentContent }) =>
+        applyParagraphLayoutChange(this.app, this.plugin.settings, root.path, file, currentContent, current.context.block.anchor, patch)),
+      image: (patch) => applyMutation(({ resolved: current, content: currentContent }) =>
+        applyImageLayoutChange(this.app, this.plugin.settings, root.path, file, currentContent, current.context.block.anchor, patch)),
+      customImageWidth: (currentWidth) => {
+        void promptCustomImageWidthPct(this.app, currentWidth).then((widthPct) => {
+          if (widthPct === null) return;
+          return applyMutation(({ resolved: current, content: currentContent }) =>
+            applyImageLayoutChange(this.app, this.plugin.settings, root.path, file, currentContent, current.context.block.anchor, { widthPct }));
+        });
+      },
+      answer: () => {
+        new LayoutDirectiveModal(this.app, resolved.context, state, async (next) => {
+          const lines = next.question?.mode === "lines" ? next.question.lines : undefined;
+          const amount = next.question?.mode === "space" ? next.question.amount : undefined;
+          const unit = next.question?.mode === "space" ? next.question.unit : undefined;
+          if (next.question?.mode === "lines" && (lines === undefined || !Number.isInteger(lines) || lines < 0)) {
+            new Notice(t("modal.layoutDirective.linesPositiveInteger"));
+            return;
+          }
+          if (next.question?.mode === "space" && (amount === undefined || !Number.isInteger(amount) || amount <= 0 || !unit)) {
+            new Notice(t("modal.layoutDirective.spacePositiveValue"));
+            return;
+          }
+          await applyMutation(async ({ resolved: current, content: currentContent }) => {
+            await applyDocumentLayoutChanges(this.app, this.plugin.settings, root.path, file, currentContent, current.target, next);
+            return true;
+          });
+        }).open();
+      },
+      reset: () => applyMutation(({ resolved: current, content: currentContent }) =>
+        resetBlockLayoutOverrides(this.app, this.plugin.settings, root.path, file, currentContent, current.target)),
+    }, {
+      paragraph: resolved.isParagraph,
+      image: resolved.isImage,
+      wrapped: false,
+      headerTitle: this.previewLayoutHeaderTitle(resolved),
+      initialState: state,
+    });
+
+    const rect = typeof frame.getBoundingClientRect === "function" ? frame.getBoundingClientRect() : { left: 0, top: 0 };
+    menu.showAtPosition({ x: Math.round(rect.left + event.clientX), y: Math.round(rect.top + event.clientY) });
   }
 
   private onPreviewBlockClick(event: { target: unknown; clientX?: number; clientY?: number; preventDefault(): void }): void {
