@@ -1,7 +1,7 @@
-import { Notice, TFile, TFolder, getFrontMatterInfo, parseYaml, setIcon, setTooltip, type App, type WorkspaceLeaf } from "obsidian";
+import { Notice, Setting, TFile, TFolder, getFrontMatterInfo, parseYaml, setIcon, setTooltip, type App, type ToggleComponent, type WorkspaceLeaf } from "obsidian";
 import { isFrontMatter } from "../services/folder-structure.js";
 import { fmOf } from "../services/frontmatter.js";
-import { readTitleRoleValue, setTitleRoleValue } from "../utils/title-roles.js";
+import { formatTitleRoleForDisplay, mergeTitleRoleValue, readTitleRoleValue, setTitleRoleValue } from "../utils/title-roles.js";
 import { t } from "../i18n/index.js";
 
 /** Champs de la première page réellement pris en charge, dans l'ordre où ils
@@ -90,7 +90,9 @@ export function frontTitleCandidates(app: App, plugin: FirstPagePanelPlugin, edi
  */
 export class FirstPagePanel {
   private expanded = false;
-  private includeInput: HTMLInputElement | null = null;
+  private includeToggle: ToggleComponent | null = null;
+  private includeChecked = false;
+  private includeDisabled = true;
   private frontPicker: HTMLSelectElement | null = null;
   private fieldInputs = new Map<string, HTMLInputElement>();
   private fieldsGeneration = 0;
@@ -118,16 +120,24 @@ export class FirstPagePanel {
     return { files, selected: included || files[0] || null, included: !!included };
   }
 
+  private setIncludeState(checked: boolean, disabled: boolean): void {
+    this.includeChecked = checked;
+    this.includeDisabled = disabled;
+    this.includeToggle?.setValue(checked);
+    this.includeToggle?.setDisabled(disabled);
+  }
+
   /** Inclut ou exclut la page de titre. Le fichier Front et ses métadonnées
    * restent intacts : seul l'indicateur `compile` du frontmatter change,
    * celui-là même que lisent `compile()` et « Éléments inclus ». */
   private async setFirstPageIncluded(included: boolean): Promise<void> {
     const path = this.displayedPath;
-    if (!path || this.frontPicker?.value !== path || this.includeInput?.disabled) return;
+    if (!path || this.frontPicker?.value !== path || this.includeDisabled) return;
+    this.includeChecked = included;
     const generation = this.fieldsGeneration;
     this.selectionPromise = this.selectionPromise.then(async (previous) => {
       try {
-        if (generation !== this.fieldsGeneration || this.includeInput?.checked !== included) return previous;
+        if (generation !== this.fieldsGeneration || this.includeChecked !== included) return previous;
         const file = this.app.vault.getAbstractFileByPath(path);
         if (!(file instanceof TFile)) throw new Error("Front file not found");
         const changed = await this.updateIncluded(file, included, generation);
@@ -151,7 +161,7 @@ export class FirstPagePanel {
       if (this.displayedPath === null) input.value = "";
       input.disabled = true;
     }
-    if (this.includeInput) this.includeInput.disabled = true;
+    this.setIncludeState(this.includeChecked, true);
     this.selectionPromise = this.selectionPromise.then(async (previous) => {
       const confirmed = previous;
       let changed = false;
@@ -194,10 +204,7 @@ export class FirstPagePanel {
     if (generation !== this.fieldsGeneration) return;
     this.displayedPath = null;
     if (this.frontPicker) this.frontPicker.value = "";
-    if (this.includeInput) {
-      this.includeInput.checked = false;
-      this.includeInput.disabled = true;
-    }
+    this.setIncludeState(false, true);
     for (const input of this.fieldInputs.values()) {
       input.value = "";
       input.disabled = true;
@@ -220,18 +227,21 @@ export class FirstPagePanel {
    * Le HTML rendu n'est jamais retouché à la main : c'est le fichier qui
    * change, et le rendu qui en découle. */
   private async setFirstPageField(path: string, role: string, value: string): Promise<void> {
-    if (this.displayedPath !== path || this.frontPicker?.value !== path || this.includeInput?.disabled || this.fieldInputs.get(role)?.disabled) return;
+    if (this.displayedPath !== path || this.frontPicker?.value !== path || this.includeDisabled || this.fieldInputs.get(role)?.disabled) return;
     const generation = this.fieldsGeneration;
     this.selectionPromise = this.selectionPromise.then(async (previous) => {
       try {
         const file = this.app.vault.getAbstractFileByPath(path);
         if (!(file instanceof TFile)) throw new Error("Front file not found");
         const content = await this.app.vault.read(file);
-        const next = setTitleRoleValue(content, role, value);
+        const existingRaw = readTitleRoleValue(content, role);
+        const stored = mergeTitleRoleValue(existingRaw, role, value);
+        const next = setTitleRoleValue(content, role, stored);
         if (next !== content) await this.app.vault.modify(file, next);
         if (generation === this.fieldsGeneration && this.displayedPath === path && this.frontPicker?.value === path) {
-          if (role === "titre") this.plugin.settings.manuscriptTitle = value.trim();
-          if (role === "auteur") this.plugin.settings.manuscriptAuthor = value.trim();
+          const clean = formatTitleRoleForDisplay(stored, role);
+          if (role === "titre") this.plugin.settings.manuscriptTitle = clean;
+          if (role === "auteur") this.plugin.settings.manuscriptAuthor = clean;
           await this.plugin.saveSettings?.();
           if (generation === this.fieldsGeneration) await this.callbacks.onPresentationChanged?.();
         }
@@ -291,66 +301,90 @@ export class FirstPagePanel {
 
   private async reloadFields(path: string, generation: number): Promise<boolean> {
     const picker = this.frontPicker;
-    if (!picker || !this.includeInput || generation !== this.fieldsGeneration || picker.value !== path) return false;
+    if (!picker || !this.includeToggle || generation !== this.fieldsGeneration || picker.value !== path) return false;
     const selected = this.app.vault.getAbstractFileByPath(path);
     if (!(selected instanceof TFile)) throw new Error("Front file not found");
     if (this.displayedPath !== path) {
       const content = await this.app.vault.cachedRead(selected);
       if (generation !== this.fieldsGeneration || this.frontPicker !== picker || picker.value !== path) return false;
-      for (const [role, input] of this.fieldInputs) input.value = readTitleRoleValue(content, role);
+      for (const [role, input] of this.fieldInputs) {
+        input.value = formatTitleRoleForDisplay(readTitleRoleValue(content, role), role);
+      }
       this.displayedPath = path;
     }
-    this.includeInput.checked = true;
-    this.includeInput.disabled = false;
+    this.setIncludeState(true, false);
     for (const input of this.fieldInputs.values()) input.disabled = false;
     return true;
   }
 
-  /** Contenu de « Première page », conservé lors des rafraîchissements et
-   * rendu avec les lignes latérales compactes du plugin. */
+  /** Contenu de « Première page », rendu avec le composant canonique
+   * `new Setting()` compacté (docs/UI-CONTRACT.md §4). */
   private async renderFields(body: HTMLElement): Promise<void> {
     const generation = ++this.fieldsGeneration;
     this.displayedPath = null;
     this.frontPicker = null;
+    this.includeToggle = null;
     this.fieldInputs.clear();
     body.empty();
+    body.addClass("feuillets-layout-inspector");
     const { files, selected, included } = this.frontTitleState();
 
-    const includeRow = this.propertyRow(body, t("preview.export.includeTitlePage"));
-    const includeInput = includeRow.createEl("input", { type: "checkbox" });
-    this.includeInput = includeInput;
-    includeInput.disabled = true;
-    includeInput.checked = included;
-    includeInput.setAttribute("aria-label", t("preview.export.includeTitlePage"));
-    includeInput.addEventListener("change", () => void this.setFirstPageIncluded(includeInput.checked));
+    new Setting(body)
+      .setName(t("preview.export.includeTitlePage"))
+      .addToggle((toggle) => {
+        this.includeToggle = toggle;
+        toggle.toggleEl?.setAttribute("aria-label", t("preview.export.includeTitlePage"));
+        toggle.onChange((value) => void this.setFirstPageIncluded(value));
+      });
+    this.setIncludeState(included, true);
 
     if (selected) {
-      const frontControl = this.propertyRow(body, t("preview.export.frontFile"));
-      const picker = frontControl.createEl("select");
-      this.frontPicker = picker;
-      for (const file of files) picker.createEl("option", { value: file.path, text: file.basename });
-      picker.value = selected.path;
-      picker.setAttribute("aria-label", t("preview.export.usedFrontFile"));
-      picker.addEventListener("change", () => void this.chooseFrontTitleFile(picker.value));
-      const open = this.iconButton(frontControl, "pencil", t("preview.export.openFrontFile"));
-      open.addEventListener("click", () => void this.openFrontFile(picker.value));
+      let picker: HTMLSelectElement | null = null;
+      new Setting(body)
+        .setName(t("preview.export.frontFile"))
+        .addDropdown((dropdown) => {
+          for (const file of files) dropdown.addOption(file.path, file.basename);
+          dropdown.setValue(selected.path);
+          picker = dropdown.selectEl;
+          this.frontPicker = picker;
+          picker?.setAttribute("aria-label", t("preview.export.usedFrontFile"));
+          dropdown.onChange((value) => void this.chooseFrontTitleFile(value));
+        })
+        .addButton((button) => {
+          button.setIcon("pencil");
+          button.setTooltip(t("preview.export.openFrontFile"));
+          button.buttonEl.type = "button";
+          button.buttonEl.addClass("clickable-icon");
+          button.buttonEl.setAttribute("aria-label", t("preview.export.openFrontFile"));
+          button.onClick(() => {
+            const currentPath = picker?.value || selected.path;
+            void this.openFrontFile(currentPath);
+          });
+        });
 
       for (const { label, role } of previewFirstPageFields()) {
-        const control = this.propertyRow(body, label);
-        const input = control.createEl("input", { type: "text" });
-        this.fieldInputs.set(role, input);
-        input.disabled = true;
-        input.setAttribute("aria-label", label);
-        input.addEventListener("change", () => void this.setFirstPageField(picker.value, role, input.value));
+        new Setting(body)
+          .setName(label)
+          .addText((text) => {
+            const input = text.inputEl;
+            this.fieldInputs.set(role, input);
+            text.setPlaceholder("—");
+            input.disabled = true;
+            input.setAttribute("aria-label", label);
+            input.addEventListener("change", () => {
+              const currentPath = picker?.value || selected.path;
+              void this.setFirstPageField(currentPath, role, input.value);
+            });
+          });
       }
       const content = await this.app.vault.cachedRead(selected);
       if (generation !== this.fieldsGeneration || this.frontPicker !== picker) return;
       this.displayedPath = selected.path;
       for (const [role, input] of this.fieldInputs) {
-        input.value = readTitleRoleValue(content, role);
+        input.value = formatTitleRoleForDisplay(readTitleRoleValue(content, role), role);
         input.disabled = false;
       }
-      includeInput.disabled = false;
+      this.setIncludeState(included, false);
       this.selectionPromise = this.selectionPromise.then(() => selected.path);
     } else {
       body.createDiv({
@@ -358,17 +392,10 @@ export class FirstPagePanel {
         text: t("preview.export.noTitleFrontFile"),
       });
     }
-
-  }
-
-  private propertyRow(parent: HTMLElement, label: string): HTMLElement {
-    const row = parent.createDiv({ cls: "feuillets-properties-row feuillets-edition-row" });
-    row.createSpan({ cls: "feuillets-properties-key", text: label });
-    return row.createDiv({ cls: "feuillets-edition-row-control" });
   }
 
   private iconButton(parent: HTMLElement, icon: string, label: string): HTMLButtonElement {
-    const button = parent.createEl("button", { cls: "clickable-icon" });
+    const button = parent.createEl("button", { type: "button", cls: "clickable-icon" });
     setIcon(button, icon);
     setTooltip(button, label);
     button.setAttribute("aria-label", label);

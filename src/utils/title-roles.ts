@@ -91,3 +91,72 @@ export function setTitleRoleValue(text: string, role: string, value: string): st
   else return String(text || "");
   return lines.join("\n");
 }
+
+const OUTER_EMPHASIS_WRAPPERS: ReadonlyArray<[string, string]> = [
+  ["***", "***"],
+  ["___", "___"],
+  ["**", "**"],
+  ["__", "__"],
+  ["*", "*"],
+  ["_", "_"],
+];
+
+/** Décompose les marqueurs Markdown englobants d'une valeur de rôle
+ * (`**NEFES**`, `*Roman*`, `# Titre`) pour afficher un texte propre dans les
+ * champs de formulaire tout en permettant de préserver le formatage existant
+ * lors d'une réécriture. Le rôle `image` (ex. `![[couverture.png]]`) et les
+ * emphase partielles (`**A** et **B**`) restent intacts. */
+export function unwrapTitleRoleDisplay(
+  raw: string,
+  role: string
+): { display: string; prefix: string; suffix: string } {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed || normalizeRole(role) === "image") {
+    return { display: trimmed, prefix: "", suffix: "" };
+  }
+  let display = trimmed;
+  let prefix = "";
+  let suffix = "";
+
+  const heading = display.match(/^(#{1,6}\s+)(.+)$/);
+  if (heading) {
+    prefix += heading[1];
+    display = heading[2].trim();
+  }
+
+  let matched = true;
+  while (matched && display.length >= 3) {
+    matched = false;
+    for (const [open, close] of OUTER_EMPHASIS_WRAPPERS) {
+      if (display.length <= open.length + close.length) continue;
+      if (!display.startsWith(open) || !display.endsWith(close)) continue;
+      const inner = display.slice(open.length, display.length - close.length);
+      if (!inner.trim() || inner.includes(open)) continue;
+      prefix += open;
+      suffix = close + suffix;
+      display = inner;
+      matched = true;
+      break;
+    }
+  }
+
+  return { display, prefix, suffix };
+}
+
+/** Valeur lisible à afficher dans un champ de formulaire Première page. */
+export function formatTitleRoleForDisplay(raw: string, role: string): string {
+  return unwrapTitleRoleDisplay(raw, role).display;
+}
+
+/** Fusionne une valeur saisie dans le formulaire avec l'éventuel habillage
+ * Markdown englobant déjà présent dans le feuillet Front. Si l'utilisateur vide
+ * le champ ou saisit explicitement des marqueurs Markdown, sa saisie prime. */
+export function mergeTitleRoleValue(existingRaw: string, role: string, editedValue: string): string {
+  const edited = String(editedValue ?? "").trim();
+  if (!edited || normalizeRole(role) === "image") return edited;
+  const editedUnwrapped = unwrapTitleRoleDisplay(edited, role);
+  if (editedUnwrapped.prefix || editedUnwrapped.suffix) return edited;
+  const existing = unwrapTitleRoleDisplay(existingRaw, role);
+  if (!existing.prefix && !existing.suffix) return edited;
+  return `${existing.prefix}${edited}${existing.suffix}`;
+}

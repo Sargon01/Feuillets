@@ -15,7 +15,25 @@ import {
 export interface AnswerLinesOverride { id: string; file: string; kind: "answer-lines"; anchor: SourceAnchor; lines: number; }
 export interface AnswerSpaceOverride { id: string; file: string; kind: "answer-space"; anchor: SourceAnchor; amount: number; unit: "lh" | "mm"; }
 export interface PageBreakBeforeOverride { id: string; file: string; kind: "page-break-before"; anchor: SourceAnchor; }
+export interface KeepWithNextOverride { id: string; file: string; kind: "keep-with-next"; anchor: SourceAnchor; }
+export interface PairWithNextOverride { id: string; file: string; kind: "pair-with-next"; anchor: SourceAnchor; partnerAnchor: SourceAnchor; }
+export type BlockFrameMode = "none" | "border" | "tinted";
+export interface BlockFrameOverride { id: string; file: string; kind: "block-frame"; anchor: SourceAnchor; frame: BlockFrameMode; }
 export interface SlideLayoutOverride { id: string; file: string; kind: "slide-layout"; anchor: SourceAnchor; layout: "flow" | "columns" | "image-left" | "image-right"; }
+export type ImageLayoutAlignment = "left" | "center" | "right";
+export type ImageLayoutPlacement = "stacked" | "side-left" | "side-right";
+export interface ImageLayoutProperties {
+  widthPct?: number;
+  alignment?: ImageLayoutAlignment;
+  placement?: ImageLayoutPlacement;
+}
+export interface ImageLayoutOverride extends ImageLayoutProperties { id: string; file: string; kind: "image-layout"; anchor: SourceAnchor; nested?: boolean; }
+
+/** Before lazy continuations, nested image anchors always included a quote marker. */
+export function isNestedImageOverride(override: ImageLayoutOverride): boolean {
+  return override.nested ?? /^\s*>/u.test(override.anchor.quote);
+}
+
 export interface ParagraphLayoutProperties {
   alignment?: "left" | "center" | "right" | "justify";
   firstLineIndentPt?: number;
@@ -23,19 +41,37 @@ export interface ParagraphLayoutProperties {
   spacingAfterPt?: number;
 }
 export interface ParagraphLayoutOverride extends ParagraphLayoutProperties { id: string; file: string; kind: "paragraph-layout"; anchor: SourceAnchor; }
-export type LayoutOverride = AnswerLinesOverride | AnswerSpaceOverride | PageBreakBeforeOverride | SlideLayoutOverride | ParagraphLayoutOverride;
+export type LayoutOverride =
+  | AnswerLinesOverride
+  | AnswerSpaceOverride
+  | PageBreakBeforeOverride
+  | KeepWithNextOverride
+  | PairWithNextOverride
+  | BlockFrameOverride
+  | SlideLayoutOverride
+  | ImageLayoutOverride
+  | ParagraphLayoutOverride;
 export interface LayoutStore { version: 2; overrides: LayoutOverride[]; }
 export type NewLayoutOverride = Omit<LayoutOverride, "id">;
 export type NewLayoutInput =
   | Omit<AnswerLinesOverride, "id">
   | Omit<AnswerSpaceOverride, "id">
   | Omit<PageBreakBeforeOverride, "id">
+  | Omit<KeepWithNextOverride, "id">
+  | Omit<PairWithNextOverride, "id">
+  | Omit<BlockFrameOverride, "id">
   | Omit<SlideLayoutOverride, "id">
+  | Omit<ImageLayoutOverride, "id">
   | Omit<ParagraphLayoutOverride, "id">;
 
 const LAYOUT_FILE_NAME = "layout.json";
 const UNITS = ["lh", "mm"] as const;
 const SLIDE_LAYOUTS = ["flow", "columns", "image-left", "image-right"] as const;
+const IMAGE_ALIGNMENTS = ["left", "center", "right"] as const;
+const IMAGE_PLACEMENTS = ["stacked", "side-left", "side-right"] as const;
+const BLOCK_FRAMES = ["none", "border", "tinted"] as const;
+export const IMAGE_WIDTH_PCT_MIN = 10;
+export const IMAGE_WIDTH_PCT_MAX = 100;
 
 export class LayoutFileCorruptedError extends Error {
   readonly originalError?: unknown;
@@ -65,6 +101,10 @@ function finitePositiveInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value > 0;
 }
 
+function finiteNonNegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value >= 0;
+}
+
 export function validParagraphLayoutProperties(value: unknown): value is ParagraphLayoutProperties {
   const properties = record(value);
   if (!properties) return false;
@@ -79,14 +119,31 @@ export function hasParagraphLayoutProperties(properties: ParagraphLayoutProperti
   return properties.alignment !== undefined || properties.firstLineIndentPt !== undefined || properties.spacingBeforePt !== undefined || properties.spacingAfterPt !== undefined;
 }
 
+export function validImageLayoutProperties(value: unknown): value is ImageLayoutProperties {
+  const properties = record(value);
+  if (!properties) return false;
+  if (properties.widthPct !== undefined && (typeof properties.widthPct !== "number" || !Number.isInteger(properties.widthPct) || properties.widthPct < IMAGE_WIDTH_PCT_MIN || properties.widthPct > IMAGE_WIDTH_PCT_MAX)) return false;
+  if (properties.alignment !== undefined && (typeof properties.alignment !== "string" || !IMAGE_ALIGNMENTS.includes(properties.alignment as ImageLayoutAlignment))) return false;
+  if (properties.placement !== undefined && (typeof properties.placement !== "string" || !IMAGE_PLACEMENTS.includes(properties.placement as ImageLayoutPlacement))) return false;
+  return true;
+}
+
+export function hasImageLayoutProperties(properties: ImageLayoutProperties): boolean {
+  return properties.widthPct !== undefined || properties.alignment !== undefined || properties.placement !== undefined;
+}
+
 function validOverride(value: unknown): value is LayoutOverride {
   const o = record(value);
   if (!o || typeof o.id !== "string" || !o.id || !validRelativeMarkdownPath(o.file) || typeof o.kind !== "string") return false;
   switch (o.kind) {
-    case "answer-lines": return validAnchor(o.anchor) && finitePositiveInteger(o.lines);
+    case "answer-lines": return validAnchor(o.anchor) && finiteNonNegativeInteger(o.lines);
     case "answer-space": return validAnchor(o.anchor) && finitePositiveInteger(o.amount) && typeof o.unit === "string" && UNITS.includes(o.unit as AnswerSpaceOverride["unit"]);
     case "page-break-before": return validAnchor(o.anchor);
+    case "keep-with-next": return validAnchor(o.anchor);
+    case "pair-with-next": return validAnchor(o.anchor) && validAnchor(o.partnerAnchor);
+    case "block-frame": return validAnchor(o.anchor) && typeof o.frame === "string" && BLOCK_FRAMES.includes(o.frame as BlockFrameMode);
     case "slide-layout": return validAnchor(o.anchor) && typeof o.layout === "string" && SLIDE_LAYOUTS.includes(o.layout as SlideLayoutOverride["layout"]);
+    case "image-layout": return validAnchor(o.anchor) && (o.nested === undefined || typeof o.nested === "boolean") && validImageLayoutProperties(o) && hasImageLayoutProperties(o);
     case "paragraph-layout": return validAnchor(o.anchor) && validParagraphLayoutProperties(o) && hasParagraphLayoutProperties(o);
     default: return false;
   }
@@ -250,14 +307,25 @@ export async function deleteLayoutOverride(app: App, settings: FeuilletsSettings
 }
 
 export function resolveLayoutOverride(override: LayoutOverride, content: string): ResolvedSourceRange | null {
-  return override.kind === "paragraph-layout" ? resolveParagraphSourceAnchor(override.anchor, content) : resolveSourceAnchor(override.anchor, content);
+  return override.kind === "paragraph-layout" || override.kind === "image-layout" || override.kind === "pair-with-next" || override.kind === "block-frame"
+    ? resolveParagraphSourceAnchor(override.anchor, content)
+    : resolveSourceAnchor(override.anchor, content);
 }
 
 function refreshed(anchor: SourceAnchor, content: string): SourceAnchor | null { return refreshSourceAnchor(anchor, content); }
 
 export function refreshLayoutOverrideAnchors(override: LayoutOverride, content: string): LayoutOverride | null {
-  const range = override.kind === "paragraph-layout" ? resolveLayoutOverride(override, content) : null;
-  const anchor = override.kind === "paragraph-layout" ? (range ? createSourceAnchor(content, range.start, range.end) : null) : refreshed(override.anchor, content);
+  if (override.kind === "pair-with-next") {
+    const first = resolveParagraphSourceAnchor(override.anchor, content);
+    const second = resolveParagraphSourceAnchor(override.partnerAnchor, content);
+    if (!first || !second || second.start < first.end) return null;
+    const anchor = createSourceAnchor(content, first.start, first.end);
+    const partnerAnchor = createSourceAnchor(content, second.start, second.end);
+    return anchor && partnerAnchor ? { ...override, anchor, partnerAnchor } : null;
+  }
+  const strict = override.kind === "paragraph-layout" || override.kind === "image-layout" || override.kind === "block-frame";
+  const range = strict ? resolveLayoutOverride(override, content) : null;
+  const anchor = strict ? (range ? createSourceAnchor(content, range.start, range.end) : null) : refreshed(override.anchor, content);
   return anchor ? { ...override, anchor } : null;
 }
 

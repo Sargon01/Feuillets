@@ -8,9 +8,11 @@ function editor(options = {}) {
   return new LayoutEditor({}, plugin, null, "classique", { mode: "workspace", workspaceNavigation: "summary", ...options });
 }
 
-test("LayoutEditor restaure une page summary initiale profonde", () => {
+test("LayoutEditor restaure une page summary initiale et normalise les clés historiques profondes", () => {
   assert.equal(editor({ initialSummaryPage: "page" }).summaryPage, "page");
-  assert.equal(editor({ initialSummaryPage: "page-format" }).summaryPage, "page-format");
+  assert.equal(editor({ initialSummaryPage: "page-format" }).summaryPage, "page");
+  assert.equal(editor({ initialSummaryPage: "heading-h2" }).summaryPage, "headings");
+  assert.equal(editor({ initialSummaryPage: "blockquote" }).summaryPage, "elements");
   assert.equal(editor().summaryPage, "home");
   assert.equal(editor({ initialSummaryPage: "slides" }).summaryPage, "slides");
 });

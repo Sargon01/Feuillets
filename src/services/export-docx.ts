@@ -22,7 +22,7 @@ import {
 import type { App, TFolder } from "obsidian";
 import { Notice } from "obsidian";
 import type { IParagraphStyleOptions, ISectionOptions, IStylesOptions } from "docx";
-import { renderManuscriptHtml } from "./export-render.js";
+import { composeDocumentMedia, renderManuscriptHtml } from "./export-render.js";
 import { applyPandocCitationPreview, type ExportCitationSettings } from "./pandoc-citation-preview.js";
 import type { CslCitationHost } from "./csl-citation-host.js";
 import { CSL_BIBLIOGRAPHY_ANCHOR_ATTR } from "./csl-bibliography-anchor.js";
@@ -291,9 +291,11 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
       }
     : undefined;
   const beforeVariant = (container: HTMLElement) => applyDocxListNumbers(container, renderMarkdown);
-  const { containerEl, footnotes, images }: RenderedManuscript = await renderManuscriptHtml(
+  const rendered = await renderManuscriptHtml(
     app, renderMarkdown, sourcePath, [], contentVariant ?? null, beforeVariant, afterVariant, keepDocxMathAttribute,
   );
+  composeDocumentMedia(rendered.containerEl, rendered.images, true);
+  const { containerEl, footnotes, images }: RenderedManuscript = rendered;
   const equations = await prepareDocxMath([containerEl, ...footnotes.map(note => note.contentElement)], t("export.docx.mathSourceMissing"));
 
   const footnoteIdByHref = new Map<string, number>();
@@ -505,7 +507,12 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
             }),
           );
         }
-        (currentFrontBuffer || bodyParagraphs).push(new Paragraph({ heading: headingLevelForTag[tag], pageBreakBefore: headingPageBreakBefore(tag, headings), children: runs }));
+        (currentFrontBuffer || bodyParagraphs).push(new Paragraph({
+          heading: headingLevelForTag[tag],
+          pageBreakBefore: child.classList.contains("feuillets-page-break-before") || headingPageBreakBefore(tag, headings),
+          ...(child.classList.contains("feuillets-keep-with-next") ? { keepNext: true } : {}),
+          children: runs,
+        }));
         continue;
       }
       if (structuralHeadingHandled && !hasMath && sourceSubtitle && !subtitleHeadingSkipped && normalized(child.textContent || "") === sourceSubtitle) {

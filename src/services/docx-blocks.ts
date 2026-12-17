@@ -28,12 +28,15 @@ import {
   AlignmentType,
   FootnoteReferenceRun,
   BorderStyle,
+  ShadingType,
   TabStopType,
   LineRuleType,
   Tab,
   Table,
+  TableBorders,
   TableRow,
   TableCell,
+  VerticalAlign,
   WidthType,
   DropCapType,
   FrameAnchorType,
@@ -50,7 +53,13 @@ import {
 import { readCslBibliographyLayout, cslBibliographyTabPositionPt } from "./csl-bibliography-layout.js";
 import { normalizeFootnoteFragment } from "./footnote-dom.js";
 import { CSL_BIBLIOGRAPHY_ANCHOR_ATTR } from "./csl-bibliography-anchor.js";
-import { paragraphLayoutPropertiesOf } from "./document-layout.js";
+import {
+  effectiveBlockFrameOf,
+  imageLayoutPropertiesOf,
+  paragraphLayoutPropertiesOf,
+  semanticRoleClassOf,
+} from "./document-layout.js";
+import { isSemanticFrameMonochrome, semanticFrameColors } from "../utils/semantic-roles.js";
 import { docxMathOf } from "./docx-math.js";
 import {
   DOCX_CAPTION_FONT_PT, DOCX_CAPTION_SPACING, fitDocxImage, isLongDocxCaption,
@@ -169,13 +178,16 @@ function imageCaption(img: ExportDomElement, images: ExportImages, element: Expo
 function captionParagraph(
   caption: FigureCaption, images: ExportImages, footnoteIdByHref: Map<string, number>,
   indent: IParagraphOptions["indent"], keepLines: boolean,
+  alignment: IParagraphOptions["alignment"] = AlignmentType.CENTER,
+  keepNext = false,
 ) {
   const marks = { italics: true, size: DOCX_CAPTION_FONT_PT * 2, color: "666666" };
   return new Paragraph({
-    alignment: AlignmentType.CENTER,
+    alignment,
     spacing: DOCX_CAPTION_SPACING,
     indent,
     keepLines,
+    ...(keepNext ? { keepNext: true } : {}),
     children: caption.element
       ? inlineChildren(caption.element, footnoteIdByHref, images, marks)
       : [new TextRun({ text: caption.text, ...marks })],
@@ -197,6 +209,7 @@ type InlinePart =
 type InlineLayout = {
   placement?: DocxImagePlacement;
   parts?: InlinePart[];
+  widthPct?: number;
 };
 
 function isListBlock(el: ExportDomElement): boolean {
@@ -205,6 +218,8 @@ function isListBlock(el: ExportDomElement): boolean {
 }
 
 function authoredAlignment(el: ExportDomElement): IParagraphOptions["alignment"] {
+  const imageAlign = imageLayoutPropertiesOf(el).alignment;
+  if (imageAlign !== undefined) return alignmentFor({ align: imageAlign });
   const local = paragraphLayoutPropertiesOf(el).alignment;
   if (local !== undefined) return alignmentFor({ align: local });
   const align = (el.getAttribute("align") ?? /text-align\s*:\s*(left|right|center|justify)\b/iu.exec(el.getAttribute("style") ?? "")?.[1])?.toLowerCase();
@@ -381,7 +396,7 @@ export function inlineChildren(el: ExportDomElement, footnoteIdByHref: Map<strin
           console.warn(`Feuillets: format d'image non exportable en .docx (${match.ext}) — image ignorée`);
         } else {
           try {
-            const size = fitDocxImage({ width: match.width || 400, height: match.height || 300 }, layout?.placement, caption?.text);
+            const size = fitDocxImage({ width: match.width || 400, height: match.height || 300 }, layout?.placement, caption?.text, layout?.widthPct);
             run = new ImageRun({ type, data: match.bytes, transformation: size });
           } catch (e) {
             console.warn("Feuillets: échec insertion image docx", e);
@@ -678,22 +693,68 @@ function figureParagraphs(
   const { run, caption } = figure;
   const keepLines = !!caption && !isLongDocxCaption(caption.text, placement);
   const paragraphs: Paragraph[] = [];
+  const figAlign = figure.alignment ?? options.alignment ?? AlignmentType.CENTER;
+  const { keepNext: optionsKeepNext, ...baseOptions } = options;
+  const keepFollowing = Boolean(optionsKeepNext);
   if (run || prefix) {
     paragraphs.push(new Paragraph({
-      ...options,
-      alignment: figure.alignment ?? options.alignment ?? AlignmentType.CENTER,
+      ...baseOptions,
+      alignment: figAlign,
       indent: { ...options.indent, firstLine: 0 },
       spacing: { ...options.spacing, ...FRONT_PAGE_LINE_SPACING },
-      ...(keepLines ? { keepNext: true } : {}),
+      ...(keepLines || (!caption && keepFollowing) ? { keepNext: true } : {}),
       children: [...(prefix ? [new TextRun(prefix)] : []), ...(run ? [run] : [])],
     }));
   }
   if (caption) {
     paragraphs.push(captionParagraph(caption, images, footnotes, {
       ...(captionIndent ?? options.indent), firstLine: 0,
-    }, keepLines));
+    }, keepLines, figAlign, keepFollowing));
   }
   return paragraphs;
+}
+
+function semanticFrameCellStyle(el: ExportDomElement, tpl: ExportTemplate): {
+  borders: { top: { style: typeof BorderStyle.SINGLE; size: number; color: string }; bottom: { style: typeof BorderStyle.SINGLE; size: number; color: string }; left: { style: typeof BorderStyle.SINGLE; size: number; color: string }; right: { style: typeof BorderStyle.SINGLE; size: number; color: string } };
+  shading?: { type: typeof ShadingType.CLEAR; fill: string; color: string };
+} | null {
+  if (!el.classList.contains("feuillets-semantic-role")) return null;
+  const mode = effectiveBlockFrameOf(el, tpl.semanticRoleFrames);
+  if (mode === "none") return null;
+  const role = semanticRoleClassOf(el);
+  const colors = semanticFrameColors(role, isSemanticFrameMonochrome(tpl));
+  const border = { style: BorderStyle.SINGLE, size: 6, color: colors.borderHex.replace(/^#/u, "") };
+  return {
+    borders: { top: border, bottom: border, left: border, right: border },
+    ...(mode === "tinted" ? { shading: { type: ShadingType.CLEAR, fill: colors.fillHex.replace(/^#/u, ""), color: "auto" } } : {}),
+  };
+}
+
+function estimateColumnHeightTwips(el: ExportDomElement, images: ExportImages, colWidthTwips: number, tpl: ExportTemplate): number {
+  const lineTwips = Math.round((tpl.fontSizePt ?? 12) * (tpl.lineHeight ?? 1.45) * 20);
+  let total = 0;
+  const walk = (node: ExportDomElement): void => {
+    const tag = node.tagName;
+    if (tag === "IMG") {
+      const info = images.get(node);
+      if (info && info.width && info.height) {
+        const w = Math.min(colWidthTwips, info.width * 15);
+        total += Math.round(w * (info.height / Math.max(1, info.width))) + 240;
+      } else {
+        total += 2200;
+      }
+      return;
+    }
+    if (node.classList.contains("feuillets-answer-line")) { total += lineTwips + 180; return; }
+    if (node.classList.contains("feuillets-answer-space")) { total += lineTwips * 2; return; }
+    if (tag === "P" || tag === "LI" || node.classList.contains("callout-title-inner")) {
+      const chars = (node.textContent || "").trim().length;
+      if (chars > 0) total += Math.max(1, Math.ceil(chars / 42)) * lineTwips + 120;
+    }
+    for (const child of Array.from(node.children ?? [])) walk(child);
+  };
+  walk(el);
+  return total;
 }
 
 export function blockToParagraphs(
@@ -702,7 +763,7 @@ export function blockToParagraphs(
   tpl: ExportTemplate,
   headings: { h1?: HeadingStyle; h2?: HeadingStyle; h3?: HeadingStyle } = {},
   images: ExportImages = new Map(),
-  frontOverride: { style?: TitlePageStyle | null; isTitleLine?: boolean; manualPageBreak?: boolean } | null = null,
+  frontOverride: { style?: TitlePageStyle | null; isTitleLine?: boolean; manualPageBreak?: boolean; keepNext?: boolean; imageWidthPctOverride?: number; skipBlockFrame?: boolean } | null = null,
   listDepth = 0,
   dropCap?: DocxDropCap,
   imageLayout?: DocxImageLayout,
@@ -718,21 +779,130 @@ export function blockToParagraphs(
     return [new Paragraph({
       indent: { left: listDepth * 360, firstLine: 0 },
       spacing: { before: 0, after: ruled ? fontSize * 20 * 0.7 : 0, line: Math.round(heightPt * 20), lineRule: LineRuleType.AT_LEAST },
+      ...(frontOverride?.keepNext ? { keepNext: true } : {}),
       // Distinct borders must not merge across consecutive empty paragraphs.
       ...(ruled ? { border: { bottom: { style: BorderStyle.DOTTED, size: 4, color: "808080" }, between: { style: BorderStyle.DOTTED, size: 4, color: "808080" } } } : {}),
       children: [new TextRun("\u00a0")],
     })];
   }
   const manualPageBreak = !!frontOverride?.manualPageBreak || el.classList.contains("feuillets-page-break-before");
+  const keepWithNext = !!frontOverride?.keepNext || el.classList.contains("feuillets-keep-with-next");
+  if (el.classList.contains("feuillets-doc-media-side-left") || el.classList.contains("feuillets-doc-media-side-right")) {
+    const isRight = el.classList.contains("feuillets-doc-media-side-right");
+    const figureEl = Array.from(el.children).find((c) => c.classList.contains("feuillets-doc-media-figure"));
+    const contentEl = Array.from(el.children).find((c) => c.classList.contains("feuillets-doc-media-content"));
+    if (figureEl && contentEl) {
+      const requestedPct = imageLayoutPropertiesOf(el).widthPct ?? 45;
+      const imgPct = Math.min(75, Math.max(15, requestedPct));
+      const textPct = 100 - imgPct;
+      const baseWidth = imageLayout?.widthTwips ?? 9000;
+      const baseHeight = imageLayout?.heightTwips ?? 13000;
+      const figureLayout: DocxImageLayout = { widthTwips: Math.max(1200, Math.floor(baseWidth * (imgPct / 100)) - 240), heightTwips: baseHeight };
+      const contentLayout: DocxImageLayout = { widthTwips: Math.max(1800, Math.floor(baseWidth * (textPct / 100)) - 240), heightTwips: baseHeight };
+      const figBlocks = blockToParagraphs(figureEl, footnoteIdByHref, tpl, headings, images, { imageWidthPctOverride: 100 }, listDepth, undefined, figureLayout);
+      const textBlocks = blockToParagraphs(contentEl, footnoteIdByHref, tpl, headings, images, null, listDepth, undefined, contentLayout);
+      const cellMargins = { top: 0, bottom: 0, left: 100, right: 100 };
+      const figWidthTwips = Math.round(baseWidth * (imgPct / 100));
+      const textWidthTwips = Math.max(1200, baseWidth - figWidthTwips);
+      const figCell = new TableCell({
+        width: { size: figWidthTwips, type: WidthType.DXA },
+        margins: cellMargins,
+        children: figBlocks.length ? figBlocks : [new Paragraph({})],
+      });
+      const textCell = new TableCell({
+        width: { size: textWidthTwips, type: WidthType.DXA },
+        margins: cellMargins,
+        children: textBlocks.length ? textBlocks : [new Paragraph({})],
+      });
+      const table = new Table({
+        borders: TableBorders.NONE,
+        width: { size: baseWidth, type: WidthType.DXA },
+        columnWidths: isRight ? [textWidthTwips, figWidthTwips] : [figWidthTwips, textWidthTwips],
+        rows: [new TableRow({ cantSplit: true, children: isRight ? [textCell, figCell] : [figCell, textCell] })],
+      });
+      return manualPageBreak ? [new Paragraph({ pageBreakBefore: true }), table] : [table];
+    }
+  }
+  if (el.classList.contains("feuillets-semantic-block-pair")) {
+    const pairChildren = Array.from(el.children);
+    if (pairChildren.length === 2) {
+      const baseWidth = imageLayout?.widthTwips ?? 9000;
+      const baseHeight = imageLayout?.heightTwips ?? 13000;
+      const colLayout: DocxImageLayout = {
+        widthTwips: Math.max(1200, Math.floor(baseWidth * 0.5) - 240),
+        heightTwips: baseHeight,
+      };
+      const leftFrame = semanticFrameCellStyle(pairChildren[0], tpl);
+      const rightFrame = semanticFrameCellStyle(pairChildren[1], tpl);
+      const leftBlocks = blockToParagraphs(pairChildren[0], footnoteIdByHref, tpl, headings, images, leftFrame ? { skipBlockFrame: true } : null, listDepth, undefined, colLayout);
+      const rightBlocks = blockToParagraphs(pairChildren[1], footnoteIdByHref, tpl, headings, images, rightFrame ? { skipBlockFrame: true } : null, listDepth, undefined, colLayout);
+      const estHeight = Math.max(
+        estimateColumnHeightTwips(pairChildren[0], images, colLayout.widthTwips, tpl),
+        estimateColumnHeightTwips(pairChildren[1], images, colLayout.widthTwips, tpl),
+      );
+      const fitsOnePage = estHeight <= Math.round(baseHeight * 0.85);
+      const halfWidth = Math.floor(baseWidth / 2);
+      const rightWidth = baseWidth - halfWidth;
+      const cell = (children: DocxBlock[], frameStyle: ReturnType<typeof semanticFrameCellStyle>, widthTwips: number) => new TableCell({
+        width: { size: widthTwips, type: WidthType.DXA },
+        verticalAlign: VerticalAlign.TOP,
+        margins: frameStyle ? { top: 100, bottom: 100, left: 140, right: 140 } : { top: 0, bottom: 0, left: 100, right: 100 },
+        borders: frameStyle ? frameStyle.borders : TableBorders.NONE,
+        ...(frameStyle?.shading ? { shading: frameStyle.shading } : {}),
+        children: children.length ? children : [new Paragraph({})],
+      });
+      const table = new Table({
+        borders: TableBorders.NONE,
+        width: { size: baseWidth, type: WidthType.DXA },
+        columnWidths: [halfWidth, rightWidth],
+        rows: [new TableRow({ ...(fitsOnePage ? { cantSplit: true } : {}), children: [cell(leftBlocks, leftFrame, halfWidth), cell(rightBlocks, rightFrame, rightWidth)] })],
+      });
+      return manualPageBreak ? [new Paragraph({ pageBreakBefore: true }), table] : [table];
+    }
+  }
+  const standaloneFrame = !frontOverride?.skipBlockFrame ? semanticFrameCellStyle(el, tpl) : null;
+  if (standaloneFrame) {
+    const baseWidth = imageLayout?.widthTwips ?? 9000;
+    const innerLayout = imageLayout
+      ? { widthTwips: Math.max(1200, imageLayout.widthTwips - 320), heightTwips: imageLayout.heightTwips }
+      : undefined;
+    const innerBlocks = blockToParagraphs(el, footnoteIdByHref, tpl, headings, images, { ...(frontOverride ?? {}), manualPageBreak: false, skipBlockFrame: true }, listDepth, undefined, innerLayout);
+    const frameTable = new Table({
+      borders: standaloneFrame.borders,
+      width: { size: baseWidth, type: WidthType.DXA },
+      columnWidths: [baseWidth],
+      rows: [new TableRow({
+        children: [new TableCell({
+          width: { size: baseWidth, type: WidthType.DXA },
+          margins: { top: 120, bottom: 120, left: 160, right: 160 },
+          borders: standaloneFrame.borders,
+          ...(standaloneFrame.shading ? { shading: standaloneFrame.shading } : {}),
+          children: innerBlocks.length ? innerBlocks : [new Paragraph({})],
+        })],
+      })],
+    });
+    return manualPageBreak ? [new Paragraph({ pageBreakBefore: true }), frameTable] : [frameTable];
+  }
+  if (el.classList.contains("callout-title-inner")) {
+    const text = (el.textContent || "").trim();
+    if (!text) return [];
+    return [new Paragraph({
+      pageBreakBefore: manualPageBreak,
+      keepNext: true,
+      children: inlineChildren(el, footnoteIdByHref, images, { bold: true }),
+    })];
+  }
   const equation = docxMathOf(el);
   if (equation) {
     return [new Paragraph({
       ...(manualPageBreak ? { pageBreakBefore: true } : {}),
+      ...(keepWithNext ? { keepNext: true } : {}),
       ...(equation.display ? { alignment: AlignmentType.CENTER } : {}),
       children: [equation.run],
     })];
   }
   // A manual body break is independent of title-page typography.
+  const imageWidthPctOverride = frontOverride?.imageWidthPctOverride;
   if (frontOverride && !("style" in frontOverride || "isTitleLine" in frontOverride)) frontOverride = null;
 
   if (el.classList.contains("feuillets-csl-bibliography-entry")) {
@@ -783,6 +953,7 @@ export function blockToParagraphs(
       new Paragraph({
         heading: HEADING_MAP[tag],
         pageBreakBefore: manualPageBreak || (frontOverride ? false : pageBreak),
+        ...(keepWithNext ? { keepNext: true } : {}),
         alignment: frontOverride ? frontAlignment(frontOverride) : undefined,
         spacing: frontOverride ? frontSpacing(frontOverride) : undefined,
         children: inlineChildren(
@@ -796,12 +967,14 @@ export function blockToParagraphs(
   }
   if (tag === "P" || tag === "FIGURE") {
     const local = paragraphLayoutPropertiesOf(el);
+    const imageLocal = imageLayoutPropertiesOf(el);
     const baseSpacing = frontOverride ? frontSpacing(frontOverride)
       : tpl.paragraphSpacingPt != null || tpl.paragraphSpacingAfterPt != null
         ? { before: tpl.paragraphSpacingPt != null ? tpl.paragraphSpacingPt * 20 : undefined, after: tpl.paragraphSpacingAfterPt != null ? tpl.paragraphSpacingAfterPt * 20 : undefined }
         : tpl.paragraphSpacing ? { after: 200 } : undefined;
     const options: IParagraphOptions = {
       pageBreakBefore: manualPageBreak,
+      ...(keepWithNext ? { keepNext: true } : {}),
       alignment: local.alignment !== undefined ? alignmentFor({ align: local.alignment }) : frontOverride ? frontAlignment(frontOverride) : alignmentFor(tpl),
       indent: frontOverride
         ? frontOverride.style && (frontOverride.style.marginLeftPt != null || frontOverride.style.marginRightPt != null)
@@ -831,10 +1004,15 @@ export function blockToParagraphs(
       const placement = imagePlacement(imageLayout, tpl, horizontalIndent,
         (Number(options.spacing?.before) || 0) + (Number(options.spacing?.after) || 0));
       const parts: InlinePart[] = [];
-      inlineChildren(el, footnoteIdByHref, images, marks, false, false, undefined, undefined, { placement, parts });
+      inlineChildren(el, footnoteIdByHref, images, marks, false, false, undefined, undefined, { placement, parts, widthPct: imageWidthPctOverride ?? imageLocal.widthPct });
       if (parts.some((part) => part.kind === "figure")) {
+        const { keepNext: _baseKeepNext, ...basePartOptions } = options;
         return parts.flatMap((part, index) => {
-          const paragraphOptions = { ...options, pageBreakBefore: index === 0 && manualPageBreak };
+          const paragraphOptions: IParagraphOptions = {
+            ...basePartOptions,
+            pageBreakBefore: index === 0 && manualPageBreak,
+            ...(keepWithNext && index === parts.length - 1 ? { keepNext: true } : {}),
+          };
           if (part.kind === "text") return [new Paragraph({ ...paragraphOptions, children: part.runs })];
           if (part.kind === "block") return blockToParagraphs(part.node, footnoteIdByHref, tpl, headings, images, frontOverride, listDepth, undefined, imageLayout);
           return figureParagraphs(part, {
@@ -856,6 +1034,7 @@ export function blockToParagraphs(
     return children.flatMap((child, index) => [
       new Paragraph({
         pageBreakBefore: index === 0 && manualPageBreak,
+        ...(keepWithNext ? { keepNext: true } : {}),
         style: "FeuilletsCitation",
         alignment: frontOverride ? AlignmentType.CENTER : undefined,
         spacing: frontOverride ? FRONT_PAGE_LINE_SPACING : quote && (quote.marginTopPt != null || quote.marginBottomPt != null)
@@ -889,8 +1068,20 @@ export function blockToParagraphs(
         alignment: frontOverride ? AlignmentType.CENTER : undefined,
         indent: left ? { left } : undefined,
       };
-      const convertBlock = (child: ExportDomElement) =>
-        blockToParagraphs(child, footnoteIdByHref, tpl, headings, images, frontOverride, listDepth + 1, undefined, imageLayout);
+      const isAnswerBlock = (node: ExportDomElement): boolean =>
+        node.classList.contains("feuillets-answer-line") || node.classList.contains("feuillets-answer-space");
+      const convertBlock = (child: ExportDomElement, keepAnswerNext = false) =>
+        blockToParagraphs(
+          child,
+          footnoteIdByHref,
+          tpl,
+          headings,
+          images,
+          keepAnswerNext ? { ...(frontOverride ?? {}), keepNext: true } : frontOverride,
+          listDepth + 1,
+          undefined,
+          imageLayout,
+        );
       if (li.querySelector("img")) {
         const continuationIndent = { left: left + 360, firstLine: 0 };
         const markerTwips = Math.max(360, prefix.length * (tpl.fontSizePt ?? 12) * 20 * 0.6);
@@ -903,7 +1094,9 @@ export function blockToParagraphs(
           const first = paragraphs.length === 0;
           const options = first ? listOptions : { ...listOptions, pageBreakBefore: false, indent: continuationIndent };
           if (part.kind === "block") {
-            paragraphs.push(...convertBlock(part.node));
+            const nextPart = parts[index + 1];
+            const keepAnswerNext = isAnswerBlock(part.node) && nextPart?.kind === "block" && isAnswerBlock(nextPart.node);
+            paragraphs.push(...convertBlock(part.node, keepAnswerNext));
           } else if (part.kind === "text") {
             const next = parts[index + 1];
             paragraphs.push(new Paragraph({
@@ -921,17 +1114,40 @@ export function blockToParagraphs(
       }
       const paragraph = new Paragraph({
         ...listOptions,
-        keepNext: blocks.some((child) => child.tagName !== "UL" && child.tagName !== "OL"),
+        keepNext: keepWithNext || blocks.some((child) => child.tagName !== "UL" && child.tagName !== "OL"),
         children: [new TextRun(prefix), ...inlineChildren(li, footnoteIdByHref, images, {}, false, true)],
       });
-      return [paragraph, ...blocks.flatMap(convertBlock)];
+      return [
+        paragraph,
+        ...blocks.flatMap((child, index) => convertBlock(child, keepWithNext || (isAnswerBlock(child) && index + 1 < blocks.length && isAnswerBlock(blocks[index + 1])))),
+      ];
     });
   }
   if (tag === "HR") {
-    return [new Paragraph({ ...(manualPageBreak ? { pageBreakBefore: true } : {}), alignment: AlignmentType.CENTER, children: [new TextRun(tpl.sceneDivider || "* * *")] })];
+    return [new Paragraph({ ...(manualPageBreak ? { pageBreakBefore: true } : {}), ...(keepWithNext ? { keepNext: true } : {}), alignment: AlignmentType.CENTER, children: [new TextRun(tpl.sceneDivider || "* * *")] })];
   }
   if (tag === "PRE" || tag === "CODE") {
-    return [new Paragraph({ ...(manualPageBreak ? { pageBreakBefore: true } : {}), children: [new TextRun({ text: el.textContent || "", font: "Courier New" })] })];
+    return [new Paragraph({ ...(manualPageBreak ? { pageBreakBefore: true } : {}), ...(keepWithNext ? { keepNext: true } : {}), children: [new TextRun({ text: el.textContent || "", font: "Courier New" })] })];
   }
-  return Array.from(el.children).flatMap((child) => blockToParagraphs(child, footnoteIdByHref, tpl, headings, images, frontOverride, listDepth, undefined, imageLayout));
+  const skipAutoTitle = el.classList.contains("feuillets-role-title-auto") && (
+    el.classList.contains("feuillets-role-questions")
+    || el.classList.contains("feuillets-role-introduction")
+    || el.classList.contains("feuillets-role-explication")
+    || el.classList.contains("feuillets-role-definition")
+  );
+  let pendingBreak = manualPageBreak;
+  return Array.from(el.children).flatMap((child) => {
+    if (skipAutoTitle && child.classList.contains("callout-title")) return [];
+    const childOverride = pendingBreak || keepWithNext || imageWidthPctOverride !== undefined
+      ? {
+        ...(frontOverride ?? {}),
+        ...(pendingBreak ? { manualPageBreak: true } : {}),
+        ...(keepWithNext ? { keepNext: true } : {}),
+        ...(imageWidthPctOverride !== undefined ? { imageWidthPctOverride } : {}),
+      }
+      : frontOverride;
+    const converted = blockToParagraphs(child, footnoteIdByHref, tpl, headings, images, childOverride, listDepth, undefined, imageLayout);
+    if (converted.length > 0) pendingBreak = false;
+    return converted;
+  });
 }

@@ -27,6 +27,22 @@
 import { frenchTypography } from "../utils/core.js";
 import { parser } from "@lezer/markdown";
 import { joinCompiledSegments } from "../services/compile-segments.js";
+import {
+  documentLayoutBlocks,
+  isOrdinaryLayoutParagraph,
+  isNestedImageLine,
+  nestedImageLineRanges,
+  pairPartnerBlockFor,
+  questionsHeaderLineRange,
+  resolveNestedImageTarget,
+  resolvePairWithNextTarget,
+  resolveQuestionItemTarget,
+  resolveQuestionsBlockTarget,
+} from "../services/document-layout.js";
+import { createSourceAnchor, resolveParagraphSourceAnchor, resolveSourceAnchor, type SourceAnchor } from "../services/source-anchor.js";
+import type { DocumentLayoutTarget } from "../services/document-layout-actions.js";
+import type { LayoutDirectiveContext } from "../utils/editor-layout-directives.js";
+import { lineColToOffset } from "../utils/scrivenings-editor-adapter.js";
 
 export type SourceSegment = {
   path: string | null;
@@ -66,6 +82,10 @@ type MarkerHost = {
   querySelectorAll(selector: string): ArrayLike<Element>;
 };
 
+function isSourceMarkerElement(el: Element | null): boolean {
+  return !!el && el.tagName?.toLowerCase() === "p" && (el.textContent || "").trim().startsWith(SOURCE_MARKER_PREFIX);
+}
+
 /** Convertit les paragraphes-marqueurs du DOM rendu en attributs
  * `data-source-path` posés sur le bloc SUIVANT, puis retire les marqueurs.
  * À appeler après `renderManuscriptHtml*`, jamais avant.
@@ -88,8 +108,11 @@ export function applySourceMarkers(containerEl: MarkerHost): string[] {
 
     /* Le repère reste sur le VRAI premier bloc exporté. Aucun titre ni
        conteneur propre à PreviewView ne doit entrer dans le flux paginé :
-       l'aperçu doit reproduire strictement le modèle d'export. */
-    const target = nextElement(marker) || marker.parentElement;
+       l'aperçu doit reproduire strictement le modèle d'export. Si une variante
+       a vidé tout le feuillet, ne jamais transférer le repère sur le marqueur
+       du feuillet suivant. */
+    const next = nextElement(marker);
+    const target = (next && !isSourceMarkerElement(next)) ? next : (next ? null : marker.parentElement);
     if (target && typeof target.setAttribute === "function") {
       target.setAttribute(SOURCE_PATH_ATTR, path);
       found.push(path);
@@ -171,6 +194,8 @@ export const SOURCE_START_COL_ATTR = "data-source-start-col";
 export const SOURCE_END_LINE_ATTR = "data-source-end-line";
 export const SOURCE_END_COL_ATTR = "data-source-end-col";
 export const SOURCE_TEXT_ATTR = "data-source-text";
+export const SOURCE_QUESTION_INDEX_ATTR = "data-source-question-index";
+export const SOURCE_IMAGE_INDEX_ATTR = "data-source-image-index";
 const SOURCE_REPLACEMENTS_ATTR = "data-source-replacements";
 
 export function blockSourceReplacements(element: Pick<Element, "getAttribute">): SourceTextReplacement[] {
@@ -188,13 +213,91 @@ export function blockSourceReplacements(element: Pick<Element, "getAttribute">):
   } catch { return []; }
 }
 
+function markQuestionItems(block: Element): void {
+  if (!block.classList?.contains("feuillets-role-questions") && block.getAttribute?.("data-callout") !== "questions") return;
+  let index = 0;
+  const visit = (node: Element, inListItem: boolean): void => {
+    for (const child of Array.from(node.children ?? [])) {
+      const tag = child.tagName?.toUpperCase();
+      if (tag === "LI" && !inListItem && node.tagName?.toUpperCase() === "OL") {
+        child.setAttribute(SOURCE_QUESTION_INDEX_ATTR, String(index++));
+        visit(child, true);
+      } else {
+        visit(child, inListItem || tag === "LI");
+      }
+    }
+  };
+  visit(block, false);
+}
+
+function countImgsInElement(el: Element): number {
+  let count = 0;
+  for (const child of Array.from(el.children ?? [])) {
+    if (child.tagName?.toUpperCase() === "IMG") count++;
+    else count += countImgsInElement(child);
+  }
+  return count;
+}
+
+function markNestedImages(block: Element, source: string | undefined): void {
+  const isBlockquoteOrCallout = block.tagName?.toUpperCase() === "BLOCKQUOTE"
+    || Boolean(block.classList?.contains("feuillets-semantic-role"))
+    || Boolean(block.classList?.contains("callout"))
+    || Boolean(block.getAttribute?.("data-callout"));
+  if (!isBlockquoteOrCallout || !source) return;
+  const candidates: Element[] = [];
+  const visit = (node: Element): void => {
+    for (const child of Array.from(node.children ?? [])) {
+      const tag = child.tagName?.toUpperCase();
+      if (tag === "BLOCKQUOTE" || tag === "TABLE" || tag === "OL" || tag === "UL" || tag === "LI") continue;
+      if (child.classList?.contains("callout-title")) continue;
+      if ((tag === "P" || tag === "FIGURE") && countImgsInElement(child) === 1 && (child.textContent || "").trim() === "") {
+        candidates.push(child);
+        continue;
+      }
+      visit(child);
+    }
+  };
+  visit(block);
+  if (!candidates.length) return;
+  const sourceImages = source.split("\n").slice(1).filter(isNestedImageLine);
+  if (sourceImages.length !== candidates.length) return;
+  candidates.forEach((element, index) => element.setAttribute(SOURCE_IMAGE_INDEX_ATTR, String(index)));
+}
+
+function stampBlockSourceAttributes(el: Element, path: string, pos: SourceBlockPosition): void {
+  if (typeof el.setAttribute !== "function") return;
+  el.setAttribute(SOURCE_BLOCK_PATH_ATTR, path);
+  el.setAttribute(SOURCE_START_LINE_ATTR, String(pos.start.line));
+  el.setAttribute(SOURCE_START_COL_ATTR, String(pos.start.col));
+  el.setAttribute(SOURCE_END_LINE_ATTR, String(pos.end.line));
+  el.setAttribute(SOURCE_END_COL_ATTR, String(pos.end.col));
+  if (pos.text !== undefined) el.setAttribute(SOURCE_TEXT_ATTR, pos.text);
+  if (pos.replacements?.length) el.setAttribute(SOURCE_REPLACEMENTS_ATTR, JSON.stringify(pos.replacements));
+  markQuestionItems(el);
+  markNestedImages(el, pos.text);
+}
+
+/** Repérage fail-closed pour un feuillet rendu seul (sans marqueur textuel
+ * `FEUILLETS-SRC:`, ex. mode Scène). Abandonne dès que le nombre d'éléments
+ * DOM réels ne correspond pas exactement à `leadingSkip + sections.length`. */
+export function applySingleFileBlockSourceMarkers(
+  containerEl: { children: ArrayLike<Element> },
+  path: string,
+  info: SourceBlockMap | null | undefined,
+): void {
+  if (!path || !info || !info.sections.length) return;
+  const children = Array.from(containerEl.children);
+  const need = info.leadingSkip + info.sections.length;
+  if (children.length !== need) return;
+  children.slice(info.leadingSkip).forEach((el, i) => stampBlockSourceAttributes(el, path, info.sections[i]));
+}
+
 export function applyBlockSourceMarkers(
   containerEl: MarkerHost,
   blocksByPath: ReadonlyMap<string, SourceBlockMap>
 ): void {
-  const markers = Array.from(containerEl.querySelectorAll("p")).filter((el) =>
-    (el.textContent || "").trim().startsWith(SOURCE_MARKER_PREFIX)
-  );
+  const markers = Array.from(containerEl.querySelectorAll("p")).filter(isSourceMarkerElement);
 
   for (const marker of markers) {
     const path = (marker.textContent || "").trim().slice(SOURCE_MARKER_PREFIX.length).trim();
@@ -205,24 +308,14 @@ export function applyBlockSourceMarkers(
     const need = info.leadingSkip + info.sections.length;
     const collected: Element[] = [];
     let node: Element | null = marker.nextElementSibling;
-    while (node && collected.length < need) {
+    while (node && !isSourceMarkerElement(node) && collected.length < need) {
       collected.push(node);
       node = node.nextElementSibling;
     }
-    if (collected.length < need) continue; // pas assez de blocs réels : abandon
+    if (collected.length < need) continue; // pas assez de blocs avant le feuillet suivant : abandon fail-closed
 
     const bodyBlocks = collected.slice(info.leadingSkip);
-    bodyBlocks.forEach((el, i) => {
-      if (typeof el.setAttribute !== "function") return;
-      const pos = info.sections[i];
-      el.setAttribute(SOURCE_BLOCK_PATH_ATTR, path);
-      el.setAttribute(SOURCE_START_LINE_ATTR, String(pos.start.line));
-      el.setAttribute(SOURCE_START_COL_ATTR, String(pos.start.col));
-      el.setAttribute(SOURCE_END_LINE_ATTR, String(pos.end.line));
-      el.setAttribute(SOURCE_END_COL_ATTR, String(pos.end.col));
-      if (pos.text !== undefined) el.setAttribute(SOURCE_TEXT_ATTR, pos.text);
-      if (pos.replacements?.length) el.setAttribute(SOURCE_REPLACEMENTS_ATTR, JSON.stringify(pos.replacements));
-    });
+    bodyBlocks.forEach((el, i) => stampBlockSourceAttributes(el, path, info.sections[i]));
   }
 }
 
@@ -330,4 +423,232 @@ export function renderedOffsetToSourceOffset(source: string, rendered: string, o
   const text = substitutedText(source, replacements);
   const transformed = text === rendered ? offset : verifiedTextOffsets(text, rendered)?.rendered[offset];
   return transformed === null || transformed === undefined ? null : substitutedOffset(transformed, replacements, true);
+}
+
+export interface PreviewLayoutBlockTarget {
+  path: string;
+  blockEl: Element;
+  startLine: number;
+  startCol: number;
+  isParagraph: boolean;
+  isImage: boolean;
+  isNestedImage: boolean;
+  isQuestionsBlock: boolean;
+  nestedImageIndex: number | null;
+  questionIndex: number | null;
+  target: DocumentLayoutTarget;
+  context: LayoutDirectiveContext;
+}
+
+/** Finds the source-mapped block element for a Preview DOM event target,
+ * including padding clicks inside `.feuillets-doc-media-figure`. */
+export function previewLayoutBlockElement(targetEl: Element | null): Element | null {
+  if (!targetEl || typeof targetEl.closest !== "function") return null;
+  const direct = targetEl.closest(`[${SOURCE_START_LINE_ATTR}]`);
+  if (direct) return direct;
+  const figure = targetEl.closest(".feuillets-doc-media-figure");
+  if (!figure) return null;
+  const candidates = figure.querySelectorAll(`[${SOURCE_START_LINE_ATTR}]`);
+  return candidates.length === 1 ? candidates[0] : null;
+}
+
+/** Strict fail-closed resolution of a clicked Preview block back to its exact
+ * Markdown source block and optional numbered question item. Returns null if
+ * any attribute is missing, if the block belongs to a front page, if the live
+ * or disk content no longer matches the rendered source text verbatim at the
+ * exact line/column offsets, or if the anchor cannot round-trip unambiguously. */
+export function resolvePreviewLayoutTarget(
+  targetEl: Element | null,
+  currentContent: string,
+  diskContent?: string,
+): PreviewLayoutBlockTarget | null {
+  const blockEl = previewLayoutBlockElement(targetEl);
+  if (!blockEl) return null;
+  if (typeof blockEl.closest === "function" && blockEl.closest(".feuillets-frontpage")) return null;
+
+  const path = blockEl.getAttribute(SOURCE_BLOCK_PATH_ATTR);
+  const startLine = Number(blockEl.getAttribute(SOURCE_START_LINE_ATTR));
+  const startCol = Number(blockEl.getAttribute(SOURCE_START_COL_ATTR));
+  const endLine = Number(blockEl.getAttribute(SOURCE_END_LINE_ATTR));
+  const endCol = Number(blockEl.getAttribute(SOURCE_END_COL_ATTR));
+  const expectedText = blockEl.getAttribute(SOURCE_TEXT_ATTR);
+
+  if (
+    !path || expectedText === null || expectedText.length === 0
+    || !Number.isInteger(startLine) || startLine < 0
+    || !Number.isInteger(startCol) || startCol < 0
+    || !Number.isInteger(endLine) || endLine < startLine
+    || !Number.isInteger(endCol) || endCol < 0
+  ) {
+    return null;
+  }
+
+  const startOffset = lineColToOffset(currentContent, { line: startLine, ch: startCol });
+  const endOffset = lineColToOffset(currentContent, { line: endLine, ch: endCol });
+  if (endOffset <= startOffset || currentContent.slice(startOffset, endOffset) !== expectedText) return null;
+
+  if (diskContent !== undefined && diskContent !== currentContent) {
+    const diskStart = lineColToOffset(diskContent, { line: startLine, ch: startCol });
+    const diskEnd = lineColToOffset(diskContent, { line: endLine, ch: endCol });
+    if (diskStart !== startOffset || diskEnd !== endOffset || diskContent.slice(diskStart, diskEnd) !== expectedText) {
+      return null;
+    }
+  }
+
+  const blocks = documentLayoutBlocks(currentContent);
+  const blockIndex = blocks.findIndex(
+    (candidate) => candidate.startOffset === startOffset && candidate.endOffset === endOffset,
+  );
+  if (blockIndex < 0) return null;
+  const block = blocks[blockIndex];
+
+  const blockAnchor = createSourceAnchor(currentContent, block.startOffset, block.endOffset);
+  if (!blockAnchor) return null;
+  const verifiedBlock = resolveSourceAnchor(blockAnchor, currentContent);
+  if (!verifiedBlock || verifiedBlock.start !== block.startOffset || verifiedBlock.end !== block.endOffset) return null;
+
+  // 1. Nested standalone image inside a blockquote / semantic callout (strictly disjoint from parent block).
+  if (block.kind === "blockquote" && targetEl && typeof targetEl.closest === "function") {
+    const nestedImgEl = targetEl.closest(`[${SOURCE_IMAGE_INDEX_ATTR}]`);
+    if (nestedImgEl && nestedImgEl !== blockEl && typeof blockEl.contains === "function" && blockEl.contains(nestedImgEl)) {
+      const strictBlock = resolveParagraphSourceAnchor(blockAnchor, currentContent);
+      if (!strictBlock || strictBlock.start !== startOffset || strictBlock.end !== endOffset) return null;
+      const imageIndex = nestedImgEl.getAttribute(SOURCE_IMAGE_INDEX_ATTR);
+      const idx = imageIndex && /^\d+$/u.test(imageIndex) ? Number(imageIndex) : -1;
+      const imageRanges = nestedImageLineRanges(currentContent, block);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= imageRanges.length) return null;
+      const range = imageRanges[idx];
+      const nestedAnchor = createSourceAnchor(currentContent, range.start, range.end);
+      const verifiedNested = nestedAnchor ? resolveNestedImageTarget(nestedAnchor, currentContent, blocks) : null;
+      if (!nestedAnchor || !verifiedNested || verifiedNested.start !== range.start || verifiedNested.end !== range.end) return null;
+      if (diskContent !== undefined && diskContent !== currentContent) {
+        const diskNested = resolveNestedImageTarget(nestedAnchor, diskContent);
+        const diskBlock = resolveParagraphSourceAnchor(blockAnchor, diskContent);
+        if (!diskBlock || diskBlock.start !== startOffset || diskBlock.end !== endOffset) return null;
+        if (!diskNested || diskNested.start !== range.start || diskNested.end !== range.end
+          || diskNested.block.startOffset !== startOffset || diskNested.block.endOffset !== endOffset) return null;
+      }
+      return {
+        path,
+        blockEl,
+        startLine: range.line,
+        startCol: 0,
+        isParagraph: false,
+        isImage: false,
+        isNestedImage: true,
+        isQuestionsBlock: false,
+        nestedImageIndex: idx,
+        questionIndex: null,
+        target: { nestedImageAnchor: nestedAnchor },
+        context: {
+          block: {
+            kind: block.kind,
+            role: block.role ?? null,
+            start: block.startLine,
+            end: block.endLine,
+            startOffset: block.startOffset,
+            endOffset: block.endOffset,
+            anchor: blockAnchor,
+          },
+          nestedImage: { anchor: nestedAnchor, range: { start: range.line, end: range.line, startOffset: range.start, endOffset: range.end } },
+          question: null,
+          pagination: false,
+        },
+      };
+    }
+  }
+
+  // 2. Collective `[!questions]` block header anchor (strictly disjoint from every individual question line).
+  let blockAnswerAnchor: SourceAnchor | undefined;
+  const isQuestionsBlock = block.role === "questions";
+  if (isQuestionsBlock) {
+    const header = questionsHeaderLineRange(currentContent, block);
+    const headerAnchor = header ? createSourceAnchor(currentContent, header.start, header.end) : null;
+    const verifiedHeader = headerAnchor ? resolveQuestionsBlockTarget(headerAnchor, currentContent, blocks) : null;
+    if (headerAnchor && verifiedHeader && verifiedHeader.block.startOffset === block.startOffset) {
+      blockAnswerAnchor = headerAnchor;
+    }
+  }
+
+  let questionIndex: number | null = null;
+  let questionAnchor: SourceAnchor | undefined;
+  let questionRange: { start: number; end: number; startOffset: number; endOffset: number } | null = null;
+  if (isQuestionsBlock && targetEl && typeof targetEl.closest === "function") {
+    const questionEl = targetEl.closest(`[${SOURCE_QUESTION_INDEX_ATTR}]`);
+    if (questionEl && (questionEl === blockEl || (typeof blockEl.contains === "function" && blockEl.contains(questionEl)))) {
+      const idx = Number.parseInt(questionEl.getAttribute(SOURCE_QUESTION_INDEX_ATTR) || "", 10);
+      if (Number.isInteger(idx) && idx >= 0) {
+        const lines = currentContent.split("\n");
+        const questionLines: number[] = [];
+        for (let line = block.startLine + 1; line <= block.endLine; line++) {
+          if (/^\s*>\s*\d+[.)]\s+/u.test(lines[line] ?? "")) questionLines.push(line);
+        }
+        if (idx >= questionLines.length) return null;
+        const qLine = questionLines[idx];
+        let qStart = 0;
+        for (let i = 0; i < qLine; i++) qStart += lines[i].length + 1;
+        const qEnd = qStart + lines[qLine].length;
+        const anchor = createSourceAnchor(currentContent, qStart, qEnd);
+        const verifiedQ = anchor ? resolveQuestionItemTarget(anchor, currentContent, blocks) : null;
+        if (!anchor || !verifiedQ || verifiedQ.start !== qStart || verifiedQ.end !== qEnd) return null;
+        questionIndex = idx;
+        questionAnchor = anchor;
+        questionRange = { start: qLine, end: qLine, startOffset: qStart, endOffset: qEnd };
+      }
+    }
+  }
+
+  const isParagraph = isOrdinaryLayoutParagraph(currentContent, block);
+  const isImage = block.kind === "image";
+
+  let pairPartnerAnchor: SourceAnchor | undefined;
+  const partnerBlock = pairPartnerBlockFor(blockIndex, blocks);
+  if (partnerBlock) {
+    const candidatePartner = createSourceAnchor(currentContent, partnerBlock.startOffset, partnerBlock.endOffset);
+    const verifiedPair = candidatePartner ? resolvePairWithNextTarget(blockAnchor, candidatePartner, currentContent, blocks) : null;
+    if (candidatePartner && verifiedPair && verifiedPair.first.startOffset === block.startOffset && verifiedPair.second.startOffset === partnerBlock.startOffset) {
+      let diskOk = true;
+      if (diskContent !== undefined && diskContent !== currentContent) {
+        const diskPair = resolvePairWithNextTarget(blockAnchor, candidatePartner, diskContent);
+        diskOk = Boolean(diskPair && diskPair.first.startOffset === block.startOffset && diskPair.second.startOffset === partnerBlock.startOffset);
+      }
+      if (diskOk) pairPartnerAnchor = candidatePartner;
+    }
+  }
+
+  return {
+    path,
+    blockEl,
+    startLine,
+    startCol,
+    isParagraph,
+    isImage,
+    isNestedImage: false,
+    isQuestionsBlock,
+    nestedImageIndex: null,
+    questionIndex,
+    target: {
+      paginationAnchor: blockAnchor,
+      pairPartnerAnchor,
+      paragraphAnchor: isParagraph ? blockAnchor : undefined,
+      imageAnchor: isImage ? blockAnchor : undefined,
+      blockAnswerAnchor,
+      questionAnchor,
+    },
+    context: {
+      block: {
+        kind: block.kind,
+        role: block.role ?? null,
+        start: block.startLine,
+        end: block.endLine,
+        startOffset: block.startOffset,
+        endOffset: block.endOffset,
+        anchor: blockAnchor,
+      },
+      blockAnswerAnchor,
+      pairPartnerAnchor,
+      question: questionRange ? { anchor: questionRange } : null,
+      pagination: true,
+    },
+  };
 }

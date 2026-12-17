@@ -901,3 +901,27 @@ test("PDF : une exception lors de la fermeture du document libère l’écouteur
   assert.equal(dom.body.children.length, 0);
   assert.equal(window.timers.size, 0);
 });
+
+test("PDF : un bloc dépassant la hauteur utile déclenche une notification native Obsidian", async t => {
+  const { app, notifications } = setupPrintTest(t);
+  const origDescScroll = Object.getOwnPropertyDescriptor(FakeElement.prototype, "scrollHeight");
+  const origDescClient = Object.getOwnPropertyDescriptor(FakeElement.prototype, "clientHeight");
+  Object.defineProperties(FakeElement.prototype, {
+    scrollHeight: { configurable: true, get() { return this.children.reduce((sum, c) => sum + c.offsetHeight, 0) || this.offsetHeight; } },
+    clientHeight: { configurable: true, get() { const h = Number.parseFloat(this.style?.height); return Number.isFinite(h) ? h : this.offsetHeight; } },
+  });
+  t.after(() => {
+    if (origDescScroll) Object.defineProperty(FakeElement.prototype, "scrollHeight", origDescScroll);
+    else delete FakeElement.prototype.scrollHeight;
+    if (origDescClient) Object.defineProperty(FakeElement.prototype, "clientHeight", origDescClient);
+    else delete FakeElement.prototype.clientHeight;
+  });
+  MarkdownRenderer.render = async (_app, _markdown, container) => {
+    container.appendChild(element("figure", "Très grande figure indivisible", 2500));
+  };
+  await exportPdf(app, {}, printInput);
+  const warning = notifications.find(([message]) => /dépassent la hauteur utile/u.test(message));
+  assert.ok(warning, "une Notice native doit signaler le risque de troncature PDF");
+  assert.match(warning[0], /page\(s\) 2/u);
+  assert.equal(warning[1], 10000);
+});

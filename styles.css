@@ -1681,7 +1681,7 @@ body:not(.feuillets-indent) .feuillets-indent-widget {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: var(--size-4-2);
   margin-bottom: 10px;
 }
 
@@ -1717,13 +1717,15 @@ body:not(.feuillets-indent) .feuillets-indent-widget {
   font-weight: normal;
   color: var(--text-muted);
   text-transform: capitalize;
-  min-width: 9em;
+  flex: 0 1 9em;
+  min-width: 0;
+  overflow-wrap: anywhere;
   text-align: center;
 }
 
 .feuillets-journal-grid {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: var(--size-4-1);
 }
 
@@ -5778,15 +5780,12 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
 }
 
 /* 2. NEUTRALISATION ET TRANSPARENCE TOTALE DES ICÔNES SECONDAIRES (Y COMPRIS AU SURVOL)
-   Négation par classes EXPLICITES (Phase 2) : les seuls boutons CTA Export
-   sont .feuillets-export-cta / .feuillets-compile-export-btn /
-   .feuillets-preview-export-launch — tout le reste (Éléments inclus,
-   Régler visuellement, Actualiser, fermer…) est une action secondaire
-   normale, même si sa classe contient le mot « export ». */
+   Les CTA d’export sont exclus par leurs classes explicites, notamment
+   .feuillets-edition-quickexport-cta qui conserve le style natif .mod-cta. */
 .feuillets-sidebar-tab-bar .feuillets-tab-btn,
 .feuillets-sidebar-tab-bar button,
-.feuillets-sidebar-content button:not(.feuillets-export-cta):not(.feuillets-compile-export-btn):not(.feuillets-preview-export-launch):not(.feuillets-edition-export-cta):where(:not(.feuillets-rewrite-primary, .feuillets-rewrite-current)),
-.feuillets-sidebar-container button:not(.feuillets-export-cta):not(.feuillets-compile-export-btn):not(.feuillets-preview-export-launch):not(.feuillets-edition-export-cta):where(:not(.feuillets-rewrite-primary, .feuillets-rewrite-current)),
+.feuillets-sidebar-content button:not(.feuillets-export-cta):not(.feuillets-compile-export-btn):not(.feuillets-preview-export-launch):not(.feuillets-edition-quickexport-cta):where(:not(.feuillets-rewrite-primary, .feuillets-rewrite-current, .feuillets-edition-filter-chip)),
+.feuillets-sidebar-container button:not(.feuillets-export-cta):not(.feuillets-compile-export-btn):not(.feuillets-preview-export-launch):not(.feuillets-edition-quickexport-cta):where(:not(.feuillets-rewrite-primary, .feuillets-rewrite-current, .feuillets-edition-filter-chip)),
 .feuillets-sidebar-content .clickable-icon,
 .feuillets-research-container button:not(.feuillets-btn-primary),
 .feuillets-research-container .clickable-icon,
@@ -5798,7 +5797,7 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
 }
 
 .feuillets-sidebar-tab-bar .feuillets-tab-btn:hover,
-.feuillets-sidebar-content button:not(.feuillets-export-cta):not(.feuillets-compile-export-btn):not(.feuillets-preview-export-launch):not(.feuillets-edition-export-cta):where(:not(.feuillets-rewrite-primary, .feuillets-rewrite-current)):hover,
+.feuillets-sidebar-content button:not(.feuillets-export-cta):not(.feuillets-compile-export-btn):not(.feuillets-preview-export-launch):not(.feuillets-edition-quickexport-cta):where(:not(.feuillets-rewrite-primary, .feuillets-rewrite-current, .feuillets-edition-filter-chip)):hover,
 .feuillets-sidebar-content .clickable-icon:hover,
 .feuillets-research-container button:not(.feuillets-btn-primary):hover,
 .feuillets-research-container .clickable-icon:hover,
@@ -5862,6 +5861,9 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
   margin-bottom: var(--size-4-2);
   max-width: 100%;
 }
+.feuillets-sidebar-edition-actions .clickable-icon {
+  opacity: 1;
+}
 .feuillets-sidebar-edition-export-host {
   display: flex;
   flex: 1 1 auto;
@@ -5878,6 +5880,148 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
   flex: 1 1 auto;
   min-width: 0;
   max-width: 100%;
+}
+.feuillets-sidebar-project .feuillets-notes-section-head.feuillets-clickable .feuillets-notes-section-title {
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: var(--font-normal);
+  color: var(--text-normal);
+}
+.feuillets-edition-nav-chevron {
+  margin-inline-start: auto;
+}
+.feuillets-edition-active-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-1);
+  padding: 0 var(--size-4-1) var(--size-4-2);
+  margin-bottom: var(--size-4-1);
+  border-bottom: 1px solid var(--background-modifier-border);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  min-width: 0;
+  max-width: 100%;
+}
+.feuillets-edition-summary-meta {
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.feuillets-edition-summary-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-4-1);
+  min-width: 0;
+  max-width: 100%;
+}
+.feuillets-sidebar-content button.feuillets-edition-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-4-1);
+  height: auto;
+  min-height: 22px;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 2px var(--size-4-2);
+  border: 1px solid color-mix(in srgb, var(--interactive-accent) 30%, transparent);
+  border-radius: var(--radius-s);
+  background: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+  box-shadow: none;
+  color: var(--text-normal);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-medium);
+  line-height: 1.3;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.feuillets-sidebar-content button.feuillets-edition-filter-chip:hover {
+  background: color-mix(in srgb, var(--interactive-accent) 22%, transparent);
+  border-color: color-mix(in srgb, var(--interactive-accent) 50%, transparent);
+  color: var(--text-normal);
+  box-shadow: none;
+}
+.feuillets-sidebar-content button.feuillets-edition-filter-chip.is-error {
+  background: color-mix(in srgb, var(--text-error) 14%, transparent);
+  border-color: color-mix(in srgb, var(--text-error) 35%, transparent);
+  color: var(--text-error);
+}
+.feuillets-edition-row-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  flex: 0 0 auto;
+}
+.feuillets-edition-row-chevron svg {
+  width: 14px;
+  height: 14px;
+}
+.feuillets-publication-active-section {
+  margin-bottom: var(--size-4-3);
+}
+.feuillets-publication-active-section .feuillets-setting-compact {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--size-4-1);
+  padding: var(--size-4-1) 0;
+  min-width: 0;
+}
+.feuillets-publication-active-section .feuillets-setting-compact .setting-item-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-right: var(--size-4-1);
+}
+.feuillets-publication-active-section .feuillets-setting-compact .setting-item-control {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.feuillets-publication-active-section .feuillets-setting-compact select {
+  max-width: 100%;
+  min-width: 0;
+}
+.feuillets-publication-section {
+  margin-top: var(--size-4-3);
+}
+.feuillets-sidebar-content .feuillets-edition-composition-container .feuillets-publication-section .feuillets-content-item {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--size-4-1);
+  padding: var(--size-4-2);
+  border: 1px solid var(--background-modifier-border);
+}
+.feuillets-sidebar-content .feuillets-edition-composition-container .feuillets-publication-section .feuillets-content-item-selected {
+  border-color: color-mix(in srgb, var(--interactive-accent) 55%, var(--background-modifier-border));
+}
+.feuillets-sidebar-content .feuillets-edition-composition-container .feuillets-publication-section .feuillets-content-item-actions {
+  width: 100%;
+  justify-content: flex-end;
+}
+.feuillets-layout-workspace .feuillets-composition-inline-toggle .feuillets-edition-row,
+.feuillets-layout-workspace .feuillets-edition-row.feuillets-composition-inline-toggle {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-4-2);
+}
+.feuillets-layout-workspace .feuillets-composition-inline-toggle .feuillets-edition-row .feuillets-properties-key,
+.feuillets-layout-workspace .feuillets-edition-row.feuillets-composition-inline-toggle .feuillets-properties-key {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+.feuillets-layout-workspace .feuillets-composition-inline-toggle .feuillets-edition-row .feuillets-edition-row-control,
+.feuillets-layout-workspace .feuillets-edition-row.feuillets-composition-inline-toggle .feuillets-edition-row-control {
+  flex: 0 0 auto;
+  width: auto;
+  justify-content: flex-end;
 }
 
 /* 3. BINDER SEARCH INLINE & CONTENUS */
@@ -6044,7 +6188,8 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
   cursor: default;
 }
 
-.feuillets-search-bar button:focus-visible {
+.feuillets-search-bar button:focus-visible,
+.feuillets-sidebar-project .feuillets-notes-section-head.feuillets-clickable:focus-visible {
   outline: 2px solid var(--background-modifier-border-focus);
   outline-offset: 1px;
 }
@@ -9376,7 +9521,6 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
   font-size: var(--font-ui-medium);
   font-weight: var(--font-semibold, 600);
   color: var(--text-normal);
-  text-transform: uppercase;
 }
 
 /* Finition locale de l'espace central Édition. Toutes les adaptations de
@@ -9774,7 +9918,6 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
   font-size: var(--font-ui-medium);
   font-weight: var(--font-semibold, 600);
   color: var(--text-normal);
-  text-transform: uppercase;
 }
 
 .feuillets-layout-workspace .feuillets-layout-nav-item {
@@ -9924,6 +10067,12 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
   .feuillets-layout-workspace .feuillets-layout-inspector .setting-item-control {
     width: 100%;
     justify-content: flex-start;
+    flex-wrap: nowrap;
+    gap: var(--size-4-1);
+  }
+
+  .feuillets-layout-workspace .feuillets-layout-inspector .setting-item-control button.clickable-icon {
+    flex: 0 0 auto;
   }
 
   .feuillets-layout-workspace .feuillets-layout-inspector
@@ -9932,6 +10081,8 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
     .setting-item-control input[type="number"],
   .feuillets-layout-workspace .feuillets-layout-inspector
     .setting-item-control select {
+    flex: 1 1 auto;
+    min-width: 0;
     width: 100%;
     max-width: 100%;
   }

@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { builtinModules } from "node:module";
 import { build } from "esbuild";
 import { chromium } from "playwright";
 import { readFileSync } from "node:fs";
 import { Document, Packer } from "docx";
 import JSZip from "jszip";
+import { inspectPanel, PANEL_LOCALES, PANEL_THEMES, PANEL_WIDTHS, recordPanelCase } from "./helpers/ui-contract-browser.js";
 import { blockToParagraphs } from "../src/services/docx-blocks.js";
 
 test("Edition refresh and local interactions preserve mounted controls", async (t) => {
@@ -23,7 +25,7 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       export { ExportPanel } from "./src/ui/export-panel.ts";
       export { DEFAULT_SETTINGS } from "./src/default-settings.ts";
       export * from "./src/constants.ts";
-      export { t } from "./src/i18n/index.ts";
+      export { t, setLocale } from "./src/i18n/index.ts";
       export { createFakeVault } from "./test/helpers/fake-vault.ts";
       export { resolveExportTemplateV2, listExportTemplates } from "./src/services/export-templates-custom.ts";
       export { registerOuvrage } from "./src/services/editorial-roots.ts";
@@ -78,6 +80,7 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       HTMLElement.prototype.toggleClass = function (name, on) { this.classList.toggle(name, on); };
       HTMLElement.prototype.setText = function (value) { this.textContent = value; return this; };
       HTMLElement.prototype.setAttr = function (name, value) { this.setAttribute(name, value); };
+      HTMLElement.prototype.getAttr = function (name) { return this.getAttribute(name); };
       HTMLElement.prototype.isShown = function () { return !this.hidden; };
       document.head.appendChild(make("style", { text: ".feuillets-sidebar-container { height: 220px; overflow: auto; } .feuillets-edition-row, .setting-item { min-height: 60px; }" }));
 
@@ -245,7 +248,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       f.third = await f.app.vault.create(`${f.root.path}/Front/Third.md`, ":::titre: Third title\nUser content\n");
       f.frontmatter.set(f.second.path, { type: "titre", compile: false });
       f.frontmatter.set(f.third.path, { type: "titre", compile: false, note: "Keep this property" });
-      await f.navigate("compositionSummary.beforeManuscript");
       await f.navigate("preview.export.firstPage");
       f.panel = f.workspaceContent.compositionContent.firstPagePanel;
       f.picker = f.container.querySelector(`[aria-label="${f.api.t("preview.export.usedFrontFile")}"]`);
@@ -282,7 +284,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
         await f.navigate("modal.layout.categoryPage");
         f.editor.select("firstPage");
       } else {
-        await f.navigate("compositionSummary.beforeManuscript");
         await f.navigate("preview.export.firstPage");
         f.editor = f.workspaceContent.compositionContent.layoutEditor;
       }
@@ -366,7 +367,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
           f.api.EditionWorkspaceContent.prototype.render = render;
         }
       }
-      await f.navigate("compositionSummary.theManuscript");
       await f.navigate("compositionSummary.structureRow");
       f.content = f.workspaceContent.compositionContent;
       const labels = {
@@ -406,11 +406,156 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     return page;
   }
 
+  await t.test("Narrow Edition matrix uses production markup and CSS in Chromium", async (context) => {
+    const page = await open(context, "home");
+    await page.addStyleTag({ content: readFileSync("styles.css", "utf8") });
+    // Native theme tokens are provided by Obsidian in the live test.
+    await page.addStyleTag({ content: `body {
+      --font-interface: sans-serif; --font-ui-small: 13px; --font-ui-smaller: 12px;
+      --size-4-1: 4px; --size-4-2: 8px; --size-4-3: 12px; --size-4-4: 16px;
+      --text-normal: #222; --text-muted: #555; --background-secondary: #eee;
+      --interactive-accent: #6954b5; --interactive-accent-hover: #58439c; --text-on-accent: white;
+      --background-modifier-border-focus: #6954b5;
+    } body.theme-dark { --text-normal: #eee; --text-muted: #bbb; --background-secondary: #222; }
+    button.mod-cta { background-color: var(--interactive-accent); color: var(--text-on-accent); }
+    button.mod-cta:hover { background-color: var(--interactive-accent-hover); }
+    .feuillets-sidebar-container { color: var(--text-normal); background: var(--background-secondary); }` });
+    const panel = page.locator(".feuillets-sidebar-container");
+    const back = panel.locator(".feuillets-notes-back-bar button:visible");
+    const nav = panel.locator(".feuillets-sidebar-project .feuillets-notes-section-head.feuillets-clickable");
+    const exportButton = panel.locator(".feuillets-edition-quickexport-cta");
+    const fill = () => exportButton.evaluate(button => getComputedStyle(button).backgroundColor);
+    const findings = [];
+    await page.mouse.move(900, 600);
+    for (const locale of PANEL_LOCALES) for (const theme of PANEL_THEMES) for (const width of PANEL_WIDTHS) {
+      const scenario = `${locale}/${theme}/${width}`;
+      await page.evaluate(async ({ locale, theme, width }) => {
+        const f = window.fixture;
+        f.api.setLocale(locale);
+        f.container.style.width = `${width}px`;
+        document.body.className = `theme-${theme}`;
+        await f.sidebar.openEditionPage("home");
+      }, { locale, theme, width });
+      assert.equal(await panel.locator("#feuillets-tab-project").getAttribute("aria-label"), locale === "fr" ? "Édition" : "Edition");
+      assert.equal(await nav.count(), 2);
+      assert.equal(await fill(), "rgb(105, 84, 181)");
+      await exportButton.hover();
+      assert.equal(await fill(), "rgb(88, 67, 156)");
+      await page.mouse.move(900, 600);
+      recordPanelCase(findings, `${scenario}/home`, await inspectPanel(panel, width));
+      assert.equal(await nav.first().getAttribute("role"), "button");
+      assert.equal(await nav.first().getAttribute("tabindex"), "0");
+      await exportButton.focus();
+      await page.keyboard.press("Tab");
+      assert.equal(await nav.first().evaluate(row => document.activeElement === row && getComputedStyle(row).outlineStyle === "solid"), true);
+      await page.keyboard.press("Enter");
+      await back.waitFor();
+      await page.mouse.move(900, 600);
+      assert.equal(await fill(), "rgb(105, 84, 181)");
+      recordPanelCase(findings, `${scenario}/composition`, await inspectPanel(panel, width));
+      await back.press("Space");
+      await nav.first().waitFor();
+    }
+    // Keep individual scenario fingerprints so one fix cannot pay for a new regression.
+    const { inventory, assertWithinBaseline } = await import(pathToFileURL(resolve("scripts/ui-contract/baseline.mjs")).href);
+    const baseline = JSON.parse(readFileSync("scripts/ui-contract/chromium-baseline.json", "utf8"));
+    const actual = inventory(findings);
+    assertWithinBaseline(actual, baseline);
+    assertWithinBaseline(baseline, inventory(findings));
+    await panel.evaluate(root => {
+      const injected = document.createElement("div");
+      injected.style.minWidth = "1800px";
+      root.appendChild(injected);
+    });
+    const mutated = await inspectPanel(panel, PANEL_WIDTHS.at(-1));
+    assert.ok(mutated.some(finding => finding.name === "overflow" && finding.magnitude > 1000));
+    const mutation = [];
+    recordPanelCase(mutation, "controlled-mutation", mutated);
+    assert.throws(() => assertWithinBaseline(inventory([...findings, ...mutation]), baseline), /New violations/);
+  });
+
+  await t.test("First page with populated Front keeps labels and controls non-overlapping at 250, 300 and 400 px", async (context) => {
+    const page = await open(context, "composition");
+    await page.addStyleTag({ content: readFileSync("styles.css", "utf8") });
+    await page.addStyleTag({ content: `body {
+      --font-interface: sans-serif; --font-ui-small: 13px; --font-ui-smaller: 12px;
+      --size-4-1: 4px; --size-4-2: 8px; --size-4-3: 12px; --size-4-4: 16px;
+    }` });
+    await page.evaluate(async () => {
+      const f = window.fixture;
+      await f.app.vault.modify(
+        f.titleFile,
+        "---\ntype: titre\ncompile: true\n---\n:::titre: **NEFES**\n:::sous-titre: *Chroniques de l'atelier*\n:::auteur: Halim Yalcin\n:::mots: *Édition de référence*\n:::image: ![[couverture.png]]\n"
+      );
+      await f.navigate("preview.export.firstPage");
+    });
+    for (const width of PANEL_WIDTHS) {
+      const result = await page.evaluate((panelWidth) => {
+        const f = window.fixture;
+        f.container.style.width = `${panelWidth}px`;
+        const panelRect = f.container.getBoundingClientRect();
+        const contentInspector = f.container.querySelector(".feuillets-composition-body .feuillets-layout-inspector");
+        const items = [...contentInspector.querySelectorAll(".setting-item")];
+        const overlaps = [];
+        const overflows = [];
+        for (const item of items) {
+          const nameEl = item.querySelector(".setting-item-name");
+          const controlEl = item.querySelector(".setting-item-control");
+          if (!nameEl || !controlEl) continue;
+          const a = nameEl.getBoundingClientRect();
+          const b = controlEl.getBoundingClientRect();
+          const overlapX = a.right > b.left + 1 && a.left < b.right - 1;
+          const overlapY = a.bottom > b.top + 1 && a.top < b.bottom - 1;
+          if (overlapX && overlapY) overlaps.push(nameEl.textContent);
+          if (b.right > panelRect.right + 1) overflows.push(nameEl.textContent);
+        }
+        const titleInput = f.container.querySelector(`[aria-label="${f.api.t("preview.firstPageField.title")}"]`);
+        const subtitleInput = f.container.querySelector(`[aria-label="${f.api.t("preview.firstPageField.subtitle")}"]`);
+        return { itemCount: items.length, overlaps, overflows, title: titleInput?.value, subtitle: subtitleInput?.value };
+      }, width);
+      assert.equal(result.itemCount, 7, `${width}px: 7 FirstPagePanel settings rendered`);
+      assert.deepEqual(result.overlaps, [], `${width}px: zero label/control overlap`);
+      assert.deepEqual(result.overflows, [], `${width}px: zero control overflow`);
+      assert.equal(result.title, "NEFES");
+      assert.equal(result.subtitle, "Chroniques de l'atelier");
+    }
+  });
+
+  await t.test("Journal keeps its controls and calendar columns within the narrow panel", async (context) => {
+    const page = await open(context, "home");
+    // Obsidian gives ordinary buttons a 30px height. The calendar's square
+    // day cells must fit even when that height contributes to intrinsic sizing.
+    await page.addStyleTag({ content: `body {
+      --font-interface: sans-serif; --font-ui-small: 13px;
+      --size-4-1: 4px; --size-4-2: 8px; --size-4-4: 16px;
+    } button { height: 30px; padding: 4px 6px; }` });
+    await page.addStyleTag({ content: readFileSync("styles.css", "utf8") });
+    await page.evaluate(async () => {
+      const { container, sidebar } = window.fixture;
+      container.style.width = "250px";
+      sidebar.activeTab = "journal";
+      await sidebar.render();
+    });
+    const journal = page.locator(".feuillets-journal-container");
+    const layout = await journal.evaluate(root => {
+      const zones = [...root.querySelectorAll(".feuillets-journal-header, .feuillets-journal-grid")];
+      return zones.map(zone => {
+        const bounds = zone.getBoundingClientRect();
+        return { width: bounds.width, childrenFit: Array.from(zone.children).every(child => {
+          const item = child.getBoundingClientRect();
+          return item.left >= bounds.left - 1 && item.right <= bounds.right + 1;
+        }), columns: getComputedStyle(zone).gridTemplateColumns };
+      });
+    });
+    assert.equal(layout.length, 3);
+    assert.ok(layout.every(zone => zone.childrenFit), JSON.stringify(layout));
+    assert.equal(layout[1].columns, layout[2].columns, "Weekday labels and day cells must stay aligned");
+  });
+
   await t.test("A: Structure typing survives the Vault debounce", async (context) => {
     const page = await open(context);
     await page.evaluate(async () => {
       const f = window.fixture;
-      await f.navigate("compositionSummary.theManuscript");
       await f.navigate("compositionSummary.structureRow");
       f.state = f.remember(f.container.querySelector('input[type="text"]'), "Unfinished prefix");
       f.emit("vault", "modify", f.externalFile);
@@ -427,7 +572,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     const page = await open(context);
     await page.evaluate(async () => {
       const f = window.fixture;
-      await f.navigate("compositionSummary.beforeManuscript");
       await f.navigate("preview.export.firstPage");
       const inputs = [...f.container.querySelectorAll('input[type="text"]')];
       f.fields = inputs;
@@ -441,7 +585,7 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       const content = await f.app.vault.read(f.titleFile);
       const preserved = f.preserved(f.state);
       const fields = f.fields.every((input) => input.isConnected);
-      f.container.querySelector('input[type="checkbox"]').click();
+      f.container.querySelector('.checkbox-container').click();
       await f.settle();
       return { preserved, fields, content, included: f.app.metadataCache.getFileCache(f.titleFile).frontmatter.compile, preview: f.calls.preview };
     });
@@ -459,8 +603,7 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     await page.evaluate(async () => {
       const f = window.fixture;
       await f.navigate("modal.layout.categoryPage");
-      await f.navigate("modal.layout.marginsGroup");
-      f.state = f.remember(f.container.querySelector("input"), "23");
+      f.state = f.remember(f.setting("modal.layout.marginTop").querySelector("input"), "23");
       f.state.input.dispatchEvent(new Event("input"));
       await f.settle();
     });
@@ -519,7 +662,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       f.plugin.activeExportScope = { type: "project", projectRoot: f.otherRoot.path };
       f.plugin.settings.renamePrefix = "New project prefix";
       await f.sidebar.refreshData();
-      await f.navigate("compositionSummary.theManuscript");
       await f.navigate("compositionSummary.structureRow");
       const input = f.container.querySelector('input[type="text"]');
       release();
@@ -541,7 +683,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     const page = await open(context);
     await page.evaluate(async () => {
       const f = window.fixture;
-      await f.navigate("compositionSummary.theManuscript");
       await f.navigate("compositionSummary.structureRow");
       f.state = f.remember(f.container.querySelector('input[type="text"]'), "Still typing");
       f.listenerCount = [...f.listeners.vault.values(), ...f.listeners.workspace.values()].reduce((sum, callbacks) => sum + callbacks.length, 0);
@@ -568,13 +709,11 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     const page = await open(context);
     const result = await page.evaluate(async () => {
       const f = window.fixture;
-      await f.navigate("compositionSummary.beforeManuscript");
       await f.navigate("preview.export.firstPage");
       const oldField = f.container.querySelector('input[type="text"]');
       await f.app.vault.modify(f.titleFile, ":::titre: Externally updated title\n:::auteur: New author\n");
       f.plugin.renderAllViews(true);
       await f.settle();
-      await f.navigate("compositionSummary.beforeManuscript");
       await f.navigate("preview.export.firstPage");
       const fresh = f.container.querySelector('input[type="text"]').value === "Externally updated title" && !oldField.isConnected;
       f.sidebar.activeTab = "notes";
@@ -582,7 +721,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       await f.sidebar.render();
       await f.app.vault.modify(f.titleFile, ":::titre: Title after reactivation\n");
       await f.sidebar.openEditionPage("composition");
-      await f.navigate("compositionSummary.beforeManuscript");
       await f.navigate("preview.export.firstPage");
       const reactivated = f.container.querySelector('input[type="text"]').value === "Title after reactivation";
       const editorialHost = document.createElement("div");
@@ -605,7 +743,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     const page = await open(context, "composition", true);
     const result = await page.evaluate(async () => {
       const f = window.fixture;
-      await f.navigate("compositionSummary.theManuscript");
       await f.navigate("compositionSummary.structureRow");
       const oldField = f.container.querySelector('input[type="text"]');
       const before = oldField.value;
@@ -618,7 +755,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
         f.workspaceContent.onLayoutSummaryPageChange("page");
       });
       await f.previewView.setCompileScope(f.api.createProjectScope(f.secondOuvrage.path));
-      await f.navigate("compositionSummary.theManuscript");
       await f.navigate("compositionSummary.structureRow");
       const field = f.container.querySelector('input[type="text"]');
       release();
@@ -658,7 +794,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     const page = await open(context, "composition", true);
     const result = await page.evaluate(async () => {
       const f = window.fixture;
-      await f.navigate("compositionSummary.theManuscript");
       await f.navigate("compositionSummary.structureRow");
       const state = f.remember(f.container.querySelector('input[type="text"]'), "Unfinished ouvrage prefix");
       const renders = f.calls.sidebar;
@@ -708,7 +843,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     await page.evaluate(async () => {
       const f = window.fixture;
       await f.navigate("modal.layout.categoryPage");
-      await f.navigate("modal.layout.marginsGroup");
       f.columns = f.setting("modal.layout.columns").querySelector("input");
       f.margin = f.setting("modal.layout.marginTop").querySelector("input");
       f.columns.setAttribute("data-test-columns", "");
@@ -745,14 +879,8 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     const result = await page.evaluate(async () => {
       const f = window.fixture;
       await f.navigate("modal.layout.categoryPage");
-      await f.navigate("modal.layout.header");
       const states = [];
       for (const domain of ["header", "footer"]) {
-        if (domain === "footer") {
-          f.container.querySelector(".feuillets-layout-summary-back button").click();
-          await f.settle();
-          await f.navigate("modal.layout.footer");
-        }
         const key = domain === "header" ? "modal.layout.enableHeader" : "modal.layout.enableFooter";
         const toggle = f.setting(key).querySelector(".checkbox-container");
         toggle.tabIndex = 0;
@@ -787,7 +915,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       const f = window.fixture;
       const second = await f.app.vault.create(`${f.root.path}/Front/Second title.md`, ":::titre: Second title\n:::sous-titre: Second subtitle\n:::auteur: Second author\n");
       f.frontmatter.set(second.path, { type: "titre", compile: false });
-      await f.navigate("compositionSummary.beforeManuscript");
       await f.navigate("preview.export.firstPage");
       const fields = [...f.container.querySelectorAll('input[type="text"]')];
       const title = fields[0];
@@ -795,7 +922,8 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       title.dispatchEvent(new Event("change"));
       await f.settle();
       const saved = Object.values(f.preserved(state)).every(Boolean);
-      const include = f.container.querySelector('input[type="checkbox"]');
+      const include = f.container.querySelector(".checkbox-container");
+      include.tabIndex = 0;
       include.focus();
       const scroll = f.container.scrollTop;
       include.click();
@@ -815,7 +943,7 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       include.focus();
       include.click();
       await f.settle();
-      const inclusionTarget = !include.checked && f.frontmatter.get(second.path).compile === false && picker.value === second.path && title.value === "Second title";
+      const inclusionTarget = !include.classList.contains("is-enabled") && f.frontmatter.get(second.path).compile === false && picker.value === second.path && title.value === "Second title";
       include.click();
       await f.settle();
       title.focus();
@@ -857,7 +985,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
         const file = await f.app.vault.create(`${f.root.path}/Front/Page ${i}.md`, "Front content");
         f.frontmatter.set(file.path, { type: "preface", compile: true });
       }
-      await f.navigate("compositionSummary.beforeManuscript");
       await f.navigate("frontMatter.sectionTitle");
       f.frontBody = f.container.querySelector(".feuillets-composition-body");
       f.rows = [...f.frontBody.querySelectorAll(".feuillets-edition-row")];
@@ -884,7 +1011,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     const page = await open(context);
     const result = await page.evaluate(async () => {
       const f = window.fixture;
-      await f.navigate("compositionSummary.theManuscript");
       await f.navigate("compositionSummary.structureRow");
       const prefix = f.container.querySelector('input[type="text"]');
       const add = f.container.querySelector(".feuillets-edition-preset-add-row button");
@@ -954,7 +1080,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     const page = await open(context);
     const result = await page.evaluate(async () => {
       const f = window.fixture;
-      await f.navigate("compositionSummary.beforeManuscript");
       await f.navigate("preview.export.firstPage");
       const picker = f.setting("modal.layout.element").querySelector("select");
       picker.focus();
@@ -971,7 +1096,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       const aligned = align.isConnected && document.activeElement === align && align.hasClass("is-active") && input.isConnected && picker.isConnected;
       await f.sidebar.openEditionPage("layout");
       await f.navigate("modal.layout.categoryText");
-      await f.navigate("modal.layout.currentText");
       const font = f.setting("modal.layout.font").querySelector("input");
       const reset = f.setting("modal.layout.textColor").querySelector(".extra-setting-button");
       reset.tabIndex = 0;
@@ -980,10 +1104,8 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       await f.settle();
       const resetStable = reset.isConnected && document.activeElement === reset && font.isConnected;
       await f.sidebar.openEditionPage("layout");
-      for (let i = 0; i < 2; i++) {
-        f.container.querySelector(".feuillets-layout-summary-back button").click();
-        await f.settle();
-      }
+      f.container.querySelector(".feuillets-layout-summary-back button").click();
+      await f.settle();
       await f.navigate("layoutWorkspace.slides");
       const projectTheme = f.setting("layoutWorkspace.projectTheme").querySelector("select");
       const defaultTheme = f.setting("layoutWorkspace.defaultTheme").querySelector("select");
@@ -1022,7 +1144,6 @@ test("Edition refresh and local interactions preserve mounted controls", async (
     const page = await open(context);
     const result = await page.evaluate(async () => {
       const f = window.fixture;
-      await f.navigate("compositionSummary.afterManuscript");
       const include = f.container.querySelector(`[aria-label="${f.api.t("annexes.include")}"]`);
       const create = f.container.querySelector(`[aria-label="${f.api.t("annexes.createFolder")}"]`);
       create.focus();
@@ -1418,19 +1539,17 @@ test("Edition refresh and local interactions preserve mounted controls", async (
       f.app.fileManager.processFrontMatter = async (file, update) => { await gate; await process(file, update); };
       f.picker.focus();
       f.selectFront(f.second.path);
-      const immediate = f.fields.every((input) => input.disabled && input.value === "") && f.include.disabled;
+      const immediate = f.fields.every((input) => input.disabled && input.value === "") && f.include.classList.contains("is-disabled");
       f.title.disabled = false;
-      f.include.disabled = false;
       const save = f.panel.setFirstPageField(f.second.path, "titre", "Old content forced into second file");
       const include = f.panel.setFirstPageIncluded(false);
       await f.settle();
       const blocked = !(await f.app.vault.read(f.second)).includes("Old content forced") && f.writes.length === 0;
       f.title.disabled = true;
-      f.include.disabled = true;
       release();
       await Promise.all([save, include]);
       await f.settle();
-      return { immediate, blocked, loaded: f.title.value === "Second title" && !f.title.disabled && !f.include.disabled, stable: f.fields.every((input) => input.isConnected) && f.picker.isConnected && document.activeElement === f.picker };
+      return { immediate, blocked, loaded: f.title.value === "Second title" && !f.title.disabled && !f.include.classList.contains("is-disabled"), stable: f.fields.every((input) => input.isConnected) && f.picker.isConnected && document.activeElement === f.picker };
     });
     assert.ok(Object.values(result).every(Boolean), JSON.stringify(result));
   });

@@ -228,7 +228,7 @@ import { FootnoteCheckModal } from "./ui/footnote-modals.js";
 import { FileStatsModal } from "./ui/stats-modal.js";
 import { AnnotationPopover } from "./ui/annotation-popover.js";
 import { LayoutDirectiveModal, type LayoutDirectiveValues } from "./ui/layout-directive-modal.js";
-import { resolveLayoutDirectiveContext, resolveLayoutDirectiveEditorContext } from "./utils/editor-layout-directives.js";
+import { lineAtEditorContext, resolveLayoutDirectiveContext, resolveLayoutDirectiveEditorContext } from "./utils/editor-layout-directives.js";
 import {
   toManuscriptRelativePath,
   remapAnnotationsAfterRename,
@@ -239,8 +239,21 @@ import { addWorkNote, deleteWorkNote, updateWorkNote, remapWorkNotesAfterRename 
 import { remapLayoutAfterRename, removeLayoutAfterDelete, LayoutFileCorruptedError } from "./services/layout-store.js";
 import { createSourceAnchor } from "./services/source-anchor.js";
 import { addCitationOccurrence, remapCitationRegistryAfterRename } from "./services/citation-registry.js";
-import { applyDocumentLayoutChanges, applyParagraphLayoutChange, documentLayoutValuesForTarget, toggleDocumentLayoutPageBreak, type DocumentLayoutTarget } from "./services/document-layout-actions.js";
-import { buildLayoutDirectiveMenu, waitForLayoutMenuState } from "./ui/layout-directive-menu.js";
+import {
+  applyBlockAnswerChanges,
+  applyBlockFrameChange,
+  applyDocumentLayoutChanges,
+  applyImageLayoutChange,
+  applyParagraphLayoutChange,
+  documentLayoutValuesForTarget,
+  resetBlockLayoutOverrides,
+  toggleDocumentLayoutKeepWithNext,
+  toggleDocumentLayoutPageBreak,
+  toggleDocumentLayoutPairWithNext,
+  type BlockAnswerValue,
+  type DocumentLayoutTarget,
+} from "./services/document-layout-actions.js";
+import { buildLayoutDirectiveMenu, promptCustomImageWidthPct, waitForLayoutMenuState } from "./ui/layout-directive-menu.js";
 import { isOrdinaryLayoutParagraph } from "./services/document-layout.js";
 import { remapCrossReferencesAfterRename } from "./services/cross-reference-store.js";
 import { CrossReferenceEditorController } from "./services/cross-reference-editor-controller.js";
@@ -982,13 +995,18 @@ class FeuilletsPlugin extends Plugin {
       this.notifyEditorCursorChanged(change);
     }));
     registerPandocCitationReadingMode(this);
-    const notifyPreviewCrossReferenceChange = (file: TFile | TFolder, oldPath?: string) => {
+    const notifyPreviewFileChange = (file: TAbstractFile, oldPath?: string, created = false) => {
+      if (!(file instanceof TFile) && !(file instanceof TFolder)) return;
       for (const leaf of this.app.workspace.getLeavesOfType(VIEW_PREVIEW)) {
-        if (!leaf.isDeferred && leaf.view instanceof PreviewView) leaf.view.onCrossReferenceFileChanged(file, oldPath);
+        if (leaf.isDeferred || !(leaf.view instanceof PreviewView)) continue;
+        if (!created) leaf.view.onPreviewResourceChanged(oldPath ?? file.path, file instanceof TFolder);
+        if (file instanceof TFolder || file.extension === "md" || oldPath?.endsWith(".md")) {
+          leaf.view.onCrossReferenceFileChanged(file, oldPath);
+        }
       }
     };
     this.registerEvent(this.app.vault.on("modify", (file) => {
-      if (file instanceof TFile && file.extension === "md") notifyPreviewCrossReferenceChange(file);
+      notifyPreviewFileChange(file);
       if (!(file instanceof TFile)) return;
       const ext = file.extension.toLowerCase();
       if (ext === "bib" || ext === "csl") notifyCrossReferenceEditors(this.app);
@@ -1002,7 +1020,7 @@ class FeuilletsPlugin extends Plugin {
       }
     }));
     this.registerEvent(this.app.vault.on("create", (file) => {
-      if (file instanceof TFile && file.extension === "md") notifyPreviewCrossReferenceChange(file);
+      if (file instanceof TFile && file.extension === "md") notifyPreviewFileChange(file, undefined, true);
       if (!(file instanceof TFile)) return;
       const ext = file.extension.toLowerCase();
       if (ext === "bib" || ext === "csl") {
@@ -1010,9 +1028,7 @@ class FeuilletsPlugin extends Plugin {
       }
     }));
     this.registerEvent(this.app.vault.on("delete", (file) => {
-      if (file instanceof TFolder || (file instanceof TFile && file.extension === "md")) {
-        notifyPreviewCrossReferenceChange(file, file.path);
-      }
+      notifyPreviewFileChange(file, file.path);
       if (!(file instanceof TFile)) return;
       const ext = file.extension.toLowerCase();
       if (ext === "bib" || ext === "csl") {
@@ -1020,9 +1036,7 @@ class FeuilletsPlugin extends Plugin {
       }
     }));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
-      if (file instanceof TFolder || (file instanceof TFile && (file.extension === "md" || oldPath.endsWith(".md")))) {
-        notifyPreviewCrossReferenceChange(file, oldPath);
-      }
+      notifyPreviewFileChange(file, oldPath);
       if (!(file instanceof TFile)) return;
       const ext = file.extension.toLowerCase();
       const oldExt = oldPath.split(".").pop()?.toLowerCase();
@@ -2681,23 +2695,76 @@ class FeuilletsPlugin extends Plugin {
         const file = view.file;
         const root = this.getProjectFolder();
         if (!root) return;
-        const paragraph = isOrdinaryLayoutParagraph(editor.getValue(), context.block);
-        const target: DocumentLayoutTarget = { paginationAnchor: context.block.anchor, paragraphAnchor: paragraph ? context.block.anchor : undefined };
+        const text = editor.getValue();
+        const nestedImage = Boolean(context.nestedImage);
+        const paragraph = !nestedImage && isOrdinaryLayoutParagraph(text, context.block);
+        const image = !nestedImage && context.block.kind === "image";
+        const questionsBlock = !nestedImage && context.block.role === "questions" && Boolean(context.blockAnswerAnchor);
+        const questionAnchor = context.question
+          ? createSourceAnchor(text, context.question.anchor.startOffset, context.question.anchor.endOffset) || undefined
+          : undefined;
+        const target: DocumentLayoutTarget = nestedImage
+          ? { nestedImageAnchor: context.nestedImage!.anchor }
+          : {
+            paginationAnchor: context.block.anchor,
+            pairPartnerAnchor: context.pairPartnerAnchor,
+            paragraphAnchor: paragraph ? context.block.anchor : undefined,
+            imageAnchor: image ? context.block.anchor : undefined,
+            blockAnswerAnchor: context.blockAnswerAnchor,
+            questionAnchor,
+          };
+        const imageTargetAnchor = target.nestedImageAnchor ?? target.imageAnchor;
         const apply = (mutation: () => Promise<boolean>): Promise<void> => {
           this.layoutDirectiveUpdate = (this.layoutDirectiveUpdate ?? Promise.resolve()).then(async () => {
             if (this.getProjectFolder()?.path !== root.path || !(await mutation())) return;
             await this.refreshDocumentLayoutPageBreaks(file);
-            this.app.workspace.getLeavesOfType(VIEW_PREVIEW).forEach((leaf) => { if (leaf.view instanceof PreviewView) void leaf.view.refreshPreview(); });
+            this.app.workspace.getLeavesOfType(VIEW_PREVIEW).forEach((leaf) => { if (leaf.view instanceof PreviewView) void leaf.view.refreshPreview(true); });
             update(await documentLayoutValuesForTarget(this.app, this.settings, root.path, file, editor.getValue(), target));
           }).catch((error: unknown) => { new Notice(error instanceof Error ? error.message : String(error)); });
           return this.layoutDirectiveUpdate;
         };
         const update = buildLayoutDirectiveMenu(menu, !!context.question, {
           pageBreak: () => apply(() => toggleDocumentLayoutPageBreak(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor)),
+          keepWithNext: () => apply(() => toggleDocumentLayoutKeepWithNext(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor)),
+          pairWithNext: () => apply(() => context.pairPartnerAnchor
+            ? toggleDocumentLayoutPairWithNext(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor, context.pairPartnerAnchor)
+            : Promise.resolve(false)),
+          blockFrame: (frame) => apply(() => applyBlockFrameChange(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor, frame)),
           property: (patch) => apply(() => applyParagraphLayoutChange(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor, patch)),
+          image: (patch) => apply(() => imageTargetAnchor ? applyImageLayoutChange(this.app, this.settings, root.path, file, editor.getValue(), imageTargetAnchor, patch) : Promise.resolve(false)),
+          customImageWidth: (currentWidth) => {
+            void promptCustomImageWidthPct(this.app, currentWidth).then((widthPct) => {
+              if (widthPct !== null && imageTargetAnchor) void apply(() => applyImageLayoutChange(this.app, this.settings, root.path, file, editor.getValue(), imageTargetAnchor, { widthPct }));
+            });
+          },
           answer: () => { void this.openLayoutDirectiveModal(editor, file, context); },
-        }, paragraph);
-        const ready = documentLayoutValuesForTarget(this.app, this.settings, root.path, file, editor.getValue(), target).then(update).catch((error: unknown) => {
+          blockAnswers: (value) => apply(() => context.blockAnswerAnchor
+            ? applyBlockAnswerChanges(this.app, this.settings, root.path, file, editor.getValue(), context.blockAnswerAnchor, value)
+            : Promise.resolve(false)),
+          blockAnswersCustom: (mode) => {
+            if (!context.blockAnswerAnchor) return;
+            void this.openBlockAnswersModal(editor, file, context, mode);
+          },
+          resetQuestion: () => apply(() => questionAnchor
+            ? resetBlockLayoutOverrides(this.app, this.settings, root.path, file, editor.getValue(), { questionAnchor })
+            : Promise.resolve(false)),
+          reset: () => apply(() => resetBlockLayoutOverrides(
+            this.app,
+            this.settings,
+            root.path,
+            file,
+            editor.getValue(),
+            nestedImage
+              ? { nestedImageAnchor: target.nestedImageAnchor }
+              : {
+                paginationAnchor: target.paginationAnchor,
+                paragraphAnchor: target.paragraphAnchor,
+                imageAnchor: target.imageAnchor,
+                blockAnswerAnchor: target.blockAnswerAnchor,
+              },
+          )),
+        }, { paragraph, image, nestedImage, questionsBlock, pairWithNext: Boolean(!nestedImage && context.pairPartnerAnchor), semanticRole: !nestedImage && Boolean(context.block.role) });
+        const ready = documentLayoutValuesForTarget(this.app, this.settings, root.path, file, text, target).then(update).catch((error: unknown) => {
           new Notice(error instanceof Error ? error.message : String(error));
         });
         waitForLayoutMenuState(menu, ready);
@@ -2719,12 +2786,56 @@ class FeuilletsPlugin extends Plugin {
       const lines = next.question?.mode === "lines" ? next.question.lines : undefined;
       const amount = next.question?.mode === "space" ? next.question.amount : undefined;
       const unit = next.question?.mode === "space" ? next.question.unit : undefined;
-      if (next.question?.mode === "lines" && (lines === undefined || !Number.isInteger(lines) || lines <= 0)) { new Notice(t("modal.layoutDirective.linesPositiveInteger")); return; }
+      if (next.question?.mode === "lines" && (lines === undefined || !Number.isInteger(lines) || lines < 0)) { new Notice(t("modal.layoutDirective.linesPositiveInteger")); return; }
       if (next.question?.mode === "space" && (amount === undefined || !Number.isInteger(amount) || amount <= 0 || !unit)) { new Notice(t("modal.layoutDirective.spacePositiveValue")); return; }
       await applyDocumentLayoutChanges(this.app, this.settings, root.path, file, editor.getValue(), target, next);
       await this.refreshDocumentLayoutPageBreaks(file);
       this.app.workspace.getLeavesOfType(VIEW_PREVIEW).forEach((leaf) => { if (leaf.view instanceof PreviewView) void leaf.view.refreshPreview(); });
     }).open();
+  }
+
+  async openBlockAnswersModal(
+    editor: { getValue(): string },
+    file: TFile,
+    context: NonNullable<ReturnType<typeof resolveLayoutDirectiveContext>>,
+    initialMode: "lines" | "space",
+  ): Promise<void> {
+    if (!context.blockAnswerAnchor) return;
+    const root = this.getProjectFolder();
+    if (!root) return;
+    const text = editor.getValue();
+    const values = await documentLayoutValuesForTarget(this.app, this.settings, root.path, file, text, { blockAnswerAnchor: context.blockAnswerAnchor });
+    const current = values.blockAnswers;
+    const modalValues: LayoutDirectiveValues = {
+      question: {
+        mode: initialMode,
+        lines: initialMode === "lines" ? (current?.mode === "lines" ? current.lines : 2) : undefined,
+        amount: initialMode === "space" ? (current?.mode === "space" ? current.amount : 3) : undefined,
+        unit: (current?.mode === "space" ? current.unit : undefined) ?? "lh",
+      },
+      pagination: false,
+    };
+    const modalContext = {
+      ...context,
+      question: { anchor: { start: context.block.start, end: context.block.start, startOffset: context.block.startOffset, endOffset: context.block.endOffset } },
+      pagination: false,
+    };
+    new LayoutDirectiveModal(this.app, modalContext, modalValues, async (next) => {
+      const nextQ = next.question;
+      if (!nextQ) return;
+      let nextValue: BlockAnswerValue;
+      if (nextQ.mode === "default") nextValue = { mode: "default" };
+      else if (nextQ.mode === "lines") {
+        if (nextQ.lines === undefined || !Number.isInteger(nextQ.lines) || nextQ.lines < 0) { new Notice(t("modal.layoutDirective.linesPositiveInteger")); return; }
+        nextValue = nextQ.lines === 0 ? { mode: "none" } : { mode: "lines", lines: nextQ.lines };
+      } else {
+        if (nextQ.amount === undefined || !Number.isInteger(nextQ.amount) || nextQ.amount <= 0 || !nextQ.unit) { new Notice(t("modal.layoutDirective.spacePositiveValue")); return; }
+        nextValue = { mode: "space", amount: nextQ.amount, unit: nextQ.unit };
+      }
+      await applyBlockAnswerChanges(this.app, this.settings, root.path, file, editor.getValue(), context.blockAnswerAnchor!, nextValue);
+      await this.refreshDocumentLayoutPageBreaks(file);
+      this.app.workspace.getLeavesOfType(VIEW_PREVIEW).forEach((leaf) => { if (leaf.view instanceof PreviewView) void leaf.view.refreshPreview(true); });
+    }, t("editorMenu.layout.blockAnswersOfBlock")).open();
   }
 
   async refreshDocumentLayoutPageBreaks(file: TFile): Promise<void> {
@@ -2990,8 +3101,8 @@ class FeuilletsPlugin extends Plugin {
       this.app.workspace.on("editor-menu", (menu, editor, info) => {
         const file = info.file;
         if (!file || file.extension !== "md") return;
-        const cursor = editor.getCursor();
-        const context = imageCaptionLineContext(this.app, this.settings, file, editor.getLine(cursor.line));
+        const line = lineAtEditorContext(editor, this._lastContextMenuCoords);
+        const context = imageCaptionLineContext(this.app, this.settings, file, editor.getLine(line));
         if (!context) return;
         menu.addSeparator();
         if (!context.hasCaption) {
@@ -3004,7 +3115,7 @@ class FeuilletsPlugin extends Plugin {
                 new Notice(t("main.notice.imageCaptionWouldLoseSize"));
                 return;
               }
-              editor.setLine(cursor.line, result.markdown);
+              editor.setLine(line, result.markdown);
             })
           );
         } else {
@@ -3012,12 +3123,12 @@ class FeuilletsPlugin extends Plugin {
             item.setTitle(t("editorMenu.editImageCaption")).setIcon("image-plus").onClick(async () => {
               const caption = await promptText(this.app, t("modal.imageCaption.editTitle"), context.parsed.caption || "");
               if (caption === null || !caption.trim()) return;
-              editor.setLine(cursor.line, editImageCaption(context.parsed, caption.trim()));
+              editor.setLine(line, editImageCaption(context.parsed, caption.trim()));
             })
           );
           menu.addItem((item) =>
             item.setTitle(t("editorMenu.removeImageCaption")).setIcon("image-minus").onClick(() => {
-              editor.setLine(cursor.line, removeImageCaption(context.parsed));
+              editor.setLine(line, removeImageCaption(context.parsed));
             })
           );
         }

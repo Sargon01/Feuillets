@@ -231,7 +231,7 @@ test("FirstPagePanel : dépliée, sélectionne le Front inclus, coche l'inclusio
     await openFirstPage(container);
 
     const include = container.querySelector('[aria-label="Inclure la page de titre"]');
-    assert.equal(include.checked, true);
+    assert.equal(include.hasClass("is-enabled"), true);
     assert.equal(container.querySelector('[aria-label="Titre"]').value, "NEFES");
     assert.equal(container.querySelector('[aria-label="Auteur"]').value, "Halim");
   } finally {
@@ -250,8 +250,7 @@ test("FirstPagePanel : inclusion écrit compile dans le frontmatter du Front", a
     await openFirstPage(container);
 
     const include = container.querySelector('[aria-label="Inclure la page de titre"]');
-    include.checked = false;
-    include.dispatch("change");
+    include.click();
     await panel.selectionPromise;
 
     assert.equal(frontmatter.get(page.path).compile, false);
@@ -421,6 +420,43 @@ test("FirstPagePanel : callback onPresentationChanged, fourni, est appelé aprè
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     assert.equal(calls, 1);
+  } finally {
+    restore();
+  }
+});
+
+test("FirstPagePanel : affiche les valeurs sans marqueurs Markdown englobants et les préserve dans le fichier Front", async () => {
+  const restore = installDom();
+  try {
+    const { app, plugin, addFrontPage } = buildFixture();
+    const page = await addFrontPage("Page de titre", {
+      content: [
+        "---", "type: titre", "compile: true", "---",
+        ":::titre: **NEFES**",
+        ":::sous-titre: *Chroniques de l'atelier*",
+        ":::auteur: **Halim Yalcin**",
+        ":::image: ![[couverture.png]]",
+        "",
+      ].join("\n"),
+    });
+    const container = new FakeElement("div");
+    const panel = new FirstPagePanel(app, plugin, container);
+    await panel.renderExpandedFields(container);
+
+    const titleInput = container.querySelector('[aria-label="Titre"]');
+    const subtitleInput = container.querySelector('[aria-label="Sous-titre"]');
+    const authorInput = container.querySelector('[aria-label="Auteur"]');
+    const imageInput = container.querySelector('[aria-label="Image ou logo"]');
+    assert.equal(titleInput.value, "NEFES");
+    assert.equal(subtitleInput.value, "Chroniques de l'atelier");
+    assert.equal(authorInput.value, "Halim Yalcin");
+    assert.equal(imageInput.value, "![[couverture.png]]");
+
+    titleInput.value = "NEFES II";
+    titleInput.dispatch("change");
+    await panel.selectionPromise;
+    assert.match(page.content, /^:::titre: \*\*NEFES II\*\*$/m, "préserve le gras englobant dans le Front");
+    assert.equal(plugin.settings.manuscriptTitle, "NEFES II", "stocke un titre propre dans les réglages");
   } finally {
     restore();
   }

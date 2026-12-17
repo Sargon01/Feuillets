@@ -108,8 +108,9 @@ export function fitDocxImage(
   { width, height }: DocxImageSize,
   placement?: DocxImagePlacement,
   caption = "",
+  widthPct?: number,
 ): DocxImageSize {
-  let maxWidth = MAX_IMAGE_WIDTH_PX;
+  let maxWidth = widthPct !== undefined ? Number.POSITIVE_INFINITY : MAX_IMAGE_WIDTH_PX;
   let maxHeight = Number.POSITIVE_INFINITY;
   if (placement) {
     const { layout, indentTwips, spacingTwips, bodyFontPt } = placement;
@@ -117,8 +118,21 @@ export function fitDocxImage(
       ? 2 * captionLineTwips(placement) + DOCX_CAPTION_SPACING.before
       : captionHeightTwips(caption, placement);
     const lineDescent = bodyFontPt * 20 * 0.3;
-    maxWidth = Math.min(maxWidth, Math.max(1, (layout.widthTwips - indentTwips) / TWIPS_PER_PX));
+    const availableWidth = Math.max(1, (layout.widthTwips - indentTwips) / TWIPS_PER_PX);
+    maxWidth = widthPct !== undefined ? availableWidth : Math.min(maxWidth, availableWidth);
     maxHeight = Math.max(1, (layout.heightTwips - spacingTwips - captionReserve - lineDescent) / TWIPS_PER_PX);
+  }
+  if (widthPct !== undefined) {
+    const baseWidth = Number.isFinite(maxWidth) ? maxWidth : MAX_IMAGE_WIDTH_PX;
+    const targetWidth = Math.max(1, Math.round(baseWidth * (widthPct / 100)));
+    const safeW = Math.max(1, width);
+    const targetHeight = Math.max(1, Math.round(targetWidth * (height / safeW)));
+    if (targetWidth <= maxWidth && targetHeight <= maxHeight) return { width: targetWidth, height: targetHeight };
+    const scale = Math.min(maxWidth / targetWidth, maxHeight / targetHeight);
+    return {
+      width: Math.max(1, Math.floor(targetWidth * scale)),
+      height: Math.max(1, Math.floor(targetHeight * scale)),
+    };
   }
   if (width <= maxWidth && height <= maxHeight) return { width, height };
 

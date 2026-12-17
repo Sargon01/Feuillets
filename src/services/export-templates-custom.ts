@@ -146,6 +146,7 @@ export function legacyFieldsFromV2(tpl: ExportTemplateV2, key: string, label: st
     headings: Object.fromEntries(Object.entries(tpl.headings).map(([level, style]) => [level, { ...style }])),
     titlePage: { ...tpl.titlePage, styles: Object.fromEntries(Object.entries(tpl.titlePage.styles).map(([role, style]) => [role, { ...style }])) },
     semanticRoleMarkers: tpl.semanticRoleMarkers,
+    ...(tpl.semanticRoleFrames ? { semanticRoleFrames: { ...tpl.semanticRoleFrames } } : {}),
   };
 }
 
@@ -155,7 +156,9 @@ function v2FileFields(tpl: ExportTemplateV2, label: string): Record<string, unkn
   // loadCustomTemplates(), sans réintroduire de dette dans le fichier.
   return { version: 2, profile: tpl.profile, page: tpl.page, body: tpl.body, headings: tpl.headings,
     blockquote: tpl.blockquote, sceneDivider: tpl.sceneDivider, header: tpl.header, footer: tpl.footer,
-    firstPage: tpl.firstPage, titlePage: tpl.titlePage, semanticRoleMarkers: tpl.semanticRoleMarkers, label };
+    firstPage: tpl.firstPage, titlePage: tpl.titlePage, semanticRoleMarkers: tpl.semanticRoleMarkers,
+    ...(tpl.semanticRoleFrames && Object.keys(tpl.semanticRoleFrames).length ? { semanticRoleFrames: tpl.semanticRoleFrames } : {}),
+    label };
 }
 
 /** Lit les gabarits personnalisés sous leur forme V2. Les anciens fichiers

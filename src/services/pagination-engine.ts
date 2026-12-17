@@ -172,6 +172,7 @@ export function cloneTextFragment(source: Element, start: number, end: number): 
       fragment.removeAttribute(OPENING_END_ATTR);
     }
   } else contents = range.cloneContents();
+  if (start > 0) fragment.removeAttribute("data-source-path");
   fragment.appendChild(contents);
   return fragment;
 }
@@ -261,12 +262,32 @@ function isManualPageBreak(node: Element): boolean {
   return node.classList.contains("feuillets-page-break-before");
 }
 
+function isKeepWithNext(node: Element): boolean {
+  return node.classList.contains("feuillets-keep-with-next");
+}
+
+const MAX_KEEP_WITH_NEXT_CHAIN = 10;
+
+export function keepWithNextGroup(source: Element, following: Element[], geometry: PaginationGeometry): Element[] | null {
+  if (!isKeepWithNext(source)) return null;
+  const group: Element[] = [source];
+  for (let i = 0; i < following.length && group.length < MAX_KEEP_WITH_NEXT_CHAIN; i++) {
+    const candidate = following[i];
+    if (isManualPageBreak(candidate) || isFrontPage(candidate) || isForcedPage(candidate, geometry)) break;
+    group.push(candidate);
+    if (!isKeepWithNext(candidate)) break;
+  }
+  return group.length > 1 ? group : null;
+}
+
 function isHeading(node: Element): boolean {
   return /^h[1-6]$/.test(node.tagName.toLowerCase());
 }
 
 function isDocumentMediaBlock(node: Element): boolean {
-  return node.classList.contains("feuillets-doc-media-block") || node.classList.contains("feuillets-document-media-role-pair");
+  return node.classList.contains("feuillets-doc-media-block")
+    || node.classList.contains("feuillets-document-media-role-pair")
+    || node.classList.contains("feuillets-semantic-block-pair");
 }
 
 export function documentMediaGroupAfter(heading: Element, following: Element[]): Element[] | null {
@@ -276,9 +297,9 @@ export function documentMediaGroupAfter(heading: Element, following: Element[]):
     && heading.textContent?.trim() === children[0].textContent?.trim();
   if (!isHeading(heading) && !boldTitle) return null;
   const first = following[0];
-  if (first && isDocumentMediaBlock(first)) return [heading, first];
+  if (first && isDocumentMediaBlock(first) && !isManualPageBreak(first)) return [heading, first];
   const second = following[1];
-  if (first?.tagName.toLowerCase() === "p" && second && isDocumentMediaBlock(second)) return [heading, first, second];
+  if (first?.tagName.toLowerCase() === "p" && !isManualPageBreak(first) && second && isDocumentMediaBlock(second) && !isManualPageBreak(second)) return [heading, first, second];
   return null;
 }
 
@@ -299,14 +320,36 @@ function setDocumentMediaScale(node: Element, scale: number): void {
 }
 
 function needsDocumentMediaFallback(node: Element): boolean {
-  return node.classList.contains("feuillets-doc-media-portrait") || node.classList.contains("feuillets-doc-media-landscape-context");
+  return node.classList.contains("feuillets-doc-media-portrait")
+    || node.classList.contains("feuillets-doc-media-landscape-context")
+    || node.classList.contains("feuillets-doc-media-side-left")
+    || node.classList.contains("feuillets-doc-media-side-right")
+    || node.classList.contains("feuillets-document-media-role-pair")
+    || node.classList.contains("feuillets-semantic-block-pair");
 }
 
 function addClass(node: Element, name: string): void {
   node.className = `${node.className} ${name}`.trim();
 }
 
+function applyDocumentMediaStackedFallback(node: Element): void {
+  if (node.classList.contains("feuillets-semantic-block-pair")) {
+    node.classList.remove("feuillets-semantic-block-pair-side");
+    node.classList.add("feuillets-semantic-block-pair-stacked");
+    return;
+  }
+  if (node.classList.contains("feuillets-document-media-role-pair")) {
+    node.classList.remove("feuillets-document-media-role-pair-side");
+    node.classList.add("feuillets-document-media-role-pair-stacked");
+    return;
+  }
+  addClass(node, "feuillets-doc-media-stacked");
+}
+
 function stackedDocumentMediaChildren(node: Element): Element[] {
+  if (node.classList.contains("feuillets-document-media-role-pair") || node.classList.contains("feuillets-semantic-block-pair")) {
+    return Array.from(node.children).map((child) => child.cloneNode(true) as Element);
+  }
   const figure = node.querySelector(".feuillets-doc-media-figure");
   const content = node.querySelector(".feuillets-doc-media-content");
   return [
@@ -339,6 +382,98 @@ function parseHtmlInteger(raw: string | null): number | null {
 function isOversizedImageList(node: Element): boolean {
   const tag = node.tagName.toLowerCase();
   return (tag === "ul" || tag === "ol") && node.children.length > 1 && Boolean(node.querySelector("img"));
+}
+
+type SplittableQuestionsCallout = {
+  title: Element | null;
+  content: Element;
+  list: Element;
+  beforeList: Element[];
+  afterList: Element[];
+};
+
+function splittableQuestionsCallout(node: Element): SplittableQuestionsCallout | null {
+  if (!node.classList.contains("feuillets-role-questions")) return null;
+  const directChildren = Array.from(node.children);
+  const content = directChildren.find((child) => child.classList.contains("callout-content")) ?? null;
+  if (!content) return null;
+  const contentChildren = Array.from(content.children);
+  const listIndex = contentChildren.findIndex((child) => {
+    const tag = child.tagName.toLowerCase();
+    return (tag === "ol" || tag === "ul") && child.children.length > 1;
+  });
+  if (listIndex < 0) return null;
+  const title = directChildren.find((child) => child.classList.contains("callout-title")) ?? null;
+  return {
+    title,
+    content,
+    list: contentChildren[listIndex],
+    beforeList: contentChildren.slice(0, listIndex),
+    afterList: contentChildren.slice(listIndex + 1),
+  };
+}
+
+type SplittableSemanticCallout = {
+  title: Element | null;
+  content: Element;
+  children: Element[];
+};
+
+/** Generalized split fallback strictly for semantic role callouts whose total
+ * height exceeds an entire empty page (framed or unframed). Never runs when
+ * the block fits on a page. */
+function splittableSemanticCallout(node: Element): SplittableSemanticCallout | null {
+  if (!node.classList.contains("feuillets-semantic-role")) return null;
+  const directChildren = Array.from(node.children);
+  const content = directChildren.find((child) => child.classList.contains("callout-content")) ?? null;
+  if (!content || content.children.length <= 1) return null;
+  const title = directChildren.find((child) => child.classList.contains("callout-title")) ?? null;
+  return { title, content, children: Array.from(content.children) };
+}
+
+function cloneSemanticCalloutShell(
+  callout: Element,
+  info: SplittableSemanticCallout,
+  isContinuation: boolean,
+): { shell: Element; content: Element } {
+  const shell = callout.cloneNode(false) as Element;
+  if (isContinuation) {
+    shell.classList.remove("feuillets-page-break-before", "feuillets-frame-split-top");
+    shell.classList.add("feuillets-frame-split-cont");
+    shell.removeAttribute("id");
+    shell.removeAttribute("data-source-path");
+  } else if (info.title) {
+    shell.appendChild(info.title.cloneNode(true));
+  }
+  const content = info.content.cloneNode(false) as Element;
+  shell.appendChild(content);
+  return { shell, content };
+}
+
+function cloneQuestionsCalloutShell(
+  callout: Element,
+  info: SplittableQuestionsCallout,
+  ordinalInfo: ListOrdinalInfo,
+  firstItemIndex: number,
+  isContinuation: boolean
+): { shell: Element; list: Element; content: Element } {
+  const shell = callout.cloneNode(false) as Element;
+  if (isContinuation) {
+    shell.classList.remove("feuillets-page-break-before", "feuillets-frame-split-top");
+    shell.classList.add("feuillets-frame-split-cont");
+    shell.removeAttribute("id");
+    shell.removeAttribute("data-source-path");
+  } else if (info.title) {
+    shell.appendChild(info.title.cloneNode(true));
+  }
+  const content = info.content.cloneNode(false) as Element;
+  if (!isContinuation) {
+    for (const child of info.beforeList) content.appendChild(child.cloneNode(true));
+  }
+  const list = cloneListShell(info.list, ordinalInfo, firstItemIndex, isContinuation);
+  content.appendChild(list);
+  shell.appendChild(content);
+  return { shell, list, content };
 }
 
 function computeListOrdinals(list: Element, items: readonly Element[]): ListOrdinalInfo {
@@ -674,15 +809,21 @@ function* paginateDomSteps(nodes: Element[], geometry: PaginationGeometry): Gene
       if (isForcedPage(source, geometry) && page.nodes.length) nextPage(front);
       else if (front) page = createPage(true);
 
-      /* Garde le titre avec son premier média documentaire, avec au plus un
-         paragraphe introductif. Si le groupe dépasse une page entière, il
-         revient au flux normal plutôt que de créer une page vide. */
-      const mediaGroup = documentMediaGroupAfter(source, pending) ?? semanticHeadingGroupAfter(source, pending);
-      if (mediaGroup && page.nodes.length && !groupFits(page.content, mediaGroup)) {
-        const media = mediaGroup.find(isLandscapeContextDocumentMedia);
-        const scale = media ? largestFittingDocumentMediaScale((value) => groupFits(page.content, mediaGroup, value)) : null;
-        if (media && scale !== null && scale < 1) setDocumentMediaScale(media, scale);
-        else if (groupFitsOnEmptyPage(mediaGroup)) nextPage();
+      /* Garde le bloc avec le(s) suivant(s) si keep-with-next est posé, ou le
+         titre avec son premier média documentaire / rôle sémantique. Si le
+         groupe dépasse une page entière, il revient au flux normal afin de
+         toujours privilégier la conservation du contenu sans page blanche. */
+      const explicitKeepGroup = keepWithNextGroup(source, pending, geometry);
+      if (explicitKeepGroup && page.nodes.length && !groupFits(page.content, explicitKeepGroup)) {
+        if (groupFitsOnEmptyPage(explicitKeepGroup)) nextPage();
+      } else {
+        const mediaGroup = documentMediaGroupAfter(source, pending) ?? semanticHeadingGroupAfter(source, pending);
+        if (mediaGroup && page.nodes.length && !groupFits(page.content, mediaGroup)) {
+          const media = mediaGroup.find(isLandscapeContextDocumentMedia);
+          const scale = media ? largestFittingDocumentMediaScale((value) => groupFits(page.content, mediaGroup, value)) : null;
+          if (media && scale !== null && scale < 1) setDocumentMediaScale(media, scale);
+          else if (groupFitsOnEmptyPage(mediaGroup)) nextPage();
+        }
       }
 
       let sourceFits = appendIfFits(source);
@@ -718,7 +859,7 @@ function* paginateDomSteps(nodes: Element[], geometry: PaginationGeometry): Gene
             continue;
           }
           if (needsDocumentMediaFallback(source)) {
-            addClass(source, "feuillets-doc-media-stacked");
+            applyDocumentMediaStackedFallback(source);
             const stackedFits = appendIfFits(source);
             yield;
             if (stackedFits) {
@@ -732,7 +873,7 @@ function* paginateDomSteps(nodes: Element[], geometry: PaginationGeometry): Gene
             }
           }
         } else if (needsDocumentMediaFallback(source)) {
-          addClass(source, "feuillets-doc-media-stacked");
+          applyDocumentMediaStackedFallback(source);
           const stackedFits = appendIfFits(source);
           yield;
           if (stackedFits) {
@@ -806,6 +947,113 @@ function* paginateDomSteps(nodes: Element[], geometry: PaginationGeometry): Gene
             }
             if (!scaled) chunk.setAttribute("data-pagination-oversized", "true");
             place(chunk);
+            cursor += 1;
+            isContinuation = true;
+            if (cursor < items.length || !scaled) nextPage();
+          }
+          if (front) nextPage();
+          continue;
+        }
+        // Fallback strictly for oversized [!questions] callouts that exceed an
+        // empty page: split between <li> items so no question or answer area is
+        // silently clipped, keeping numbering continuous via start="N".
+        const questionsInfo = splittableQuestionsCallout(source);
+        if (questionsInfo) {
+          const items = Array.from(questionsInfo.list.children);
+          const ordinalInfo = computeListOrdinals(questionsInfo.list, items);
+          let cursor = 0;
+          let isContinuation = false;
+          while (cursor < items.length) {
+            const { shell, list, content } = cloneQuestionsCalloutShell(source, questionsInfo, ordinalInfo, cursor, isContinuation);
+            page.content.appendChild(shell);
+            let taken = 0;
+            while (cursor + taken < items.length) {
+              const item = items[cursor + taken];
+              list.appendChild(item);
+              const itemFits = !overflowsWithReservedBottomArea(page.content, geometry, root);
+              yield;
+              if (!itemFits) {
+                list.removeChild(item);
+                break;
+              }
+              taken++;
+            }
+            if (taken > 0) {
+              cursor += taken;
+              if (cursor === items.length && questionsInfo.afterList.length) {
+                const trailing = questionsInfo.afterList.map((child) => child.cloneNode(true) as Element);
+                trailing.forEach((child) => content.appendChild(child));
+                const trailingFits = !overflowsWithReservedBottomArea(page.content, geometry, root);
+                yield;
+                if (!trailingFits) {
+                  trailing.forEach((child) => child.remove());
+                  pending.unshift(...trailing);
+                }
+              }
+              if (cursor < items.length) shell.classList.add("feuillets-frame-split-top");
+              retain(shell);
+              isContinuation = true;
+              if (cursor < items.length) nextPage();
+              continue;
+            }
+            page.content.removeChild(shell);
+            list.appendChild(items[cursor]);
+            let scaled = false;
+            if (shell.querySelector("img")) {
+              scaled = tryFitOversizedImages(shell);
+              yield;
+            }
+            if (!scaled) shell.setAttribute("data-pagination-oversized", "true");
+            if (cursor + 1 < items.length) shell.classList.add("feuillets-frame-split-top");
+            place(shell);
+            cursor += 1;
+            isContinuation = true;
+            if (cursor < items.length || !scaled) nextPage();
+          }
+          if (front) nextPage();
+          continue;
+        }
+        // Fallback strictly for oversized semantic role callouts (framed or
+        // unframed) that still exceed a complete empty page: split between
+        // child blocks of `.callout-content` with visual frame continuity.
+        const semanticInfo = splittableSemanticCallout(source);
+        if (semanticInfo) {
+          const items = semanticInfo.children;
+          let cursor = 0;
+          let isContinuation = false;
+          while (cursor < items.length) {
+            const { shell, content } = cloneSemanticCalloutShell(source, semanticInfo, isContinuation);
+            page.content.appendChild(shell);
+            let taken = 0;
+            while (cursor + taken < items.length) {
+              const child = items[cursor + taken];
+              content.appendChild(child);
+              const childFits = !overflowsWithReservedBottomArea(page.content, geometry, root);
+              yield;
+              if (!childFits) {
+                content.removeChild(child);
+                break;
+              }
+              taken++;
+            }
+            if (taken > 0) {
+              cursor += taken;
+              if (cursor < items.length) shell.classList.add("feuillets-frame-split-top");
+              retain(shell);
+              isContinuation = true;
+              if (cursor < items.length) nextPage();
+              continue;
+            }
+            page.content.removeChild(shell);
+            content.appendChild(items[cursor]);
+            let scaled = false;
+            if (shell.querySelector("img")) {
+              scaled = tryFitOversizedImages(shell);
+              yield;
+            }
+            if (!scaled) shell.setAttribute("data-pagination-oversized", "true");
+            if (cursor + 1 < items.length) shell.classList.add("feuillets-frame-split-top");
+            place(shell);
             cursor += 1;
             isContinuation = true;
             if (cursor < items.length || !scaled) nextPage();

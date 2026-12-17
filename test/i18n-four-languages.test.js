@@ -7,20 +7,27 @@ import { es } from "../src/i18n/es.js";
 import { de } from "../src/i18n/de.js";
 import { ptBR } from "../src/i18n/pt-br.js";
 import { tr } from "../src/i18n/tr.js";
-import { detectLocale, getLocale, setLocale, translate } from "../src/i18n/index.js";
+import { detectLocale, getLocale, setLocale, SUPPORTED_LOCALES, translate } from "../src/i18n/index.js";
 import { projectCreationNames } from "../src/i18n/project-creation.js";
 import { createMinimalProject, ensureCanonicalProjectBase } from "../src/services/project-files.js";
 import { detectProjectStructureLocale, resourcesFolderPath } from "../src/services/folder-structure.js";
 import { DEFAULT_SETTINGS } from "../src/default-settings.js";
 import { createFakeVault } from "./helpers/fake-vault.js";
 
-test("Spanish and German dictionaries preserve all keys and interpolation parameters", () => {
+test("All six dictionaries match the English keys and interpolation parameters", () => {
+  const dictionaries = { fr, en, es, de, "pt-br": ptBR, tr };
+  assert.deepEqual([...SUPPORTED_LOCALES].sort(), Object.keys(dictionaries).sort());
   const keys = Object.keys(en).sort();
   const parameters = value => [...new Set(value.match(/\{[a-zA-Z_][\w]*\}/g) || [])].sort();
-  assert.deepEqual(Object.keys(fr).sort(), keys);
-  for (const dictionary of [es, de, ptBR, tr]) {
-    assert.deepEqual(Object.keys(dictionary).sort(), keys);
-    for (const key of keys) assert.deepEqual(parameters(dictionary[key]), parameters(en[key]), key);
+  for (const [locale, dictionary] of Object.entries(dictionaries)) {
+    assert.deepEqual(Object.keys(dictionary).sort(), keys, locale);
+    for (const key of keys) {
+      const expected = parameters(en[key]);
+      // The board supplies this plural suffix explicitly. French uses it
+      // for « sélectionnée(s) » while English and the other locales omit it.
+      if (locale === "fr" && key === "board.selection.actionsTooltip") expected.push("{s}");
+      assert.deepEqual(parameters(dictionary[key]), expected.sort(), `${locale}: ${key}`);
+    }
   }
 });
 

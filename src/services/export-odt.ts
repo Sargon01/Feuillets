@@ -17,7 +17,8 @@ import type { ContentVariant } from "./content-variants.js";
 import type { BibliographyLayout } from "../api/citation-contract.js";
 import { CSL_BIBLIOGRAPHY_ANCHOR_ATTR } from "./csl-bibliography-anchor.js";
 import { readCslBibliographyLayout, cslBibliographyTabPositionPt } from "./csl-bibliography-layout.js";
-import { paragraphLayoutPropertiesOf } from "./document-layout.js";
+import { effectiveBlockFrameOf, imageLayoutPropertiesOf, paragraphLayoutPropertiesOf, semanticRoleClassOf } from "./document-layout.js";
+import { isSemanticFrameMonochrome, semanticFrameColors } from "../utils/semantic-roles.js";
 import { hasParagraphLayoutProperties, type ParagraphLayoutProperties } from "./layout-store.js";
 
 /** Premier nom de la liste `fontFamily` CSS du modèle (ex. "'Times New
@@ -85,17 +86,25 @@ type OdtOptions = {
   footnotes?: ReadonlyMap<string, RenderedFootnote>;
   emittedFootnotes?: Map<string, number>;
   paragraphStyles?: Map<string, OdtParagraphLayoutStyle>;
+  answerStyles?: Map<string, { ruled: boolean; heightPt: number }>;
+  bodyFontSizePt?: number;
+  bodyLineHeight?: number;
+  pendingBreak?: boolean;
+  pendingKeepWithNext?: boolean;
   images?: ReadonlyMap<Element, OdtImage>;
   imageSources?: ReadonlyMap<string, OdtImage>;
   unavailableImages?: Map<string, string>;
   inParagraph?: boolean;
   cellStyle?: string;
   tables?: Map<Element, string>;
+  frameStyles?: Map<string, { borderHex: string; fillHex?: string }>;
+  semanticRoleFrames?: Partial<Record<string, "border" | "tinted">>;
+  monochromeFrames?: boolean;
 };
 
 type OdtImage = { path: string; bytes: Uint8Array; mime: string; widthCm: number; heightCm: number };
 
-export interface OdtParagraphLayoutStyle { parent: string; properties: ParagraphLayoutProperties; pageBreak: boolean; }
+export interface OdtParagraphLayoutStyle { parent: string; properties: ParagraphLayoutProperties; pageBreak: boolean; keepWithNext?: boolean; }
 
 export function paragraphLayoutStyleXml(name: string, style: OdtParagraphLayoutStyle): string {
   const local = style.properties;
@@ -107,8 +116,45 @@ export function paragraphLayoutStyleXml(name: string, style: OdtParagraphLayoutS
     local.spacingBeforePt !== undefined ? `fo:margin-top="${local.spacingBeforePt}pt"` : first ? 'fo:margin-top="4cm"' : "",
     local.spacingAfterPt !== undefined ? `fo:margin-bottom="${local.spacingAfterPt}pt"` : "",
     style.pageBreak || first ? 'fo:break-before="page"' : "",
+    style.keepWithNext ? 'fo:keep-with-next="always"' : "",
   ].filter(Boolean).join(" ");
-  return `<style:style style:name="${escapeXml(name)}" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties ${rules}/></style:style>`;
+  return `<style:style style:name="${escapeXml(name)}" style:family="paragraph" style:parent-style-name="${escapeXml(style.parent)}"><style:paragraph-properties ${rules}/></style:style>`;
+}
+
+function registerParagraphStyle(opts: OdtOptions, parent: string, properties: ParagraphLayoutProperties, pageBreak: boolean, keepWithNext = false): string {
+  if (!opts.paragraphStyles || (!hasParagraphLayoutProperties(properties) && !pageBreak && !keepWithNext)) return parent;
+  const style: OdtParagraphLayoutStyle = { parent, properties, pageBreak, ...(keepWithNext ? { keepWithNext: true } : {}) };
+  const existing = [...opts.paragraphStyles].find(([, value]) => JSON.stringify(value) === JSON.stringify(style));
+  const name = existing?.[0] ?? `FeuilletsParagraph${opts.paragraphStyles.size + 1}`;
+  if (!existing) opts.paragraphStyles.set(name, style);
+  return name;
+}
+
+function answerParagraphStyleXml(name: string, spec: { ruled: boolean; heightPt: number }): string {
+  const props = [
+    'fo:text-indent="0pt"',
+    'fo:margin-top="0pt"',
+    `fo:margin-bottom="${spec.ruled ? "8pt" : "0pt"}"`,
+    `fo:line-height="${Math.round(spec.heightPt)}pt"`,
+    ...(spec.ruled ? ['fo:border-bottom="0.75pt dotted #808080"'] : []),
+  ].join(" ");
+  return `<style:style style:name="${escapeXml(name)}" style:family="paragraph"><style:paragraph-properties ${props}/></style:style>`;
+}
+
+function renderOdtAnswerBlock(element: Element, opts: OdtOptions): string {
+  const ruled = element.classList.contains("feuillets-answer-line");
+  const fontSizePt = opts.bodyFontSizePt ?? 12;
+  const lineHeight = opts.bodyLineHeight ?? 1.5;
+  const custom = /height:\s*(\d+(?:\.\d+)?)(mm|lh)/u.exec(element.getAttribute("style") ?? "");
+  const heightPt = custom ? Number(custom[1]) * (custom[2] === "mm" ? 72 / 25.4 : fontSizePt * lineHeight) : fontSizePt * 1.55;
+  const spec = { ruled, heightPt: Number(heightPt.toFixed(2)) };
+  let styleName = ruled ? "FeuilletsAnswerLine" : "FeuilletsAnswerSpace";
+  if (opts.answerStyles) {
+    const existing = [...opts.answerStyles].find(([, value]) => value.ruled === spec.ruled && value.heightPt === spec.heightPt);
+    styleName = existing?.[0] ?? `FeuilletsAnswer${opts.answerStyles.size + 1}`;
+    if (!existing) opts.answerStyles.set(styleName, spec);
+  }
+  return `<text:p text:style-name="${styleName}">&#160;</text:p>`;
 }
 
 export function cslBibliographyStyleXml(name: string, layout: BibliographyLayout, fontSizePt = 12): string {
@@ -152,6 +198,11 @@ export function domToOdtContent(node: Node, opts: OdtOptions = {}): string {
     return opts.inParagraph ? content : `<text:p text:style-name="FeuilletsImage">${content}</text:p>`;
   }
 
+  const manualBreak = Boolean(opts.pendingBreak || element.classList?.contains("feuillets-page-break-before"));
+  const keepWithNext = Boolean(opts.pendingKeepWithNext || element.classList?.contains("feuillets-keep-with-next"));
+  if (element.classList?.contains("feuillets-answer-line") || element.classList?.contains("feuillets-answer-space")) {
+    return opts.inParagraph ? "" : renderOdtAnswerBlock(element, opts);
+  }
   if (tag === "table") {
     const rows = Array.from(element.children).flatMap((child) => child.tagName === "TR" ? [child]
       : ["THEAD", "TBODY", "TFOOT"].includes(child.tagName) ? Array.from(child.children).filter((row) => row.tagName === "TR") : []);
@@ -164,12 +215,13 @@ export function domToOdtContent(node: Node, opts: OdtOptions = {}): string {
       const align = (cell.getAttribute("align") ?? /text-align\s*:\s*(left|center|right)/i.exec(cell.getAttribute("style") ?? "")?.[1] ?? "left").toLowerCase();
       const cellStyle = `FeuilletsTable${cell.tagName === "TH" ? "Header" : "Cell"}${align === "right" ? "Right" : align === "center" ? "Center" : "Left"}`;
       const hasBlocks = Array.from(cell.children).some((child) => ["P", "UL", "OL", "BLOCKQUOTE"].includes(child.tagName));
-      const content = Array.from(cell.childNodes).map((child) => domToOdtContent(child, { ...opts, cellStyle, inParagraph: !hasBlocks })).join("");
+      const content = Array.from(cell.childNodes).map((child) => domToOdtContent(child, { ...opts, pendingBreak: false, cellStyle, inParagraph: !hasBlocks })).join("");
       return `<table:table-cell table:style-name="FeuilletsTableCell" office:value-type="string">${hasBlocks ? content : `<text:p text:style-name="${cellStyle}">${content}</text:p>`}</table:table-cell>`;
     }).join("")}</table:table-row>`);
     let headers = 0;
     while (headers < cells.length && cells[headers].length > 0 && cells[headers].every((cell) => cell.tagName === "TH")) headers++;
-    return `<table:table table:name="${name}" table:style-name="FeuilletsTable"><table:table-column table:style-name="FeuilletsTableColumn" table:number-columns-repeated="${columns}"/>${headers ? `<table:table-header-rows>${rowXml.slice(0, headers).join("")}</table:table-header-rows>` : ""}${rowXml.slice(headers).join("")}</table:table>`;
+    const tableStyle = manualBreak ? "FeuilletsTableBreak" : "FeuilletsTable";
+    return `<table:table table:name="${name}" table:style-name="${tableStyle}"><table:table-column table:style-name="FeuilletsTableColumn" table:number-columns-repeated="${columns}"/>${headers ? `<table:table-header-rows>${rowXml.slice(0, headers).join("")}</table:table-header-rows>` : ""}${rowXml.slice(headers).join("")}</table:table>`;
   }
 
   if (isFootnoteCall(element) && opts.footnotes && opts.emittedFootnotes) {
@@ -207,10 +259,63 @@ export function domToOdtContent(node: Node, opts: OdtOptions = {}): string {
       .map((child, i) => domToOdtContent(child, { ...opts, frontStyle: i === 0 ? "FrontPageFirst" : "FrontPage" }))
       .join("\n");
   }
+  if (tag === "div" && element.classList?.contains("feuillets-semantic-role")) {
+    const frame = effectiveBlockFrameOf(element, opts.semanticRoleFrames);
+    if (frame !== "none") {
+      const role = semanticRoleClassOf(element);
+      const colors = semanticFrameColors(role, Boolean(opts.monochromeFrames));
+      const spec = { borderHex: colors.borderHex, ...(frame === "tinted" ? { fillHex: colors.fillHex } : {}) };
+      let cellStyleName = "FeuilletsTableCell";
+      if (opts.frameStyles) {
+        const existing = [...opts.frameStyles].find(([, v]) => v.borderHex === spec.borderHex && v.fillHex === spec.fillHex);
+        cellStyleName = existing?.[0] ?? `FeuilletsFrameCell${opts.frameStyles.size + 1}`;
+        if (!existing) opts.frameStyles.set(cellStyleName, spec);
+      }
+      const tableName = `FeuilletsFrame${(opts.tables?.size ?? 0) + 1}`;
+      opts.tables?.set(element, tableName);
+      const innerXml = Array.from(element.childNodes).map((child) => domToOdtContent(child, { ...opts, pendingBreak: false, pendingKeepWithNext: false })).join("");
+      const tableStyle = manualBreak ? "FeuilletsTableBreak" : "FeuilletsTable";
+      return `<table:table table:name="${tableName}" table:style-name="${tableStyle}"><table:table-column table:style-name="FeuilletsTableColumn"/><table:table-row><table:table-cell table:style-name="${cellStyleName}" office:value-type="string">${innerXml || '<text:p/>'}</table:table-cell></table:table-row></table:table>`;
+    }
+  }
 
   const inParagraph = opts.inParagraph || ["p", "blockquote", "li", "h1", "h2", "h3", "h4", "h5", "h6"].includes(tag);
-  const childrenXml = Array.from(element.childNodes).map((n) => domToOdtContent(n, { ...opts, inParagraph })).join("");
-  const manualBreak = element.classList?.contains("feuillets-page-break-before") ? ' fo:break-before="page"' : "";
+  if (tag === "li") {
+    const answerNodes: Element[] = [];
+    const inlineNodes: Node[] = [];
+    for (const child of Array.from(element.childNodes)) {
+      if (child.nodeType === DOM_ELEMENT_NODE && ((child as Element).classList?.contains("feuillets-answer-line") || (child as Element).classList?.contains("feuillets-answer-space"))) {
+        answerNodes.push(child as Element);
+      } else {
+        inlineNodes.push(child);
+      }
+    }
+    const inlineXml = inlineNodes.map((n) => domToOdtContent(n, { ...opts, pendingBreak: false, pendingKeepWithNext: false, inParagraph: true })).join("");
+    const itemStyle = registerParagraphStyle(opts, "P1", {}, manualBreak, keepWithNext);
+    const answersXml = answerNodes.map((n) => renderOdtAnswerBlock(n, opts)).join("");
+    return `<text:list-item><text:p text:style-name="${itemStyle}">${inlineXml}</text:p>${answersXml}</text:list-item>`;
+  }
+  if (tag === "ul" || tag === "ol") {
+    let pending = manualBreak;
+    const listChildren = Array.from(element.childNodes).map((n) => {
+      const rendered = domToOdtContent(n, { ...opts, pendingBreak: pending, pendingKeepWithNext: keepWithNext, inParagraph: false });
+      if (rendered.trim()) pending = false;
+      return rendered;
+    }).join("");
+    return `<text:list xml:id="list1" text:style-name="L1">${listChildren}</text:list>`;
+  }
+  const isContainerBlock = !inParagraph && !["strong", "b", "em", "i", "code", "figcaption", "a", "hr", "span"].includes(tag);
+  let childrenXml: string;
+  if (isContainerBlock && (manualBreak || keepWithNext)) {
+    let pending = manualBreak;
+    childrenXml = Array.from(element.childNodes).map((n) => {
+      const rendered = domToOdtContent(n, { ...opts, pendingBreak: pending, pendingKeepWithNext: keepWithNext, inParagraph });
+      if (rendered.trim()) pending = false;
+      return rendered;
+    }).join("");
+  } else {
+    childrenXml = Array.from(element.childNodes).map((n) => domToOdtContent(n, { ...opts, pendingBreak: false, pendingKeepWithNext: false, inParagraph })).join("");
+  }
 
   let styledChildren = childrenXml;
   if (element.classList) {
@@ -256,31 +361,36 @@ export function domToOdtContent(node: Node, opts: OdtOptions = {}): string {
   }
   if (/^h[1-6]$/.test(tag)) {
     const level = tag.slice(1);
-    return `<text:h text:style-name="Heading_20_${level}" text:outline-level="${level}"${manualBreak}>${styledChildren}</text:h>`;
+    const styleName = registerParagraphStyle(opts, `Heading_20_${level}`, {}, manualBreak, keepWithNext);
+    return `<text:h text:style-name="${styleName}" text:outline-level="${level}">${styledChildren}</text:h>`;
+  }
+  if (tag === "figure") {
+    const imgProps = imageLayoutPropertiesOf(element);
+    const imgParent = imgProps.alignment === "left" ? "FeuilletsImageLeft" : imgProps.alignment === "right" ? "FeuilletsImageRight" : "FeuilletsImage";
+    const imgEl = element.querySelector("img");
+    const capEl = element.querySelector("figcaption");
+    const imgStyle = registerParagraphStyle(opts, imgParent, {}, manualBreak, Boolean(capEl) || keepWithNext);
+    const imgXml = imgEl ? `<text:p text:style-name="${imgStyle}">${domToOdtContent(imgEl, { ...opts, inParagraph: true, pendingBreak: false, pendingKeepWithNext: false })}</text:p>` : "";
+    const capStyle = capEl ? registerParagraphStyle(opts, "FeuilletsCaption", imgProps.alignment ? { alignment: imgProps.alignment } : {}, false, keepWithNext) : "";
+    const capXml = capEl ? `<text:p text:style-name="${capStyle}">${Array.from(capEl.childNodes).map((n) => domToOdtContent(n, { ...opts, inParagraph: true, pendingBreak: false, pendingKeepWithNext: false })).join("")}</text:p>` : "";
+    return imgXml + capXml;
   }
   if (tag === "p") {
-    const parent = opts.cellStyle || opts.frontStyle || (element.querySelector("img") ? "FeuilletsImage" : "Standard");
+    const hasImg = Boolean(element.querySelector("img"));
+    const imgProps = hasImg ? imageLayoutPropertiesOf(element) : {};
+    const imgParent = imgProps.alignment === "left" ? "FeuilletsImageLeft" : imgProps.alignment === "right" ? "FeuilletsImageRight" : "FeuilletsImage";
+    const parent = opts.cellStyle || opts.frontStyle || (hasImg ? imgParent : "Standard");
     const properties = paragraphLayoutPropertiesOf(element);
-    if (opts.paragraphStyles && (hasParagraphLayoutProperties(properties) || manualBreak)) {
-      const style: OdtParagraphLayoutStyle = { parent, properties, pageBreak: !!manualBreak };
-      const existing = [...opts.paragraphStyles].find(([, value]) => JSON.stringify(value) === JSON.stringify(style));
-      const name = existing?.[0] ?? `FeuilletsParagraph${opts.paragraphStyles.size + 1}`;
-      if (!existing) opts.paragraphStyles.set(name, style);
-      return `<text:p text:style-name="${name}">${styledChildren}</text:p>`;
-    }
-    return `<text:p text:style-name="${parent}"${manualBreak}>${styledChildren}</text:p>`;
+    const styleName = registerParagraphStyle(opts, parent, properties, manualBreak, keepWithNext);
+    return `<text:p text:style-name="${styleName}">${styledChildren}</text:p>`;
   }
   if (tag === "blockquote") {
-    return `<text:p text:style-name="${opts.frontStyle || "Quotations"}">${styledChildren}</text:p>`;
-  }
-  if (tag === "li") {
-    return `<text:list-item><text:p text:style-name="P1">${styledChildren}</text:p></text:list-item>`;
-  }
-  if (tag === "ul" || tag === "ol") {
-    return `<text:list xml:id="list1" text:style-name="L1">${styledChildren}</text:list>`;
+    const styleName = registerParagraphStyle(opts, opts.frontStyle || "Quotations", {}, manualBreak, keepWithNext);
+    return `<text:p text:style-name="${styleName}">${styledChildren}</text:p>`;
   }
   if (tag === "hr") {
-    return `<text:p text:style-name="Horizontal_20_Line">${escapeXml(opts.sceneDivider || "* * *")}</text:p>`;
+    const styleName = registerParagraphStyle(opts, "Horizontal_20_Line", {}, manualBreak, keepWithNext);
+    return `<text:p text:style-name="${styleName}">${escapeXml(opts.sceneDivider || "* * *")}</text:p>`;
   }
 
   return styledChildren + (opts.bibliographyAlignment && element.classList?.contains("feuillets-csl-left-margin") ? "<text:tab/>" : "");
@@ -329,7 +439,15 @@ export async function exportOdt(app: App, settings: FeuilletsSettings, { markdow
   for (const [element, image] of images) {
     const mime = IMAGE_MIME_BY_EXTENSION[image.ext];
     if (!mime || mime === "image/webp") continue;
-    const width = image.width * 2.54 / 96, height = image.height * 2.54 / 96;
+    let widthPct: number | undefined;
+    let ancestor: Element | null = element.parentElement;
+    while (ancestor && widthPct === undefined) {
+      widthPct = imageLayoutPropertiesOf(ancestor).widthPct;
+      if (ancestor.tagName === "P" || ancestor.tagName === "FIGURE") break;
+      ancestor = ancestor.parentElement;
+    }
+    const width = widthPct !== undefined ? contentWidthCm * (widthPct / 100) : image.width * 2.54 / 96;
+    const height = widthPct !== undefined ? width * (image.height / Math.max(1, image.width)) : image.height * 2.54 / 96;
     const scale = Math.min(1, contentWidthCm / width, contentHeightCm / height);
     const resource: OdtImage = { path: `Pictures/image${odtImages.size + 1}.${image.ext}`, bytes: image.bytes, mime,
       widthCm: Number((width * scale).toFixed(4)), heightCm: Number((height * scale).toFixed(4)) };
@@ -361,7 +479,12 @@ export async function exportOdt(app: App, settings: FeuilletsSettings, { markdow
 
   const bibliographyStyles = new Map<string, BibliographyLayout>();
   const paragraphStyles = new Map<string, OdtParagraphLayoutStyle>();
-  const sceneDividerOpts: OdtOptions = { sceneDivider: template.sceneDivider, bibliographyStyles, paragraphStyles,
+  const answerStyles = new Map<string, { ruled: boolean; heightPt: number }>();
+  const frameStyles = new Map<string, { borderHex: string; fillHex?: string }>();
+  const sceneDividerOpts: OdtOptions = { sceneDivider: template.sceneDivider, bibliographyStyles, paragraphStyles, answerStyles, frameStyles,
+    semanticRoleFrames: template.semanticRoleFrames,
+    monochromeFrames: isSemanticFrameMonochrome(template),
+    bodyFontSizePt: body.fontSizePt, bodyLineHeight: body.lineHeight,
     footnotes: new Map(footnotes.map((note) => [note.id, note])), emittedFootnotes: new Map(),
     images: odtImages, imageSources, unavailableImages: new Map(), tables: new Map() };
   const bodyXml =
@@ -437,13 +560,17 @@ export async function exportOdt(app: App, settings: FeuilletsSettings, { markdow
   </office:font-face-decls>
   <office:automatic-styles>
     <style:style style:name="FeuilletsTable" style:family="table"><style:table-properties style:width="${contentWidthCm}cm" table:align="left"/></style:style>
+    <style:style style:name="FeuilletsTableBreak" style:family="table"><style:table-properties style:width="${contentWidthCm}cm" table:align="left" fo:break-before="page"/></style:style>
     <style:style style:name="FeuilletsTableColumn" style:family="table-column"><style:table-column-properties style:rel-column-width="1*"/></style:style>
     <style:style style:name="FeuilletsTableCell" style:family="table-cell"><style:table-cell-properties fo:padding="0.08cm" fo:border="0.5pt solid #b0b0b0"/></style:style>
+    ${[...frameStyles].map(([name, spec]) => `<style:style style:name="${escapeXml(name)}" style:family="table-cell"><style:table-cell-properties fo:padding="0.25cm" fo:border="0.75pt solid ${escapeXml(spec.borderHex)}"${spec.fillHex ? ` fo:background-color="${escapeXml(spec.fillHex)}"` : ""}/></style:style>`).join("\n")}
     ${["Cell", "Header"].flatMap((kind) => ["Left", "Center", "Right"].map((align) => `<style:style style:name="FeuilletsTable${kind}${align}" style:family="paragraph"><style:paragraph-properties fo:text-align="${align.toLowerCase()}" fo:text-indent="0cm" fo:margin-top="0cm" fo:margin-bottom="0cm"/>${kind === "Header" ? '<style:text-properties fo:font-weight="bold"/>' : ""}</style:style>`)).join("\n")}
-    <style:style style:name="FeuilletsImage" style:family="paragraph"><style:paragraph-properties fo:text-align="center" fo:text-indent="0cm"/></style:style>
+    <style:style style:name="FeuilletsImage" style:family="paragraph"><style:paragraph-properties fo:text-align="center" fo:text-indent="0cm" fo:keep-with-next="always"/></style:style>
+    <style:style style:name="FeuilletsImageLeft" style:family="paragraph"><style:paragraph-properties fo:text-align="left" fo:text-indent="0cm" fo:keep-with-next="always"/></style:style>
+    <style:style style:name="FeuilletsImageRight" style:family="paragraph"><style:paragraph-properties fo:text-align="right" fo:text-indent="0cm" fo:keep-with-next="always"/></style:style>
     <style:style style:name="FeuilletsCaption" style:family="paragraph"><style:paragraph-properties fo:text-align="center" fo:text-indent="0cm"/><style:text-properties fo:font-style="italic"/></style:style>
     ${[...bibliographyStyles].map(([name, layout]) => cslBibliographyStyleXml(name, layout, body.fontSizePt)).join("\n")}
-    ${[...paragraphStyles].map(([name, style]) => paragraphLayoutStyleXml(name, style)).join("\n")}
+    ${[...answerStyles].map(([name, spec]) => answerParagraphStyleXml(name, spec)).join("\n")}
     <style:style style:name="Bold" style:family="text">
       <style:text-properties fo:font-weight="bold"/>
     </style:style>
@@ -501,6 +628,7 @@ export async function exportOdt(app: App, settings: FeuilletsSettings, { markdow
     <style:style style:name="FrontPage" style:family="paragraph">
       <style:paragraph-properties fo:text-align="center"/>
     </style:style>
+    ${[...paragraphStyles].map(([name, style]) => paragraphLayoutStyleXml(name, style)).join("\n")}
   </office:automatic-styles>
   <office:body>
     <office:text>

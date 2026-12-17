@@ -310,7 +310,7 @@ export class Setting {
       value: false,
       setValue(v) { this.value = v; toggleEl?.toggleClass?.("is-enabled", v); return this; },
       setTooltip(text) { this.tooltip = text; toggleEl?.setAttribute?.("aria-label", text); return this; },
-      setDisabled(v) { this.disabled = v; return this; },
+      setDisabled(v) { this.disabled = v; toggleEl?.toggleClass?.("is-disabled", v); return this; },
       onChange(fn) { this.changeHandler = fn; return this; },
       toggle(v) { this.value = v; toggleEl?.toggleClass?.("is-enabled", v); return this.changeHandler ? this.changeHandler(v) : undefined; },
     };

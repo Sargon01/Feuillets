@@ -545,101 +545,74 @@ test("LayoutEditor : en summary, aucun inspecteur n'est affiché tant qu'une cat
   }
 });
 
-test("LayoutEditor : clic Page (summary) affiche une liste avec 4 sous-pages", async () => {
+test("LayoutEditor : clic Page (summary) affiche directement l'inspecteur Page (Format, Marges, En-tête, Pied)", async () => {
   const restore = installSettingStub();
   try {
     const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
     await editor.load();
     openSummaryRow(host, 0); // Ouvrir Page
 
-    // Vérifier qu'on a une liste (pas le sommaire des 4 domaines)
-    assert.ok(allElements(host).some((el) => el.classes.has("feuillets-layout-summary")), "liste affichée");
-    const rows = summaryLabels(host);
-    assert.equal(rows.length, 4, "4 sous-pages affichées");
-  } finally {
-    restore();
-  }
-});
-
-test("LayoutEditor : clic Page > Format (summary) affiche l'inspecteur Format existant", async () => {
-  const restore = installSettingStub();
-  try {
-    const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
-    await editor.load();
-    openSummaryRow(host, 0); // Ouvrir Page
-    openSummaryRow(host, 0); // Ouvrir Format
-
+    assert.equal(summaryRows(host).length, 0, "aucun niveau intermédiaire supplémentaire");
     const backBtn = allElements(host).find((el) => el.classes.has("feuillets-back-btn"));
     assert.ok(backBtn, "barre Retour affichée");
     const insp = currentInspector(host);
     assert.ok(insp, "inspecteur monté");
-    assert.ok(insp._settings.some((s) => s.name === t("modal.layout.format")), "l'inspecteur Format existant est bien réutilisé");
+    assert.ok(insp._settings.some((s) => s.name === t("modal.layout.format")), "Format présent");
+    assert.ok(insp._settings.some((s) => s.name === t("modal.layout.marginTop")), "Marges présentes");
+    assert.ok(insp._settings.some((s) => s.name === t("modal.layout.enableHeader")), "En-tête présent");
+    assert.ok(allElements(insp).some((el) => (el._settings || []).some((s) => s.name === t("modal.layout.enableFooter"))), "Pied de page présent");
   } finally {
     restore();
   }
 });
 
-test("LayoutEditor : clic Texte (summary) affiche une liste avec 3 sous-pages", async () => {
+test("LayoutEditor : clic Texte (summary) affiche directement l'inspecteur Body (Police, Paragraphes, Options)", async () => {
   const restore = installSettingStub();
   try {
     const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
     await editor.load();
     openSummaryRow(host, 1); // Ouvrir Texte
 
-    const rows = summaryLabels(host);
-    assert.equal(rows.length, 3, "3 sous-pages affichées");
-  } finally {
-    restore();
-  }
-});
-
-test("LayoutEditor : clic Texte > Options (summary) affiche l'inspecteur Body existant", async () => {
-  const restore = installSettingStub();
-  try {
-    const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
-    await editor.load();
-    openSummaryRow(host, 1); // Ouvrir Texte
-    openSummaryRow(host, 2); // Ouvrir Options
-
+    assert.equal(summaryRows(host).length, 0, "aucun niveau intermédiaire supplémentaire");
     const insp = currentInspector(host);
-    assert.ok(insp._settings.some((s) => s.name === t("modal.layout.profile")), "l'inspecteur Body existant (Profil) est bien réutilisé");
+    assert.ok(insp._settings.some((s) => s.name === t("modal.layout.font")), "Police présente");
+    assert.ok(insp._settings.some((s) => s.name === t("modal.layout.lineHeight")), "Interligne présent");
+    assert.ok(insp._settings.some((s) => s.name === t("modal.layout.profile")), "Profil présent");
   } finally {
     restore();
   }
 });
 
-test("LayoutEditor : clic Titres (summary) affiche une liste avec H1-H6", async () => {
+test("LayoutEditor : clic Titres (summary) affiche directement le sélecteur H1-H6 et l'inspecteur de niveau", async () => {
   const restore = installSettingStub();
   try {
     const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
     await editor.load();
     openSummaryRow(host, 2); // Ouvrir Titres
 
-    const rows = summaryLabels(host);
-    assert.deepEqual(rows, [
-      t("modal.layout.h1"),
-      t("modal.layout.h2"),
-      t("modal.layout.h3"),
-      t("modal.layout.h4"),
-      t("modal.layout.h5"),
-      t("modal.layout.h6"),
-    ]);
+    assert.equal(summaryRows(host).length, 0, "aucune sous-liste intermédiaire");
+    const insp = currentInspector(host);
+    assert.ok(allElements(insp).some((el) => el.classes.has("feuillets-heading-level-picker")), "picker H1-H6 présent");
+    const buttons = allElements(insp).filter((el) => el.classes.has("feuillets-heading-level"));
+    assert.deepEqual(buttons.map((b) => b.text), ["H1", "H2", "H3", "H4", "H5", "H6"]);
+    assert.ok(allElements(insp).some((el) => (el._settings || []).some((s) => s.name === t("modal.layout.sizePt"))), "inspecteur H1 monté");
   } finally {
     restore();
   }
 });
 
-test("LayoutEditor : clic Éléments > Citations en bloc (summary) utilise l'inspecteur Blockquote existant", async () => {
+test("LayoutEditor : clic Éléments (summary) affiche directement l'inspecteur Citations et Séparateur de scène", async () => {
   const restore = installSettingStub();
   try {
     const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
     await editor.load();
     openSummaryRow(host, 3); // Ouvrir Éléments
-    openSummaryRow(host, 0); // Ouvrir Citations en bloc
 
     assert.equal(editor.selected, "blockquote");
+    assert.equal(summaryRows(host).length, 0, "aucune sous-liste intermédiaire");
     const insp = currentInspector(host);
     assert.ok(allElements(insp).some((el) => el.tag === "h4" && el.text === t("modal.layout.blockquoteTitle")), "l'inspecteur Blockquote existant est réutilisé");
+    assert.ok(insp._settings.some((s) => s.name === t("modal.layout.sceneSeparator")), "Séparateur de scène présent");
   } finally {
     restore();
   }
@@ -650,7 +623,7 @@ test("LayoutEditor : Retour à Mise en page revient au sommaire sans modifier le
   try {
     const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
     await editor.load();
-    openSummaryRow(host, 0); // Ouvrir Page (domaine)
+    openSummaryRow(host, 0); // Ouvrir Page
     const before = JSON.stringify(editor.template);
 
     const backBtn = allElements(host).find((el) => el.classes.has("feuillets-back-btn"));
@@ -670,7 +643,6 @@ test("LayoutEditor : modifier une propriété depuis l'inspecteur summary utilis
     const { editor, host, calls } = buildEditor({ workspaceNavigation: "summary" });
     await editor.load();
     openSummaryRow(host, 0); // Page
-    openSummaryRow(host, 0); // Format et orientation
     const insp = currentInspector(host);
     const formatControl = insp.settings[0];
     assert.equal(editor.template.page.size, "A4");
@@ -692,7 +664,7 @@ test("LayoutEditor : modifier une propriété depuis l'inspecteur summary utilis
  * le contenu de la page courante.
  * ================================================================== */
 
-test("DOM summary TEST 1 — HOME contient Page, Texte, Titres, Éléments, sans barre Retour", async () => {
+test("DOM summary TEST 1 — HOME contient Page, Texte, Titres, Éléments, Diapos sans barre Retour", async () => {
   const restore = installSettingStub();
   try {
     const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
@@ -712,76 +684,25 @@ test("DOM summary TEST 1 — HOME contient Page, Texte, Titres, Éléments, sans
   }
 });
 
-test("DOM summary TEST 2 — HOME → Page : le HOME disparaît, seule la page Page (4 sous-pages) reste", async () => {
+test("DOM summary TEST 2 — HOME → Page : le HOME disparaît, l'inspecteur Page s'affiche directement avec Retour Mise en page", async () => {
   const restore = installSettingStub();
   try {
     const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
     await editor.load();
     openSummaryRow(host, 0); // Page
 
-    const labels = summaryLabels(host);
-    assert.deepEqual(labels, [
-      t("modal.layout.format"),
-      t("modal.layout.marginsGroup"),
-      t("modal.layout.header"),
-      t("modal.layout.footer"),
-    ], "les 4 sous-pages de Page, plus aucune entrée HOME");
-    assert.ok(!labels.includes(t("modal.layout.categoryText"), "Texte n'est plus une entrée HOME"));
-    assert.ok(!labels.includes(t("modal.layout.categoryHeadings"), "Titres n'est plus une entrée HOME"));
-    assert.ok(!labels.includes(t("modal.layout.categoryElements"), "Éléments n'est plus une entrée HOME"));
-    assert.equal(backText(host), t("layoutWorkspace.displayText"), "Retour vers Mise en page");
-  } finally {
-    restore();
-  }
-});
-
-test("DOM summary TEST 3 — PAGE → Marges : menu Page absent, inspecteur Marges seul, Retour Page", async () => {
-  const restore = installSettingStub();
-  try {
-    const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
-    await editor.load();
-    openSummaryRow(host, 0); // Page
-    openSummaryRow(host, 1); // Marges et colonnes
-
-    assert.equal(summaryRows(host).length, 0, "plus aucune ligne summary (menu Page absent)");
-    const labels = summaryLabels(host);
-    assert.ok(!labels.includes(t("modal.layout.format")), "Format et orientation absent du DOM");
-    assert.ok(!labels.includes(t("modal.layout.header")), "En-tête absent du DOM");
-    assert.ok(!labels.includes(t("modal.layout.footer")), "Pied de page absent du DOM");
+    assert.equal(summaryRows(host).length, 0, "le HOME a entièrement disparu");
     const insp = currentInspector(host);
     assert.ok(insp, "inspecteur présent");
-    assert.ok(insp._settings.some((s) => s.name === t("modal.layout.marginTop")), "inspecteur Marges (Haut) présent");
-    assert.ok(backText(host).includes(t("modal.layout.categoryPage")), "Retour vers Page");
-  } finally {
-    restore();
-  }
-});
-
-test("DOM summary TEST 4 — Retour Page : inspecteur Marges disparu, les 4 entrées Page reviennent", async () => {
-  const restore = installSettingStub();
-  try {
-    const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
-    await editor.load();
-    openSummaryRow(host, 0); // Page
-    openSummaryRow(host, 1); // Marges et colonnes
-    const backBtn = allElements(host).find((el) => el.classes.has("feuillets-back-btn"));
-    backBtn.events.get("click")();
-
-    const marginsPresent = allElements(host).some((el) => (el._settings || []).some((s) => s.name === t("modal.layout.marginTop")));
-    assert.ok(!marginsPresent, "inspecteur Marges disparu");
-    assert.deepEqual(summaryLabels(host), [
-      t("modal.layout.format"),
-      t("modal.layout.marginsGroup"),
-      t("modal.layout.header"),
-      t("modal.layout.footer"),
-    ], "les 4 entrées Page reviennent");
+    assert.ok(insp._settings.some((s) => s.name === t("modal.layout.format")), "Format présent");
+    assert.ok(insp._settings.some((s) => s.name === t("modal.layout.marginTop")), "Marges présentes");
     assert.equal(backText(host), t("layoutWorkspace.displayText"), "Retour vers Mise en page");
   } finally {
     restore();
   }
 });
 
-test("DOM summary TEST 5 — Retour Mise en page : menu Page disparu, le HOME revient", async () => {
+test("DOM summary TEST 5 — Retour Mise en page : inspecteur Page disparu, le HOME revient", async () => {
   const restore = installSettingStub();
   try {
     const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
@@ -803,56 +724,53 @@ test("DOM summary TEST 5 — Retour Mise en page : menu Page disparu, le HOME re
   }
 });
 
-test("DOM summary TEST 6 — Texte → Paragraphes : menu Texte absent, inspecteur Paragraphes seul, Retour Texte", async () => {
+test("DOM summary TEST 6 — Texte : HOME absent, inspecteur Texte complet présent, Retour Mise en page", async () => {
   const restore = installSettingStub();
   try {
     const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
     await editor.load();
     openSummaryRow(host, 1); // Texte
-    openSummaryRow(host, 1); // Paragraphes
 
-    assert.equal(summaryRows(host).length, 0, "menu Texte absent du DOM");
+    assert.equal(summaryRows(host).length, 0, "HOME absent du DOM");
     const insp = currentInspector(host);
     assert.ok(insp, "inspecteur présent");
-    assert.ok(insp._settings.some((s) => s.name === t("modal.layout.lineHeight")), "inspecteur Paragraphes (Interligne) présent");
-    assert.ok(backText(host).includes(t("modal.layout.categoryText")), "Retour vers Texte");
+    assert.ok(insp._settings.some((s) => s.name === t("modal.layout.lineHeight")), "Interligne présent");
+    assert.equal(backText(host), t("layoutWorkspace.displayText"), "Retour vers Mise en page");
   } finally {
     restore();
   }
 });
 
-test("DOM summary TEST 7 — Titres → H1 : liste H1-H6 absente, inspecteur H1 présent, Retour Titres", async () => {
+test("DOM summary TEST 7 — Titres : picker H1-H6 et inspecteur H1 directs, Retour Mise en page", async () => {
   const restore = installSettingStub();
   try {
     const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
     await editor.load();
     openSummaryRow(host, 2); // Titres
-    openSummaryRow(host, 0); // H1
 
-    assert.equal(summaryRows(host).length, 0, "liste H1-H6 absente du DOM");
+    assert.equal(summaryRows(host).length, 0, "HOME absent du DOM");
     const insp = currentInspector(host);
     assert.ok(insp, "inspecteur présent");
-    assert.ok(insp._settings.some((s) => s.name === t("modal.layout.sizePt")), "inspecteur H1 (Taille) présent");
-    assert.ok(backText(host).includes(t("modal.layout.categoryHeadings")), "Retour vers Titres");
+    assert.ok(allElements(insp).some((el) => (el._settings || []).some((s) => s.name === t("modal.layout.sizePt"))), "inspecteur H1 (Taille) présent");
+    assert.equal(backText(host), t("layoutWorkspace.displayText"), "Retour vers Mise en page");
   } finally {
     restore();
   }
 });
 
-test("DOM summary TEST 8 — Éléments → Citations : menu Éléments absent, aucun Séparateur de scène, inspecteur blockquote présent", async () => {
+test("DOM summary TEST 8 — Éléments : inspecteur Citations + Séparateur de scène directs, Retour Mise en page", async () => {
   const restore = installSettingStub();
   try {
     const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
     await editor.load();
     openSummaryRow(host, 3); // Éléments
-    openSummaryRow(host, 0); // Citations en bloc
 
-    assert.equal(summaryRows(host).length, 0, "menu Éléments absent du DOM");
-    assert.ok(!visibleText(host).includes(t("modal.layout.sceneSeparatorsShort")), "Séparateurs de scène absent du DOM");
+    assert.equal(summaryRows(host).length, 0, "HOME absent du DOM");
     const insp = currentInspector(host);
     assert.ok(insp, "inspecteur présent");
     assert.ok(allElements(insp).some((el) => el.tag === "h4" && el.text === t("modal.layout.blockquoteTitle")), "inspecteur Blockquote présent");
-    assert.ok(backText(host).includes(t("modal.layout.categoryElements")), "Retour vers Éléments");
+    assert.ok(insp._settings.some((s) => s.name === t("modal.layout.sceneSeparator")), "Séparateur de scène présent");
+    assert.equal(backText(host), t("layoutWorkspace.displayText"), "Retour vers Mise en page");
   } finally {
     restore();
   }
@@ -873,34 +791,17 @@ test("DOM summary TEST 9 — Police : résumé affiche la famille simple, jamais
   }
 });
 
-test("DOM summary TEST 10 — Hérité : un titre sans taille explicite affiche « Hérité », jamais « 0 pt »", async () => {
-  const restore = installSettingStub();
-  try {
-    const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
-    await editor.load();
-    editor.template.headings.h1.fontSizePt = undefined;
-    openSummaryRow(host, 2); // Titres
-
-    const text = visibleText(host);
-    assert.ok(text.includes(t("modal.layout.inherited")), "le DOM contient « Hérité »");
-    assert.ok(!text.includes("0 pt"), "jamais « 0 pt » pour une valeur absente");
-  } finally {
-    restore();
-  }
-});
-
 test("DOM summary TEST 11 — i18n : aucun texte visible du summary ne contient « modal.layout. »", async () => {
   const restore = installSettingStub();
   try {
     const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
     await editor.load();
     openSummaryRow(host, 0); // Page
-    openSummaryRow(host, 1); // Marges
+    assert.ok(!visibleText(host).includes("modal.layout."), "aucune clé brute visible sur Page");
     const backBtn = allElements(host).find((el) => el.classes.has("feuillets-back-btn"));
-    backBtn.events.get("click")(); // Retour Page
-    openSummaryRow(host, 0); // Format et orientation
-
-    assert.ok(!visibleText(host).includes("modal.layout."), "aucune clé brute visible");
+    backBtn.events.get("click")();
+    openSummaryRow(host, 1); // Texte
+    assert.ok(!visibleText(host).includes("modal.layout."), "aucune clé brute visible sur Texte");
   } finally {
     restore();
   }
@@ -938,10 +839,6 @@ test("DOM summary TEST 12 — Rail : picker, layout et inspecteurs historiques i
 /** Enfant direct de `el` portant la classe `cls`, sinon undefined. */
 function directChild(el, cls) {
   return el.children.find((c) => c.classes?.has(cls));
-}
-
-function rowLabelText(row) {
-  return directChild(row, "feuillets-layout-summary-label")?.text;
 }
 
 function assertSingleLineRow(row, { needsStatus }) {
@@ -982,129 +879,32 @@ test("MICRO grammaire §26.1 — HOME Mise en page : chaque ligne contient label
   }
 });
 
-test("MICRO grammaire §26.2 — PAGE : Format et orientation + status appartiennent à la même row", async () => {
-  const restore = installSettingStub();
-  try {
-    const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
-    await editor.load();
-    openSummaryRow(host, 0); // Page
-
-    const row = summaryRows(host).find((r) => rowLabelText(r) === t("modal.layout.format"));
-    assert.ok(row, "ligne Format et orientation");
-    assertSingleLineRow(row, { needsStatus: true });
-    const status = directChild(row, "feuillets-layout-summary-status");
-    assert.ok(status.text.includes("A4"), "status = A4, sur la même ligne que le label");
-  } finally {
-    restore();
-  }
-});
-
-test("MICRO grammaire §26.3 — TEXTE : Texte courant + status appartiennent à la même row", async () => {
-  const restore = installSettingStub();
-  try {
-    const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
-    await editor.load();
-    openSummaryRow(host, 1); // Texte
-
-    const row = summaryRows(host).find((r) => rowLabelText(r) === t("modal.layout.currentText"));
-    assert.ok(row, "ligne Texte courant");
-    assertSingleLineRow(row, { needsStatus: true });
-    const status = directChild(row, "feuillets-layout-summary-status");
-    assert.ok(status.text.includes("Times New Roman"), "status = police, sur la même ligne");
-  } finally {
-    restore();
-  }
-});
-
-test("MICRO grammaire §26.4 — TITRES : H1 + status appartiennent à la même row", async () => {
-  const restore = installSettingStub();
-  try {
-    const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
-    await editor.load();
-    openSummaryRow(host, 2); // Titres
-
-    const rows = summaryRows(host);
-    assert.equal(rows.length, 6, "H1 à H6");
-    for (const row of rows) {
-      assertSingleLineRow(row, { needsStatus: true });
-      const status = directChild(row, "feuillets-layout-summary-status");
-      assert.ok(status.text.includes("pt") || status.text === t("modal.layout.inherited"), "status taille ou Hérité");
-    }
-  } finally {
-    restore();
-  }
-});
-
-test("MICRO grammaire §26.5 — ÉLÉMENTS : ligne compacte, une entrée par ligne", async () => {
-  const restore = installSettingStub();
-  try {
-    const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
-    await editor.load();
-    openSummaryRow(host, 3); // Éléments
-
-    const rows = summaryRows(host);
-    assert.equal(rows.length, 2, "Citations en bloc + Séparateurs de scène");
-    assert.equal(rowLabelText(rows[0]), t("modal.layout.blockquoteLabel"));
-    assert.equal(rowLabelText(rows[1]), t("modal.layout.sceneSeparatorsShort"));
-    for (const row of rows) assertSingleLineRow(row, { needsStatus: false });
-  } finally {
-    restore();
-  }
-});
-
-test("MICRO grammaire §26.6 — FORMAT : le Setting Format garde label + contrôle sur la même ligne Setting", async () => {
-  // Sans installSettingStub : le stub de runtime construit le vrai DOM
-  // `.setting-item` > info (name) + control, avec `controls` sur l'instance.
+test("MICRO grammaire §26.6 — PAGE : les Settings Format et Haut gardent label + contrôle sur la même ligne Setting", async () => {
   const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
   await editor.load();
   openSummaryRow(host, 0); // Page
-  openSummaryRow(host, 0); // Format et orientation
 
   const insp = currentInspector(host);
-  const format = insp._settings.find((s) => s.name === t("modal.layout.format"));
-  assert.ok(format, "Setting Format présent");
-  assert.ok(format.controls.length > 0, "le contrôle vit dans le MÊME Setting que le label");
-  assert.ok(format.settingEl.classes.has("setting-item"), "c'est un Setting Obsidian (setting-item)");
-  assert.equal(format.settingEl.classes.has("feuillets-layout-summary-row"), false, "jamais une ligne navigation");
-  assert.ok(format.settingEl.children.some((c) => c.classes?.has("setting-item-info")), "label dans le même setting-item");
-  assert.ok(format.settingEl.children.some((c) => c.classes?.has("setting-item-control")), "contrôle dans le même setting-item");
+  for (const name of [t("modal.layout.format"), t("modal.layout.marginTop")]) {
+    const setting = insp._settings.find((s) => s.name === name);
+    assert.ok(setting, `Setting ${name} présent`);
+    assert.ok(setting.controls.length >= 1, "le contrôle vit dans le MÊME Setting que le label");
+    assert.ok(setting.settingEl.classes.has("setting-item"), "c'est un Setting Obsidian (setting-item)");
+    assert.equal(setting.settingEl.classes.has("feuillets-layout-summary-row"), false, "jamais une ligne navigation");
+    assert.ok(setting.settingEl.children.some((c) => c.classes?.has("setting-item-info")), "label dans le même setting-item");
+    assert.ok(setting.settingEl.children.some((c) => c.classes?.has("setting-item-control")), "contrôle dans le même setting-item");
+  }
 });
 
-test("MICRO grammaire §26.7 — MARGES : le Setting Haut garde label + contrôle sur la même ligne Setting", async () => {
+test("MICRO grammaire §26.8 — aucune page d'inspecteur n'utilise la classe navigation-row pour ses Settings", async () => {
   const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
   await editor.load();
   openSummaryRow(host, 0); // Page
-  openSummaryRow(host, 1); // Marges et colonnes
-
   const insp = currentInspector(host);
-  const top = insp._settings.find((s) => s.name === t("modal.layout.marginTop"));
-  assert.ok(top, "Setting Haut présent");
-  assert.ok(top.controls.length >= 1, "le contrôle vit dans le MÊME Setting que le label");
-  assert.equal(top.settingEl.classes.has("feuillets-layout-summary-row"), false, "jamais une ligne navigation");
-  assert.ok(top.settingEl.children.some((c) => c.classes?.has("setting-item-info")), "label dans le même setting-item");
-  assert.ok(top.settingEl.children.some((c) => c.classes?.has("setting-item-control")), "contrôle dans le même setting-item");
-});
-
-test("MICRO grammaire §26.8 — aucune page terminale n'utilise la classe navigation-row pour ses Settings", async () => {
-  const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
-  await editor.load();
-  // Format terminal
-  openSummaryRow(host, 0); // Page
-  openSummaryRow(host, 0); // Format
-  let insp = currentInspector(host);
-  assert.equal(summaryRows(host).length, 0, "aucune ligne navigation sur Format");
+  assert.equal(summaryRows(host).length, 0, "aucune ligne navigation sur Page");
   assert.ok(insp._settings.length >= 1, "des Settings rendus");
   for (const setting of insp._settings) {
     assert.ok(setting.settingEl.classes.has("setting-item"), "Setting = .setting-item");
-    assert.equal(setting.settingEl.classes.has("feuillets-layout-summary-row"), false, "Setting jamais une navigation-row");
-  }
-  // Marges terminal
-  const back = allElements(host).find((el) => el.classes.has("feuillets-back-btn"));
-  back.events.get("click")(); // Retour Page
-  openSummaryRow(host, 1); // Marges
-  insp = currentInspector(host);
-  assert.equal(summaryRows(host).length, 0, "aucune ligne navigation sur Marges");
-  for (const setting of insp._settings) {
     assert.equal(setting.settingEl.classes.has("feuillets-layout-summary-row"), false, "Setting jamais une navigation-row");
   }
 });
@@ -1132,17 +932,14 @@ test("MICRO grammaire §26.9 — Retour et titre sont deux éléments siblings v
   }
 });
 
-test("MICRO grammaire §26.10 — en sous-page, « Retour à Édition » est absent", async () => {
+test("MICRO grammaire §26.10 — en sous-page, « Retour à Édition » est absent et le seul Retour est Mise en page", async () => {
   const restore = installSettingStub();
   try {
     const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
     await editor.load();
     openSummaryRow(host, 0); // Page
     assert.equal(visibleText(host).includes("Retour à Édition"), false, "aucun Retour à Édition en sous-page Page");
-    openSummaryRow(host, 0); // Format terminal
-    assert.equal(visibleText(host).includes("Retour à Édition"), false, "aucun Retour à Édition en sous-page Format");
-    // Les seuls Retours affichés sont les retours LOCAUX vers le parent.
-    assert.ok(backText(host).includes(t("modal.layout.categoryPage")), "le seul Retour visible est local (Page)");
+    assert.equal(backText(host), t("layoutWorkspace.displayText"), "le seul Retour visible est local (Mise en page)");
   } finally {
     restore();
   }
@@ -1223,7 +1020,6 @@ test("Compacts §5 — Format et Orientation portent la classe compacte", async 
     const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
     await editor.load();
     openSummaryRow(host, 0); // Page
-    openSummaryRow(host, 0); // Format et orientation
     assert.equal(isSettingCompact(host, t("modal.layout.format")), true, "Format compact");
     assert.equal(isSettingCompact(host, t("modal.layout.orientation")), true, "Orientation compacte");
   } finally {
@@ -1237,33 +1033,29 @@ test("Compacts §5 — Marges, miroir, colonnes et gouttière compacts (gouttiè
     const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
     await editor.load();
     openSummaryRow(host, 0); // Page
-    openSummaryRow(host, 1); // Marges et colonnes
     for (const name of [t("modal.layout.marginTop"), t("modal.layout.marginBottom"), t("modal.layout.marginLeft"), t("modal.layout.marginRight"), t("modal.layout.mirrorMargins"), t("modal.layout.columns")]) {
       assert.equal(isSettingCompact(host, name), true, `compact attendu : ${name}`);
     }
     assert.equal(isSettingCompact(host, t("modal.layout.gutterPt")), null, "pas de gouttière en 1 colonne");
 
     editor.template.page.columns.count = 2;
-    clickBack(host); // revenir à la liste Page
-    openSummaryRow(host, 1); // rouvrir Marges et colonnes
+    clickBack(host); // revenir au sommaire
+    openSummaryRow(host, 0); // rouvrir Page
     assert.equal(isSettingCompact(host, t("modal.layout.gutterPt")), true, "gouttière compacte en 2 colonnes");
   } finally {
     restore();
   }
 });
 
-test("Compacts §5 — Police, Taille et Alignement compacts ; Orphelines et Profil restent responsives", async () => {
+test("Compacts §5 — Police, Taille et Alignement compacts ; Profil reste responsive", async () => {
   const restore = installSettingStub();
   try {
     const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
     await editor.load();
     openSummaryRow(host, 1); // Texte
-    openSummaryRow(host, 0); // Texte courant
     assert.equal(isSettingCompact(host, t("modal.layout.font")), true, "Police compacte");
     assert.equal(isSettingCompact(host, t("modal.layout.sizePt")), true, "Taille compacte");
     assert.equal(isSettingCompact(host, t("modal.layout.alignment")), true, "Alignement compact");
-    clickBack(host); // revenir à la liste Texte
-    openSummaryRow(host, 2); // Options
     assert.equal(isSettingCompact(host, t("modal.layout.profile")), false, "Profil NON compact (responsive)");
   } finally {
     restore();
@@ -1276,7 +1068,6 @@ test("Compacts §5 — Interligne et espacements compacts ; « Retrait première
     const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
     await editor.load();
     openSummaryRow(host, 1); // Texte
-    openSummaryRow(host, 1); // Paragraphes
     assert.equal(isSettingCompact(host, t("modal.layout.lineHeight")), true, "Interligne compact");
     assert.equal(isSettingCompact(host, t("modal.layout.spacingBeforePt")), true, "Espacement avant compact");
     assert.equal(isSettingCompact(host, t("modal.layout.spacingAfterPt")), true, "Espacement après compact");
@@ -1292,15 +1083,12 @@ test("Compacts — aucune classe compacte sur les réglages de Titres ni d'Élé
     const { editor, host } = buildEditor({ workspaceNavigation: "summary" });
     await editor.load();
     openSummaryRow(host, 2); // Titres
-    openSummaryRow(host, 0); // H1
     const insp = currentInspector(host);
-    assert.equal(allElements(insp).some((el) => el.classes.has("feuillets-setting-compact")), false, "aucun Setting compact dans l'inspecteur H1");
-    clickBack(host); // H1 → liste Titres
+    assert.equal(allElements(insp).some((el) => el.classes.has("feuillets-setting-compact")), false, "aucun Setting compact dans l'inspecteur Titres");
     clickBack(host); // Titres → sommaire racine
     openSummaryRow(host, 3); // Éléments
-    openSummaryRow(host, 0); // Citations en bloc
     const insp2 = currentInspector(host);
-    assert.equal(allElements(insp2).some((el) => el.classes.has("feuillets-setting-compact")), false, "aucun Setting compact dans l'inspecteur Citations");
+    assert.equal(allElements(insp2).some((el) => el.classes.has("feuillets-setting-compact")), false, "aucun Setting compact dans l'inspecteur Éléments");
   } finally {
     restore();
   }

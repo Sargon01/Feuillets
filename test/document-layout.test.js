@@ -60,3 +60,43 @@ test("document layout: response overrides and a page break coexist without touch
   assert.match(rendered, /FEUILLETS_LAYOUT_PAGE_BREAK_BEFORE\n\nText\.  /);
   assert.deepEqual(Buffer.from(markdown), before);
 });
+
+test("callout ranges follow CommonMark paragraph continuations and interruptions", () => {
+  const cases = [
+    ["Continuation", "blockquote", true],
+    ["![Légende](illustration.png)", "blockquote", true],
+    ["2. Numérotation non interruptive", "blockquote", true],
+    ["    Continuation indentée", "blockquote", true],
+    ["# Titre", "heading", false],
+    ["- Liste", "list", false],
+    ["1. Liste", "list", false],
+    ["---", "hr", false],
+    ["\n![Légende](illustration.png)", "image", false],
+    ["\n> [!source] Deuxième bloc", "blockquote", false],
+  ];
+  for (const [tail, kind, continues] of cases) {
+    const header = "  > [!source] Premier bloc";
+    const source = `---\ntitle: T\n---\n\n${header}\n${tail}`;
+    const blocks = documentLayoutBlocks(source);
+    assert.deepEqual(blocks.map((block) => block.kind), continues ? [kind] : ["blockquote", kind], tail);
+    assert.equal(source.slice(blocks[0].startOffset, blocks[0].endOffset), continues ? `${header}\n${tail}` : header);
+  }
+  const afterQuotedBlank = documentLayoutBlocks("> [!source] Titre\n>\nImage extérieure");
+  assert.deepEqual(afterQuotedBlank.map((block) => block.kind), ["blockquote", "paragraph"]);
+});
+
+test("a lazy image is an independent anchor and gains a quote marker in rendered Markdown only", () => {
+  const image = "![Légende](illustration.png)";
+  const source = `> [!source] Document\n${image}\n\n# Suite`;
+  const context = resolveLayoutDirectiveContext(source, 1);
+  assert.equal(context.nestedImage.anchor.quote, image);
+  assert.equal(context.block.anchor.quote, `> [!source] Document\n${image}`);
+  const result = injectDocumentLayoutMarkers(source, [
+    { id: "image", file: "Cours.md", kind: "image-layout", anchor: context.nestedImage.anchor, nested: true, widthPct: 50 },
+  ]);
+  assert.match(result, /> FEUILLETS_LAYOUT_IMAGE_WIDTH_50PCT\n>\n> !\[Légende\]/u);
+  const displaced = source.replace("Document\n", "Document\n\n");
+  assert.equal(injectDocumentLayoutMarkers(displaced, [
+    { id: "image", file: "Cours.md", kind: "image-layout", anchor: context.nestedImage.anchor, nested: true, widthPct: 50 },
+  ]), displaced);
+});

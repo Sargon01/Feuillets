@@ -47,6 +47,17 @@ Feuillets protège les syntaxes prises en charge lors de la compilation et de la
 
 Pour une illustration DOCX, privilégiez une image locale JPEG, PNG, GIF ou BMP. Une image Markdown telle que `![Carte](carte.png){#fig:carte width=50%}` peut conserver son bloc d’attributs à la compilation. Les identifiants de figure servent aux [renvois](CROSS-REFERENCES.md#renvois-pandoc). La conservation de la syntaxe ne garantit pas la reprise de chaque attribut par Word. Ouvrez le DOCX pour contrôler taille, légende et ordre des images, notamment pour plusieurs images sur la même ligne ou une légende contenant un lien. La couverture pleine page a son propre flux de conversion.
 
+### Directives locales de disposition (`layout.json`)
+
+Accessibles par clic droit (**Disposition**) depuis l’éditeur Markdown et l’Aperçu sans modifier le texte source :
+
+- **Largeur, alignement et placement d’image (`image-layout`)** : reproduits en Aperçu/PDF et en DOCX (tableau natif 2 colonnes sans bordure pour *Image à gauche* / *Image à droite*). Les images internes aux blocs sémantiques prennent en charge la largeur et l’alignement dans tous les formats (y compris `{width=N%}` dans le paquet Pandoc). En ODT et EPUB, la largeur et l’alignement sont appliqués et le placement côte à côte se replie proprement en bloc vertical.
+- **Appariement côte à côte de deux blocs sémantiques (`pair-with-next`)** : reproduit en 2 colonnes égales alignées par le haut en Aperçu/PDF (repli vertical automatique sans perte de contenu en cas de dépassement de page) et en DOCX (tableau natif 2 colonnes sans bordure, sans `cantSplit` lorsqu’une paire dépasse une page). En ODT, EPUB, Markdown et Pandoc, les deux blocs se replient proprement dans l’ordre du Markdown sans fuite de marqueur.
+- **Zones de réponse collectives (`[!questions]`)** : modes *Automatique*, *Aucune*, *Nombre de lignes uniforme* et *Hauteur uniforme* reproduits en Aperçu, PDF, DOCX, ODT et EPUB (sans effacer les réglages individuels).
+- **Encadrement des blocs sémantiques (`block-frame` et `semanticRoleFrames`)** : modes *Sans encadrement*, *Encadrement simple* et *Encadrement avec fond* (respectant les couleurs sémantiques et le mode monochrome d’impression) reproduits en Aperçu/PDF, DOCX (cadre natif sans `cantSplit`, fusionné dans la cellule en cas de paire côte à côte), ODT et EPUB. Les blocs volumineux dépassant une page entière restent fractionnables sans troncature silencieuse.
+- **Maintien avec le bloc suivant (`keep-with-next`)** : respecté en Aperçu/PDF (avec repli sûr en flux normal si le groupe dépasse une page), DOCX (`<w:keepNext/>`), ODT (`fo:keep-with-next="always"`) et EPUB (`break-after: avoid`).
+- **Dépassement de hauteur en PDF** : lorsqu’un bloc indivisible dépasse la hauteur utile d’une page, une notification native signale les pages concernées au moment de l’export PDF.
+
 ## Compagnons
 
 | Avec Feuillets seul | Avec le compagnon activé |

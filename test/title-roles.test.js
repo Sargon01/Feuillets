@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseTitleRoles, hasTitleRoleLines, readTitleRoleValue, setTitleRoleValue } from "../src/utils/title-roles.js";
+import { parseTitleRoles, hasTitleRoleLines, readTitleRoleValue, setTitleRoleValue, unwrapTitleRoleDisplay, formatTitleRoleForDisplay, mergeTitleRoleValue } from "../src/utils/title-roles.js";
 import { titleRoleCss } from "../src/utils/export-templates.js";
 
 test("parseTitleRoles : découpe rôle/contenu", () => {
@@ -103,4 +103,21 @@ test("setTitleRoleValue : les fins de ligne CRLF ne dupliquent pas un rôle", ()
   const updated = setTitleRoleValue(crlf, "auteur", "Autre");
   assert.equal(readTitleRoleValue(updated, "auteur"), "Autre");
   assert.equal(updated.split("\n").filter((l) => l.startsWith(":::auteur:")).length, 1);
+});
+
+test("formatTitleRoleForDisplay et mergeTitleRoleValue : retire les marqueurs Markdown englobants à l'affichage et les préserve à l'écriture", () => {
+  assert.equal(formatTitleRoleForDisplay("**NEFES**", "titre"), "NEFES");
+  assert.equal(formatTitleRoleForDisplay("*Roman de l'atelier*", "sous-titre"), "Roman de l'atelier");
+  assert.equal(formatTitleRoleForDisplay("***Candide***", "titre"), "Candide");
+  assert.equal(formatTitleRoleForDisplay("# Titre principal", "titre"), "Titre principal");
+  assert.equal(formatTitleRoleForDisplay("**A** et **B**", "mots"), "**A** et **B**", "emphase partielle non altérée");
+  assert.equal(formatTitleRoleForDisplay("![[couverture.png]]", "image"), "![[couverture.png]]", "image intacte");
+
+  assert.deepEqual(unwrapTitleRoleDisplay("**NEFES**", "titre"), { display: "NEFES", prefix: "**", suffix: "**" });
+  assert.equal(mergeTitleRoleValue("**NEFES**", "titre", "NEFES II"), "**NEFES II**", "conserve le gras englobant");
+  assert.equal(mergeTitleRoleValue("*Roman*", "sous-titre", "Essai"), "*Essai*", "conserve l'italique englobant");
+  assert.equal(mergeTitleRoleValue("**NEFES**", "titre", ""), "", "vider le champ vide vraiment la valeur");
+  assert.equal(mergeTitleRoleValue("**NEFES**", "titre", "*Autre*"), "*Autre*", "une saisie Markdown explicite prime");
+  assert.equal(mergeTitleRoleValue("NEFES", "titre", "NEFES II"), "NEFES II", "texte nu inchangé");
+  assert.equal(mergeTitleRoleValue("![[a.png]]", "image", "![[b.png]]"), "![[b.png]]");
 });

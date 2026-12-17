@@ -15,7 +15,7 @@ import { ConfirmModal, promptText } from "./basic-modals.js";
 import { UlyssesImportModal } from "./ulysses-import-modal.js";
 import { WordTemplateImportModal } from "./word-template-import-modal.js";
 import { LayoutEditor, type LayoutEditorOptions, type LayoutSummaryPage } from "./layout-editor.js";
-import { EditionCompositionContent, type EditionCompositionContentPlugin } from "./edition-composition-content.js";
+import { EditionCompositionContent, type CompositionSection, type EditionCompositionContentPlugin } from "./edition-composition-content.js";
 
 export type EditionWorkspaceMode = "composition" | "layout";
 
@@ -35,6 +35,10 @@ export type EditionWorkspaceContentOptions = {
   onNavigationRootChange?: (isRoot: boolean) => void;
   layoutSummaryPage?: LayoutSummaryPage;
   onLayoutSummaryPageChange?: (page: LayoutSummaryPage) => void;
+  initialCompositionSection?: CompositionSection;
+  /** Informe la sidebar qu'un réglage affiché dans le résumé actif a changé
+   * (gabarit, variante, extraction/collection). */
+  onSummaryStateChange?: () => void;
 };
 
 interface RefreshableView {
@@ -69,6 +73,8 @@ export class EditionWorkspaceContent {
   private onNavigationRootChange: ((isRoot: boolean) => void) | undefined;
   private layoutSummaryPage: LayoutSummaryPage;
   private onLayoutSummaryPageChange: ((page: LayoutSummaryPage) => void) | undefined;
+  private initialCompositionSection: CompositionSection | undefined;
+  private onSummaryStateChange: (() => void) | undefined;
   private modeBodyEl: HTMLElement | null = null;
   private compositionContent: EditionCompositionContent | null = null;
   /** Promesse du rendu lancé par setMode(), utile aux hôtes qui changent de
@@ -89,6 +95,8 @@ export class EditionWorkspaceContent {
     this.onNavigationRootChange = options.onNavigationRootChange;
     this.layoutSummaryPage = options.layoutSummaryPage ?? "home";
     this.onLayoutSummaryPageChange = options.onLayoutSummaryPageChange;
+    this.initialCompositionSection = options.initialCompositionSection;
+    this.onSummaryStateChange = options.onSummaryStateChange;
   }
 
   setLinkedPreview(leaf: WorkspaceLeaf | null): void {
@@ -121,6 +129,7 @@ export class EditionWorkspaceContent {
       const surface = body.createDiv({ cls: "feuillets-edition-mode-surface" });
       const content = new EditionCompositionContent(this.app, this.plugin, surface, {
         onChange: () => {
+          this.onSummaryStateChange?.();
           const central = this.plugin.getCentralPreviewView?.();
           if (isSameView(this.previewLeaf?.view, central)) {
             return;
@@ -131,7 +140,9 @@ export class EditionWorkspaceContent {
            transmise qu'en chrome embedded (panneau droit) — le mode central
            historique ne transmet jamais cette option. */
         onNavigationRootChange: this.onNavigationRootChange,
+        initialSection: this.initialCompositionSection,
       });
+      this.initialCompositionSection = undefined;
       this.compositionContent = content;
       await content.render();
       return;
@@ -155,7 +166,7 @@ export class EditionWorkspaceContent {
        importer Ulysses ou Word) : mêmes services que l'ancien lanceur latéral
        EditionLayoutView, désormais rattachés au SEUL endroit qui affiche le
        gabarit actif — un unique point d'entrée, pas deux. */
-    const more = toolbar.createEl("button", { cls: "clickable-icon" });
+    const more = toolbar.createEl("button", { type: "button", cls: "clickable-icon" });
     setIcon(more, "more-horizontal");
     setTooltip(more, t("editionLayout.templateOptions"));
     more.setAttribute("aria-label", t("editionLayout.templateOptions"));
@@ -168,12 +179,12 @@ export class EditionWorkspaceContent {
       onChange: () => void this.refreshLinkedPreview(),
       initialSummaryPage: this.layoutSummaryPage,
       onSummaryPageChange: (page) => this.onLayoutSummaryPageChange?.(page),
+      onNavigationRootChange: this.onNavigationRootChange
+        ? (isRoot) => this.onNavigationRootChange?.(isRoot)
+        : undefined,
       presentationProjectPath: this.plugin.getProjectFolder()?.path ?? null,
       onPresentationAppearanceChange: () => this.refreshLinkedPreview(),
     };
-    if (this.onNavigationRootChange) {
-      layoutOptions.onNavigationRootChange = (isRoot) => this.onNavigationRootChange?.(isRoot);
-    }
     this.editor = new LayoutEditor(this.app, this.plugin, layoutBody, this.plugin.settings.exportTemplate, layoutOptions);
     await this.editor.load();
   }
@@ -207,6 +218,7 @@ export class EditionWorkspaceContent {
     await this.plugin.saveSettings();
     new Notice(t("editionLayout.duplicated", { label: result.label }));
     await this.renderModeBody();
+    this.onSummaryStateChange?.();
     await this.refreshLinkedPreview();
   }
 
@@ -228,6 +240,7 @@ export class EditionWorkspaceContent {
     if (!result) return;
     await this.plugin.saveSettings();
     await this.renderModeBody();
+    this.onSummaryStateChange?.();
     await this.refreshLinkedPreview();
   }
 
@@ -239,6 +252,7 @@ export class EditionWorkspaceContent {
     if (template) template.label = label;
     this.modeBodyEl?.querySelector("select")?.selectedOptions[0]?.setText(label);
     if (this.editor) this.editor.templateLabel = label;
+    this.onSummaryStateChange?.();
   }
 
   private confirmDeleteTemplate(label: string): void {
@@ -256,6 +270,7 @@ export class EditionWorkspaceContent {
     if (!result.deleted) return;
     if (result.activeChanged) await this.plugin.saveSettings();
     await this.renderModeBody();
+    this.onSummaryStateChange?.();
     await this.refreshLinkedPreview();
   }
 
@@ -264,6 +279,7 @@ export class EditionWorkspaceContent {
     await this.plugin.saveSettings();
     const label = templates.find((tpl) => tpl.key === key)?.label || key;
     if (this.editor) await this.editor.setTemplateKey(key, label);
+    this.onSummaryStateChange?.();
     await this.refreshLinkedPreview();
   }
 

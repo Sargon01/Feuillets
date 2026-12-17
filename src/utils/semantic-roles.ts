@@ -46,6 +46,28 @@ export const SEMANTIC_PALETTE = {
   black: "#111111",
 } as const;
 
+export type BlockFrameMode = "none" | "border" | "tinted";
+
+export const SEMANTIC_FRAME_PALETTE: Readonly<Record<keyof typeof SEMANTIC_PALETTE, { borderHex: string; fillHex: string }>> = {
+  red: { borderHex: "#B42318", fillHex: "#FDF2F1" },
+  green: { borderHex: "#2E7D32", fillHex: "#F2F8F3" },
+  blue: { borderHex: "#1F5EA8", fillHex: "#F2F6FB" },
+  purple: { borderHex: "#6E56CF", fillHex: "#F5F3FC" },
+  orange: { borderHex: "#B65C00", fillHex: "#FDF6EE" },
+  black: { borderHex: "#333333", fillHex: "#F5F5F5" },
+};
+
+export const SEMANTIC_FRAME_MONOCHROME = { borderHex: "#333333", fillHex: "#F5F5F5" } as const;
+
+export function isSemanticFrameMonochrome(tpl: { profile?: string; semanticRoleMarkers?: string }): boolean {
+  return tpl.semanticRoleMarkers === "hide" || (tpl.semanticRoleMarkers !== "show" && tpl.profile !== "document");
+}
+
+export function semanticFrameColors(role: SemanticRole | null | undefined, monochrome: boolean): { borderHex: string; fillHex: string } {
+  if (monochrome || !role) return SEMANTIC_FRAME_MONOCHROME;
+  return SEMANTIC_FRAME_PALETTE[SEMANTIC_ROLE_FAMILY[role]];
+}
+
 /** Famille de couleur par rôle canonique — regroupement logique pour le
  * rendu visuel en Live Preview et export (styles.css et export-templates.ts).
  * Source de vérité unique : ne pas dupliquer cette table ailleurs. */

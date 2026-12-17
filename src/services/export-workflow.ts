@@ -1,12 +1,17 @@
 import { resolveEditorialDocument } from "./editorial-document.js";
 import { chooseExportDestination, exportFileName, type ExportDestinationPicker, type ExportSaveRequest } from "./export-destination.js";
 import { presentExportResult } from "./export-result.js";
-import { Notice, TFolder, type App } from "obsidian";
+import { Notice, TFolder, normalizePath, type App } from "obsidian";
 import { createProjectScope, type CompileScope } from "./compile-scope.js";
 import { activePresetConfig, compile, exportWithScope, getOutputFolderPath, SUPPORTED_EXPORT_FORMATS, type ExportFormat } from "./compile-export.js";
 import type { CslCitationHost } from "./csl-citation-host.js";
 import { detectProjectStructureLocale } from "./folder-structure.js";
 import { projectCreationNames } from "../i18n/project-creation.js";
+import {
+  ContentVariantsFileCorruptedError,
+  selectedContentVariant,
+  type ContentVariant,
+} from "./content-variants.js";
 import {
   ContentExtractionsFileCorruptedError,
   loadContentExtractions,
@@ -62,17 +67,24 @@ export type ExportWorkflowPlugin = {
   flushContinuWritesForProject?: (projectRoot: string) => Promise<boolean>;
 };
 
-export function rememberExportDerivation(plugin: ExportWorkflowPlugin, selection: ContentDerivationSelection): void {
-  const root = plugin.getProjectFolder();
-  plugin.activeExportDerivation = root ? { projectRoot: root.path, selection } : null;
+export function rememberExportDerivation(
+  plugin: ExportWorkflowPlugin,
+  selection: ContentDerivationSelection,
+  editorialRootPath?: string | null,
+): void {
+  const rootPath = editorialRootPath || plugin.getProjectFolder()?.path || null;
+  plugin.activeExportDerivation = rootPath ? { projectRoot: rootPath, selection } : null;
 }
 
-export function currentExportDerivation(plugin: ExportWorkflowPlugin): ContentDerivationSelection {
-  const root = plugin.getProjectFolder();
+export function currentExportDerivation(
+  plugin: ExportWorkflowPlugin,
+  editorialRootPath?: string | null,
+): ContentDerivationSelection {
+  const rootPath = editorialRootPath || plugin.getProjectFolder()?.path || null;
   const active = plugin.activeExportDerivation;
-  if (!root) return { kind: "full" };
-  if (!active || active.projectRoot !== root.path) {
-    plugin.activeExportDerivation = { projectRoot: root.path, selection: { kind: "full" } };
+  if (!rootPath) return { kind: "full" };
+  if (!active || active.projectRoot !== rootPath) {
+    plugin.activeExportDerivation = { projectRoot: rootPath, selection: { kind: "full" } };
     return { kind: "full" };
   }
   return active.selection;
@@ -80,48 +92,98 @@ export function currentExportDerivation(plugin: ExportWorkflowPlugin): ContentDe
 
 /** Compatibilité d'API pour les appelants historiques : l'état réel reste la
  * sélection discriminée unique `activeExportDerivation`. */
-export function rememberExportExtraction(plugin: ExportWorkflowPlugin, extractionId: string | null): void {
-  rememberExportDerivation(plugin, extractionId ? { kind: "extraction", id: extractionId } : { kind: "full" });
+export function rememberExportExtraction(plugin: ExportWorkflowPlugin, extractionId: string | null, editorialRootPath?: string | null): void {
+  rememberExportDerivation(plugin, extractionId ? { kind: "extraction", id: extractionId } : { kind: "full" }, editorialRootPath);
 }
 
-export function currentExportExtractionId(plugin: ExportWorkflowPlugin): string | null {
-  const selection = currentExportDerivation(plugin);
+export function currentExportExtractionId(plugin: ExportWorkflowPlugin, editorialRootPath?: string | null): string | null {
+  const selection = currentExportDerivation(plugin, editorialRootPath);
   return selection.kind === "extraction" ? selection.id : null;
 }
 
-type ResolvedContentDerivation = {
-  contentExtraction: ContentExtraction | null;
-  contentCollection: ContentCollection | null;
-};
+export type ResolvedPublicationSelection =
+  | {
+      ok: true;
+      contentVariant: ContentVariant | null;
+      contentExtraction: ContentExtraction | null;
+      contentCollection: ContentCollection | null;
+    }
+  | {
+      ok: false;
+      reason:
+        | "variants-corrupted"
+        | "extractions-corrupted"
+        | "collections-corrupted"
+        | "extraction-unavailable"
+        | "collection-unavailable";
+      message: string;
+    };
 
-async function resolveExportDerivation(app: App, plugin: ExportWorkflowPlugin): Promise<ResolvedContentDerivation | null> {
-  const selection = currentExportDerivation(plugin);
-  if (selection.kind === "full") return { contentExtraction: null, contentCollection: null };
+export function resolveEditorialRootForScope(
+  app: App,
+  plugin: ExportWorkflowPlugin,
+  scope?: CompileScope | null,
+): TFolder | null {
+  const globalRoot = plugin.getProjectFolder();
+  if (!scope?.projectRoot) return globalRoot;
+  const candidate = app.vault.getAbstractFileByPath(normalizePath(scope.projectRoot));
+  return candidate instanceof TFolder ? candidate : globalRoot;
+}
+
+/** Résout la variante active et la dérivation active (extraction ou collection)
+ * pour la racine éditoriale demandée. Ne remplace JAMAIS silencieusement une
+ * publication filtrée par le document intégral si le fichier est corrompu ou
+ * si l'entrée sélectionnée est indisponible. */
+export async function resolvePublicationSelection(
+  app: App,
+  plugin: ExportWorkflowPlugin,
+  editorialRoot?: TFolder | null,
+  options?: { includeVariant?: boolean },
+): Promise<ResolvedPublicationSelection> {
+  const effectiveRoot = editorialRoot ?? plugin.getProjectFolder();
+  let contentVariant: ContentVariant | null = null;
+  if (options?.includeVariant !== false) {
+    try {
+      contentVariant = await selectedContentVariant(app, plugin.settings, effectiveRoot);
+    } catch (error) {
+      if (error instanceof ContentVariantsFileCorruptedError) {
+        return { ok: false, reason: "variants-corrupted", message: t("contentVariants.invalidFile") };
+      }
+      throw error;
+    }
+  }
+
+  const selection = currentExportDerivation(plugin, effectiveRoot?.path);
+  if (selection.kind === "full") {
+    return { ok: true, contentVariant, contentExtraction: null, contentCollection: null };
+  }
 
   if (selection.kind === "extraction") {
     try {
-      const store = await loadContentExtractions(app, plugin.settings);
+      const store = await loadContentExtractions(app, plugin.settings, effectiveRoot);
       const extraction = store.extractions.find((item) => item.id === selection.id);
-      if (!extraction) rememberExportDerivation(plugin, { kind: "full" });
-      return { contentExtraction: extraction ?? null, contentCollection: null };
+      if (!extraction) {
+        return { ok: false, reason: "extraction-unavailable", message: t("contentDerivation.unavailableExtraction") };
+      }
+      return { ok: true, contentVariant, contentExtraction: extraction, contentCollection: null };
     } catch (error) {
       if (error instanceof ContentExtractionsFileCorruptedError) {
-        new Notice(t("contentExtractions.notice.exportFileCorrupted"));
-        return null;
+        return { ok: false, reason: "extractions-corrupted", message: t("contentExtractions.notice.exportFileCorrupted") };
       }
       throw error;
     }
   }
 
   try {
-    const store = await loadContentCollections(app, plugin.settings);
+    const store = await loadContentCollections(app, plugin.settings, effectiveRoot);
     const collection = store.collections.find((item) => item.id === selection.id);
-    if (!collection) rememberExportDerivation(plugin, { kind: "full" });
-    return { contentExtraction: null, contentCollection: collection ?? null };
+    if (!collection) {
+      return { ok: false, reason: "collection-unavailable", message: t("contentDerivation.unavailableCollection") };
+    }
+    return { ok: true, contentVariant, contentExtraction: null, contentCollection: collection };
   } catch (error) {
     if (error instanceof ContentCollectionsFileCorruptedError) {
-      new Notice(t("contentCollections.notice.exportFileCorrupted"));
-      return null;
+      return { ok: false, reason: "collections-corrupted", message: t("contentCollections.notice.exportFileCorrupted") };
     }
     throw error;
   }
@@ -222,10 +284,16 @@ export async function runExportWorkflow(
 
   const settings = plugin.settings;
   const resolvedFormat = (format || settings.exportFormat || "docx") as ExportFormat;
-  const scopeProjectRoot = app.vault.getAbstractFileByPath(resolvedScope.projectRoot);
-  const resolvedBaseName = baseName || editorialDocument?.basename || exportBaseName(settings, app, scopeProjectRoot instanceof TFolder ? scopeProjectRoot : null);
-  const derivation = editorialDocument ? { contentExtraction: null, contentCollection: null } : await resolveExportDerivation(app, plugin);
-  if (!derivation) return undefined;
+  const scopeProjectRoot = resolveEditorialRootForScope(app, plugin, resolvedScope);
+  const resolvedBaseName = baseName || editorialDocument?.basename || exportBaseName(settings, app, scopeProjectRoot);
+  const publication = editorialDocument
+    ? { ok: true as const, contentVariant: null, contentExtraction: null, contentCollection: null }
+    : await resolvePublicationSelection(app, plugin, scopeProjectRoot);
+  if (!publication.ok) {
+    new Notice(publication.message);
+    return undefined;
+  }
+  const derivation = { contentExtraction: publication.contentExtraction, contentCollection: publication.contentCollection };
   if (!SUPPORTED_EXPORT_FORMATS.includes(resolvedFormat)) {
     new Notice(t("export.notice.unknownFormat", { format: resolvedFormat }));
     return undefined;
