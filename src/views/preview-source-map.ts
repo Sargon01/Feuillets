@@ -66,6 +66,10 @@ type MarkerHost = {
   querySelectorAll(selector: string): ArrayLike<Element>;
 };
 
+function isSourceMarkerElement(el: Element | null): boolean {
+  return !!el && el.tagName?.toLowerCase() === "p" && (el.textContent || "").trim().startsWith(SOURCE_MARKER_PREFIX);
+}
+
 /** Convertit les paragraphes-marqueurs du DOM rendu en attributs
  * `data-source-path` posés sur le bloc SUIVANT, puis retire les marqueurs.
  * À appeler après `renderManuscriptHtml*`, jamais avant.
@@ -88,8 +92,11 @@ export function applySourceMarkers(containerEl: MarkerHost): string[] {
 
     /* Le repère reste sur le VRAI premier bloc exporté. Aucun titre ni
        conteneur propre à PreviewView ne doit entrer dans le flux paginé :
-       l'aperçu doit reproduire strictement le modèle d'export. */
-    const target = nextElement(marker) || marker.parentElement;
+       l'aperçu doit reproduire strictement le modèle d'export. Si une variante
+       a vidé tout le feuillet, ne jamais transférer le repère sur le marqueur
+       du feuillet suivant. */
+    const next = nextElement(marker);
+    const target = (next && !isSourceMarkerElement(next)) ? next : (next ? null : marker.parentElement);
     if (target && typeof target.setAttribute === "function") {
       target.setAttribute(SOURCE_PATH_ATTR, path);
       found.push(path);
@@ -171,6 +178,7 @@ export const SOURCE_START_COL_ATTR = "data-source-start-col";
 export const SOURCE_END_LINE_ATTR = "data-source-end-line";
 export const SOURCE_END_COL_ATTR = "data-source-end-col";
 export const SOURCE_TEXT_ATTR = "data-source-text";
+export const SOURCE_QUESTION_INDEX_ATTR = "data-source-question-index";
 const SOURCE_REPLACEMENTS_ATTR = "data-source-replacements";
 
 export function blockSourceReplacements(element: Pick<Element, "getAttribute">): SourceTextReplacement[] {
@@ -188,13 +196,55 @@ export function blockSourceReplacements(element: Pick<Element, "getAttribute">):
   } catch { return []; }
 }
 
+function markQuestionItems(block: Element): void {
+  if (!block.classList?.contains("feuillets-role-questions") && block.getAttribute?.("data-callout") !== "questions") return;
+  let index = 0;
+  const visit = (node: Element, inListItem: boolean): void => {
+    for (const child of Array.from(node.children ?? [])) {
+      const tag = child.tagName?.toUpperCase();
+      if (tag === "LI" && !inListItem && node.tagName?.toUpperCase() === "OL") {
+        child.setAttribute(SOURCE_QUESTION_INDEX_ATTR, String(index++));
+        visit(child, true);
+      } else {
+        visit(child, inListItem || tag === "LI");
+      }
+    }
+  };
+  visit(block, false);
+}
+
+function stampBlockSourceAttributes(el: Element, path: string, pos: SourceBlockPosition): void {
+  if (typeof el.setAttribute !== "function") return;
+  el.setAttribute(SOURCE_BLOCK_PATH_ATTR, path);
+  el.setAttribute(SOURCE_START_LINE_ATTR, String(pos.start.line));
+  el.setAttribute(SOURCE_START_COL_ATTR, String(pos.start.col));
+  el.setAttribute(SOURCE_END_LINE_ATTR, String(pos.end.line));
+  el.setAttribute(SOURCE_END_COL_ATTR, String(pos.end.col));
+  if (pos.text !== undefined) el.setAttribute(SOURCE_TEXT_ATTR, pos.text);
+  if (pos.replacements?.length) el.setAttribute(SOURCE_REPLACEMENTS_ATTR, JSON.stringify(pos.replacements));
+  markQuestionItems(el);
+}
+
+/** Repérage fail-closed pour un feuillet rendu seul (sans marqueur textuel
+ * `FEUILLETS-SRC:`, ex. mode Scène). Abandonne dès que le nombre d'éléments
+ * DOM réels ne correspond pas exactement à `leadingSkip + sections.length`. */
+export function applySingleFileBlockSourceMarkers(
+  containerEl: { children: ArrayLike<Element> },
+  path: string,
+  info: SourceBlockMap | null | undefined,
+): void {
+  if (!path || !info || !info.sections.length) return;
+  const children = Array.from(containerEl.children);
+  const need = info.leadingSkip + info.sections.length;
+  if (children.length !== need) return;
+  children.slice(info.leadingSkip).forEach((el, i) => stampBlockSourceAttributes(el, path, info.sections[i]));
+}
+
 export function applyBlockSourceMarkers(
   containerEl: MarkerHost,
   blocksByPath: ReadonlyMap<string, SourceBlockMap>
 ): void {
-  const markers = Array.from(containerEl.querySelectorAll("p")).filter((el) =>
-    (el.textContent || "").trim().startsWith(SOURCE_MARKER_PREFIX)
-  );
+  const markers = Array.from(containerEl.querySelectorAll("p")).filter(isSourceMarkerElement);
 
   for (const marker of markers) {
     const path = (marker.textContent || "").trim().slice(SOURCE_MARKER_PREFIX.length).trim();
@@ -205,24 +255,14 @@ export function applyBlockSourceMarkers(
     const need = info.leadingSkip + info.sections.length;
     const collected: Element[] = [];
     let node: Element | null = marker.nextElementSibling;
-    while (node && collected.length < need) {
+    while (node && !isSourceMarkerElement(node) && collected.length < need) {
       collected.push(node);
       node = node.nextElementSibling;
     }
-    if (collected.length < need) continue; // pas assez de blocs réels : abandon
+    if (collected.length < need) continue; // pas assez de blocs avant le feuillet suivant : abandon fail-closed
 
     const bodyBlocks = collected.slice(info.leadingSkip);
-    bodyBlocks.forEach((el, i) => {
-      if (typeof el.setAttribute !== "function") return;
-      const pos = info.sections[i];
-      el.setAttribute(SOURCE_BLOCK_PATH_ATTR, path);
-      el.setAttribute(SOURCE_START_LINE_ATTR, String(pos.start.line));
-      el.setAttribute(SOURCE_START_COL_ATTR, String(pos.start.col));
-      el.setAttribute(SOURCE_END_LINE_ATTR, String(pos.end.line));
-      el.setAttribute(SOURCE_END_COL_ATTR, String(pos.end.col));
-      if (pos.text !== undefined) el.setAttribute(SOURCE_TEXT_ATTR, pos.text);
-      if (pos.replacements?.length) el.setAttribute(SOURCE_REPLACEMENTS_ATTR, JSON.stringify(pos.replacements));
-    });
+    bodyBlocks.forEach((el, i) => stampBlockSourceAttributes(el, path, info.sections[i]));
   }
 }
 

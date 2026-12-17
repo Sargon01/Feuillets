@@ -178,14 +178,19 @@ function directBlockForImage(container: HTMLElement, image: HTMLImageElement): H
   return null;
 }
 
+function hasManualPageBreak(block: Element | null | undefined): boolean {
+  return !!block && block.classList.contains("feuillets-page-break-before");
+}
+
 function isSimpleTextBlock(block: Element): boolean {
-  return block.tagName === "P" || block.tagName === "OL" || block.tagName === "UL" || block.tagName === "BLOCKQUOTE";
+  return (block.tagName === "P" || block.tagName === "OL" || block.tagName === "UL" || block.tagName === "BLOCKQUOTE")
+    && !block.querySelector("img");
 }
 
 function isPortraitLike(dimensions: DocumentMediaImage, next: Element | null): boolean {
   if (dimensions.height > dimensions.width) return true;
   const ratio = dimensions.width / dimensions.height;
-  return ratio >= 0.9 && ratio <= 1.1 && !!next && isSimpleTextBlock(next) && !next.querySelector("img");
+  return ratio >= 0.9 && ratio <= 1.1 && !!next && isSimpleTextBlock(next) && !hasManualPageBreak(next);
 }
 
 function listStart(list: Element): number {
@@ -195,20 +200,27 @@ function listStart(list: Element): number {
 
 function portraitFlowQuoteAfter(media: Element): Element | null {
   const first = media.nextElementSibling;
-  if (first?.tagName === "BLOCKQUOTE") return first;
-  return first?.tagName === "P" && first.nextElementSibling?.tagName === "BLOCKQUOTE"
-    ? first.nextElementSibling
-    : null;
+  if (!first || hasManualPageBreak(first)) return null;
+  if (first.tagName === "BLOCKQUOTE") return first;
+  const second = first.tagName === "P" ? first.nextElementSibling : null;
+  return second?.tagName === "BLOCKQUOTE" && !hasManualPageBreak(second) ? second : null;
 }
 
 function composeLandscapeContext(wrapper: HTMLElement, figure: HTMLElement): void {
   const description = wrapper.nextElementSibling;
   const list = description?.nextElementSibling;
-  if (!description || description.tagName !== "P" || !list || (list.tagName !== "OL" && list.tagName !== "UL") || !list.children[0]) return;
+  if (
+    !description || description.tagName !== "P" || hasManualPageBreak(description)
+    || !list || (list.tagName !== "OL" && list.tagName !== "UL") || hasManualPageBreak(list)
+    || !list.children[0]
+  ) return;
 
   const content = createDiv({ cls: "feuillets-doc-media-content" });
   const firstItem = list.children[0];
   const miniList = list.tagName === "OL" ? createEl("ol") : createEl("ul");
+  for (const attr of Array.from(list.attributes ?? [])) {
+    if (attr.name.startsWith("data-source-")) miniList.setAttribute(attr.name, attr.value);
+  }
   if (list.tagName === "OL") miniList.setAttribute("start", String(listStart(list)));
   miniList.appendChild(firstItem);
   description.remove();
@@ -231,11 +243,16 @@ function composeDocumentMediaRoles(container: HTMLElement): void {
   const children = () => Array.from(container.children);
   for (const media of children()) {
     if (!media.classList.contains(DOCUMENT_MEDIA_BLOCK) || media.classList.contains("feuillets-document-media-role-pair")) continue;
-    const marker = media.nextElementSibling;
-    const role = marker;
-    if (!isSemanticRoleBlock(role)) continue;
+    // Never nest an already 2-column portrait+text block inside another 2-column pair.
+    if (media.classList.contains(DOCUMENT_MEDIA_PORTRAIT) && media.querySelector(".feuillets-doc-media-content")) continue;
+    const role = media.nextElementSibling;
+    if (!isSemanticRoleBlock(role) || hasManualPageBreak(role)) continue;
     const pair = createDiv({ cls: "feuillets-document-media-role-pair" });
     pair.classList.add("feuillets-document-media-role-pair-side");
+    if (hasManualPageBreak(media)) {
+      media.classList.remove("feuillets-page-break-before");
+      pair.classList.add("feuillets-page-break-before");
+    }
     container.insertBefore(pair, media);
     pair.appendChild(media);
     pair.appendChild(role);
@@ -252,6 +269,10 @@ export function composeDocumentMedia(container: HTMLElement, images: Map<HTMLIma
 
     const portrait = isPortraitLike(dimensions, block.nextElementSibling);
     const wrapper = createDiv({ cls: `${DOCUMENT_MEDIA_BLOCK} ${portrait ? DOCUMENT_MEDIA_PORTRAIT : DOCUMENT_MEDIA_LANDSCAPE}` });
+    if (hasManualPageBreak(block)) {
+      block.classList.remove("feuillets-page-break-before");
+      wrapper.classList.add("feuillets-page-break-before");
+    }
     const figure = createDiv({ cls: "feuillets-doc-media-figure" });
     container.insertBefore(wrapper, block);
     figure.appendChild(block);
@@ -270,7 +291,7 @@ export function composeDocumentMedia(container: HTMLElement, images: Map<HTMLIma
     }
     const content = createDiv({ cls: "feuillets-doc-media-content" });
     let sibling = wrapper.nextElementSibling;
-    while (sibling && isSimpleTextBlock(sibling)) {
+    while (sibling && isSimpleTextBlock(sibling) && !hasManualPageBreak(sibling)) {
       const next = sibling.nextElementSibling;
       content.appendChild(sibling);
       sibling = next;

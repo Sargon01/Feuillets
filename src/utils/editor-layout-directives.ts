@@ -50,12 +50,18 @@ export function resolveLayoutDirectiveContext(markdown: string, cursorLine: numb
 
 /** A right click need not move the native editor cursor. Reuse the captured
  * pointer position, with the selection start as the keyboard/API fallback. */
+export function lineAtEditorContext(editor: Pick<Editor, "getCursor"> & Partial<Pick<Editor, "getValue">>, coords?: { x: number; y: number } | null): number {
+  if (typeof editor.getValue === "function") {
+    const content = editor.getValue();
+    const cm = (editor as typeof editor & { cm?: EditorViewInstance }).cm;
+    const offset = offsetAtCoords(cm, coords);
+    if (offset !== null && offset >= 0 && offset <= content.length) {
+      return content.slice(0, offset).split("\n").length - 1;
+    }
+  }
+  return editor.getCursor("from").line;
+}
+
 export function resolveLayoutDirectiveEditorContext(editor: Pick<Editor, "getValue" | "getCursor">, coords?: { x: number; y: number } | null): LayoutDirectiveContext | null {
-  const content = editor.getValue();
-  const cm = (editor as typeof editor & { cm?: EditorViewInstance }).cm;
-  const offset = offsetAtCoords(cm, coords);
-  const line = offset !== null && offset >= 0 && offset <= content.length
-    ? content.slice(0, offset).split("\n").length - 1
-    : editor.getCursor("from").line;
-  return resolveLayoutDirectiveContext(content, line);
+  return resolveLayoutDirectiveContext(editor.getValue(), lineAtEditorContext(editor, coords));
 }

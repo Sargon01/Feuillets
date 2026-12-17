@@ -36,7 +36,7 @@ export function templateV2ToEpubCss(template: ExportTemplateV2): string {
     ...headingCss,
     `blockquote { font-style: ${template.blockquote.italic ? "italic" : "normal"}; color: ${template.blockquote.colorHex || "inherit"}; }`,
     `hr { border: none; text-align: center; margin: 2em 0; } hr::before { content: "${template.sceneDivider || "* * *"}"; }`,
-    "figure { margin: 1em auto; text-align: center; max-width: 100%; }",
+    "figure { margin: 1em auto; text-align: center; max-width: 100%; break-inside: avoid; page-break-inside: avoid; }",
     "figure img { max-width: 100%; }",
     "figcaption { font-size: 0.85em; font-style: italic; color: #666; margin-top: 0.4em; }",
     ...titleRoles,

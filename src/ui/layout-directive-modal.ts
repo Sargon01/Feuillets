@@ -24,8 +24,38 @@ export class LayoutDirectiveModal extends Modal {
   onClose(): void { this.contentEl.empty(); }
   private questionSection(container: HTMLElement): void {
     container.createEl("h4", { text: t("modal.layoutDirective.answerArea") });
-    new Setting(container).setName(t("modal.layoutDirective.type")).addDropdown((drop) => { drop.addOption("default", t("modal.layoutDirective.defaultTwoLines")); drop.addOption("lines", t("modal.layoutDirective.lines")); drop.addOption("space", t("modal.layoutDirective.space")); drop.setValue(this.values.question?.mode || "default").onChange((value) => { if (this.values.question) this.values.question.mode = value as "default" | "lines" | "space"; }); });
-    new Setting(container).setName(t("modal.layoutDirective.value")).addText((text) => text.setPlaceholder(t("modal.layoutDirective.positiveInteger")).setValue(String(this.values.question?.lines || this.values.question?.amount || "")).onChange((value) => { const n = Number(value); if (!this.values.question || !Number.isInteger(n) || n <= 0) return; if (this.values.question.mode === "lines") this.values.question.lines = n; else this.values.question.amount = n; }));
-    new Setting(container).setName(t("modal.layoutDirective.unit")).addDropdown((drop) => { drop.addOption("lh", t("modal.layoutDirective.unitLh")); drop.addOption("mm", t("modal.layoutDirective.unitMm")); drop.setValue(this.values.question?.unit || "lh").onChange((value) => { if (this.values.question) this.values.question.unit = value as "lh" | "mm"; }); });
+    let rawValue = String(this.values.question?.lines ?? this.values.question?.amount ?? "");
+    const syncValue = (): void => {
+      if (!this.values.question) return;
+      const trimmed = rawValue.trim();
+      const n = trimmed === "" ? Number.NaN : Number(trimmed);
+      if (this.values.question.mode === "lines") {
+        this.values.question.lines = Number.isInteger(n) && n >= 0 ? n : undefined;
+      } else if (this.values.question.mode === "space") {
+        if (!this.values.question.unit) this.values.question.unit = "lh";
+        this.values.question.amount = Number.isInteger(n) && n > 0 ? n : undefined;
+      }
+    };
+    new Setting(container).setName(t("modal.layoutDirective.type")).addDropdown((drop) => {
+      drop.addOption("default", t("modal.layoutDirective.defaultTwoLines"));
+      drop.addOption("lines", t("modal.layoutDirective.lines"));
+      drop.addOption("space", t("modal.layoutDirective.space"));
+      drop.setValue(this.values.question?.mode || "default").onChange((value) => {
+        if (!this.values.question) return;
+        this.values.question.mode = value as "default" | "lines" | "space";
+        syncValue();
+      });
+    });
+    new Setting(container).setName(t("modal.layoutDirective.value")).addText((text) => text.setPlaceholder(t("modal.layoutDirective.positiveInteger")).setValue(rawValue).onChange((value) => {
+      rawValue = value;
+      syncValue();
+    }));
+    new Setting(container).setName(t("modal.layoutDirective.unit")).addDropdown((drop) => {
+      drop.addOption("lh", t("modal.layoutDirective.unitLh"));
+      drop.addOption("mm", t("modal.layoutDirective.unitMm"));
+      drop.setValue(this.values.question?.unit || "lh").onChange((value) => {
+        if (this.values.question) this.values.question.unit = value as "lh" | "mm";
+      });
+    });
   }
 }

@@ -228,7 +228,7 @@ import { FootnoteCheckModal } from "./ui/footnote-modals.js";
 import { FileStatsModal } from "./ui/stats-modal.js";
 import { AnnotationPopover } from "./ui/annotation-popover.js";
 import { LayoutDirectiveModal, type LayoutDirectiveValues } from "./ui/layout-directive-modal.js";
-import { resolveLayoutDirectiveContext, resolveLayoutDirectiveEditorContext } from "./utils/editor-layout-directives.js";
+import { lineAtEditorContext, resolveLayoutDirectiveContext, resolveLayoutDirectiveEditorContext } from "./utils/editor-layout-directives.js";
 import {
   toManuscriptRelativePath,
   remapAnnotationsAfterRename,
@@ -2719,7 +2719,7 @@ class FeuilletsPlugin extends Plugin {
       const lines = next.question?.mode === "lines" ? next.question.lines : undefined;
       const amount = next.question?.mode === "space" ? next.question.amount : undefined;
       const unit = next.question?.mode === "space" ? next.question.unit : undefined;
-      if (next.question?.mode === "lines" && (lines === undefined || !Number.isInteger(lines) || lines <= 0)) { new Notice(t("modal.layoutDirective.linesPositiveInteger")); return; }
+      if (next.question?.mode === "lines" && (lines === undefined || !Number.isInteger(lines) || lines < 0)) { new Notice(t("modal.layoutDirective.linesPositiveInteger")); return; }
       if (next.question?.mode === "space" && (amount === undefined || !Number.isInteger(amount) || amount <= 0 || !unit)) { new Notice(t("modal.layoutDirective.spacePositiveValue")); return; }
       await applyDocumentLayoutChanges(this.app, this.settings, root.path, file, editor.getValue(), target, next);
       await this.refreshDocumentLayoutPageBreaks(file);
@@ -2990,8 +2990,8 @@ class FeuilletsPlugin extends Plugin {
       this.app.workspace.on("editor-menu", (menu, editor, info) => {
         const file = info.file;
         if (!file || file.extension !== "md") return;
-        const cursor = editor.getCursor();
-        const context = imageCaptionLineContext(this.app, this.settings, file, editor.getLine(cursor.line));
+        const line = lineAtEditorContext(editor, this._lastContextMenuCoords);
+        const context = imageCaptionLineContext(this.app, this.settings, file, editor.getLine(line));
         if (!context) return;
         menu.addSeparator();
         if (!context.hasCaption) {
@@ -3004,7 +3004,7 @@ class FeuilletsPlugin extends Plugin {
                 new Notice(t("main.notice.imageCaptionWouldLoseSize"));
                 return;
               }
-              editor.setLine(cursor.line, result.markdown);
+              editor.setLine(line, result.markdown);
             })
           );
         } else {
@@ -3012,12 +3012,12 @@ class FeuilletsPlugin extends Plugin {
             item.setTitle(t("editorMenu.editImageCaption")).setIcon("image-plus").onClick(async () => {
               const caption = await promptText(this.app, t("modal.imageCaption.editTitle"), context.parsed.caption || "");
               if (caption === null || !caption.trim()) return;
-              editor.setLine(cursor.line, editImageCaption(context.parsed, caption.trim()));
+              editor.setLine(line, editImageCaption(context.parsed, caption.trim()));
             })
           );
           menu.addItem((item) =>
             item.setTitle(t("editorMenu.removeImageCaption")).setIcon("image-minus").onClick(() => {
-              editor.setLine(cursor.line, removeImageCaption(context.parsed));
+              editor.setLine(line, removeImageCaption(context.parsed));
             })
           );
         }

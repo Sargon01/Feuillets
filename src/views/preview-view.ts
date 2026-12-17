@@ -20,7 +20,7 @@ import { fullPageCoverFor, resolveCoverImage } from "../services/full-page-cover
 import { shouldGenerateGenericTitlePage } from "../services/export-template-v2.js";
 import { composeDocumentMedia, renderManuscriptHtml, renderManuscriptHtmlWithFrontPages, FRONT_PAGE_CSS } from "../services/export-render.js";
 import type { ExportRenderSegment } from "../services/export-render.js";
-import { hasRemainingDocumentLayoutMarker } from "../services/document-layout.js";
+import { DOCUMENT_LAYOUT_EXPORT_CSS, hasRemainingDocumentLayoutMarker } from "../services/document-layout.js";
 import { loadLayoutStore, layoutOverridesForFile, relativeLayoutFilePath } from "../services/layout-store.js";
 import { applyPandocCitationPreview } from "../services/pandoc-citation-preview.js";
 import type { CslCitationHost } from "../services/csl-citation-host.js";
@@ -56,6 +56,7 @@ import { mountTemplatePreview } from "../ui/template-preview.js";
 import { frontTitleCandidates } from "../ui/first-page-panel.js";
 import {
   applyBlockSourceMarkers,
+  applySingleFileBlockSourceMarkers,
   applySourceMarkers,
   markManuscript,
   markSegments,
@@ -229,6 +230,7 @@ type PreviewSource = {
   crossReferenceTargetScope?: CompileScope;
   contentVariant?: ContentVariant | null;
   hasContentDerivation?: boolean;
+  titleBlockCount?: number;
 };
 
 /** Actualisation automatique du mode Scène : assez long pour ne pas rendre
@@ -384,7 +386,7 @@ function verticalPaddingOf(el: HTMLElement): number {
  * l'aperçu lui transmet les marges du gabarit actif, comme pour ses colonnes.
  * La taille de page reste issue des réglages PDF historiques. */
 export function previewTemplateCss(tpl: ResolvedExportTemplate): string {
-  return templateToCss(tpl) + FRONT_PAGE_CSS + "\n" + titleRoleCss(tpl) + "\n" + CITATION_RENDER_CSS;
+  return templateToCss(tpl) + FRONT_PAGE_CSS + DOCUMENT_LAYOUT_EXPORT_CSS + "\n" + titleRoleCss(tpl) + "\n" + CITATION_RENDER_CSS;
 }
 
 
@@ -1410,6 +1412,7 @@ export class PreviewView extends ItemView {
         citationScopeFolderPath: active.parent ? active.parent.path : null,
         projectRootPath,
         contentVariant: publication.contentVariant,
+        titleBlockCount: title ? title.split("\n\n").length : 0,
       };
       return this.resolveLocalCrossReferences(source, sourceContent);
     }
@@ -1748,7 +1751,7 @@ export class PreviewView extends ItemView {
     const sections = this.app.metadataCache.getFileCache(file)?.sections;
     if (!sections || !sections.length) return [];
     return sections
-      .filter((section) => section.type !== "yaml")
+      .filter((section) => section.type !== "yaml" && section.type !== "footnoteDefinition" && section.type !== "comment")
       .map((section) => ({
         start: { line: section.position.start.line, col: section.position.start.col },
         end: { line: section.position.end.line, col: section.position.end.col },
@@ -1799,6 +1802,9 @@ export class PreviewView extends ItemView {
       for (const section of sourceSections) {
         const start = lineColToOffset(raw, { line: section.start.line, ch: section.start.col });
         const end = lineColToOffset(raw, { line: section.end.line, ch: section.end.col });
+        const slice = raw.slice(start, end);
+        // Footnote definitions and standalone Obsidian comments emit 0 inline top-level DOM blocks.
+        if (/^\s{0,3}\[\^[^\]]+\]:/u.test(slice) || /^\s*%%[\s\S]*%%\s*$/u.test(slice)) continue;
         const previous = blocks[blocks.length - 1];
         // A replacement spanning the entire separator merges the rendered source blocks.
         if (previous && seg.crossReferenceReplacements?.some((entry) => entry.from <= previous.end && entry.to >= start)) {
@@ -2176,7 +2182,7 @@ export class PreviewView extends ItemView {
         ...segment,
         text: _renderText ?? segment.text,
       }));
-      const blocksByPath = await this.buildBlocksByPath(source.segments);
+      const blocksByPath = source.hasContentDerivation ? new Map<string, SourceBlockMap>() : await this.buildBlocksByPath(source.segments);
       if (generation !== this.refreshGeneration) return;
       const rendered = await renderManuscriptHtmlWithFrontPages(
         this.app,
@@ -2199,7 +2205,18 @@ export class PreviewView extends ItemView {
       const layoutStore = await loadLayoutStore(this.app, settings);
       const root = this.plugin?.getProjectFolder();
       const relative = root ? relativeLayoutFilePath(root.path, source.sourcePath) : null;
-      const rendered = await renderManuscriptHtml(this.app, source.markdown, source.sourcePath, relative ? layoutOverridesForFile(layoutStore, relative) : [], contentVariant, undefined, createAfterVariantCallback(false));
+      const singleBlocks = !source.hasContentDerivation && source.sourcePath
+        ? (await this.buildBlocksByPath([{ path: source.sourcePath, text: source.markdown, frontType: null, titleBlockCount: source.titleBlockCount ?? 0 }])).get(source.sourcePath) ?? null
+        : null;
+      const rendered = await renderManuscriptHtml(
+        this.app,
+        source.markdown,
+        source.sourcePath,
+        relative ? layoutOverridesForFile(layoutStore, relative) : [],
+        contentVariant,
+        singleBlocks ? (container) => { applySingleFileBlockSourceMarkers(container, source.sourcePath, singleBlocks); } : undefined,
+        createAfterVariantCallback(false),
+      );
       containerEl = rendered.containerEl;
       footnotes = rendered.footnotes;
       images = rendered.images;

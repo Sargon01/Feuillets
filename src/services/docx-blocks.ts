@@ -702,7 +702,7 @@ export function blockToParagraphs(
   tpl: ExportTemplate,
   headings: { h1?: HeadingStyle; h2?: HeadingStyle; h3?: HeadingStyle } = {},
   images: ExportImages = new Map(),
-  frontOverride: { style?: TitlePageStyle | null; isTitleLine?: boolean; manualPageBreak?: boolean } | null = null,
+  frontOverride: { style?: TitlePageStyle | null; isTitleLine?: boolean; manualPageBreak?: boolean; keepNext?: boolean } | null = null,
   listDepth = 0,
   dropCap?: DocxDropCap,
   imageLayout?: DocxImageLayout,
@@ -718,12 +718,22 @@ export function blockToParagraphs(
     return [new Paragraph({
       indent: { left: listDepth * 360, firstLine: 0 },
       spacing: { before: 0, after: ruled ? fontSize * 20 * 0.7 : 0, line: Math.round(heightPt * 20), lineRule: LineRuleType.AT_LEAST },
+      ...(frontOverride?.keepNext ? { keepNext: true } : {}),
       // Distinct borders must not merge across consecutive empty paragraphs.
       ...(ruled ? { border: { bottom: { style: BorderStyle.DOTTED, size: 4, color: "808080" }, between: { style: BorderStyle.DOTTED, size: 4, color: "808080" } } } : {}),
       children: [new TextRun("\u00a0")],
     })];
   }
   const manualPageBreak = !!frontOverride?.manualPageBreak || el.classList.contains("feuillets-page-break-before");
+  if (el.classList.contains("callout-title-inner")) {
+    const text = (el.textContent || "").trim();
+    if (!text) return [];
+    return [new Paragraph({
+      pageBreakBefore: manualPageBreak,
+      keepNext: true,
+      children: inlineChildren(el, footnoteIdByHref, images, { bold: true }),
+    })];
+  }
   const equation = docxMathOf(el);
   if (equation) {
     return [new Paragraph({
@@ -889,8 +899,20 @@ export function blockToParagraphs(
         alignment: frontOverride ? AlignmentType.CENTER : undefined,
         indent: left ? { left } : undefined,
       };
-      const convertBlock = (child: ExportDomElement) =>
-        blockToParagraphs(child, footnoteIdByHref, tpl, headings, images, frontOverride, listDepth + 1, undefined, imageLayout);
+      const isAnswerBlock = (node: ExportDomElement): boolean =>
+        node.classList.contains("feuillets-answer-line") || node.classList.contains("feuillets-answer-space");
+      const convertBlock = (child: ExportDomElement, keepAnswerNext = false) =>
+        blockToParagraphs(
+          child,
+          footnoteIdByHref,
+          tpl,
+          headings,
+          images,
+          keepAnswerNext ? { ...(frontOverride ?? {}), keepNext: true } : frontOverride,
+          listDepth + 1,
+          undefined,
+          imageLayout,
+        );
       if (li.querySelector("img")) {
         const continuationIndent = { left: left + 360, firstLine: 0 };
         const markerTwips = Math.max(360, prefix.length * (tpl.fontSizePt ?? 12) * 20 * 0.6);
@@ -903,7 +925,9 @@ export function blockToParagraphs(
           const first = paragraphs.length === 0;
           const options = first ? listOptions : { ...listOptions, pageBreakBefore: false, indent: continuationIndent };
           if (part.kind === "block") {
-            paragraphs.push(...convertBlock(part.node));
+            const nextPart = parts[index + 1];
+            const keepAnswerNext = isAnswerBlock(part.node) && nextPart?.kind === "block" && isAnswerBlock(nextPart.node);
+            paragraphs.push(...convertBlock(part.node, keepAnswerNext));
           } else if (part.kind === "text") {
             const next = parts[index + 1];
             paragraphs.push(new Paragraph({
@@ -924,7 +948,10 @@ export function blockToParagraphs(
         keepNext: blocks.some((child) => child.tagName !== "UL" && child.tagName !== "OL"),
         children: [new TextRun(prefix), ...inlineChildren(li, footnoteIdByHref, images, {}, false, true)],
       });
-      return [paragraph, ...blocks.flatMap(convertBlock)];
+      return [
+        paragraph,
+        ...blocks.flatMap((child, index) => convertBlock(child, isAnswerBlock(child) && index + 1 < blocks.length && isAnswerBlock(blocks[index + 1]))),
+      ];
     });
   }
   if (tag === "HR") {
@@ -933,5 +960,18 @@ export function blockToParagraphs(
   if (tag === "PRE" || tag === "CODE") {
     return [new Paragraph({ ...(manualPageBreak ? { pageBreakBefore: true } : {}), children: [new TextRun({ text: el.textContent || "", font: "Courier New" })] })];
   }
-  return Array.from(el.children).flatMap((child) => blockToParagraphs(child, footnoteIdByHref, tpl, headings, images, frontOverride, listDepth, undefined, imageLayout));
+  const skipAutoTitle = el.classList.contains("feuillets-role-title-auto") && (
+    el.classList.contains("feuillets-role-questions")
+    || el.classList.contains("feuillets-role-introduction")
+    || el.classList.contains("feuillets-role-explication")
+    || el.classList.contains("feuillets-role-definition")
+  );
+  let pendingBreak = manualPageBreak;
+  return Array.from(el.children).flatMap((child) => {
+    if (skipAutoTitle && child.classList.contains("callout-title")) return [];
+    const childOverride = pendingBreak ? { ...(frontOverride ?? {}), manualPageBreak: true } : frontOverride;
+    const converted = blockToParagraphs(child, footnoteIdByHref, tpl, headings, images, childOverride, listDepth, undefined, imageLayout);
+    if (converted.length > 0) pendingBreak = false;
+    return converted;
+  });
 }

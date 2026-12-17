@@ -6,6 +6,18 @@ export const DOCUMENT_LAYOUT_EXPORT_CSS = `
 .feuillets-page-break-before {
   break-before: page;
   page-break-before: always;
+}
+.feuillets-answer-line {
+  display: block;
+  height: 1.55em;
+  border-bottom: 0.75pt dotted;
+  width: 100%;
+  margin-top: 0.25em;
+  margin-bottom: 0.70em;
+}
+.feuillets-answer-space {
+  display: block;
+  width: 100%;
 }` + ["left", "center", "right", "justify"].map((alignment) => `
 p.feuillets-paragraph-alignment-${alignment} { text-align: ${alignment}; }`).join("")
   + [0, 6, 12, 18].map((amount) => `
@@ -46,7 +58,41 @@ function roleOf(line: string): SemanticRole | null {
   return match ? SEMANTIC_ROLE_ALIASES[match[1].toLowerCase()] || null : null;
 }
 
-function classify(line: string, inFence: boolean): BlockKind | "blank" | "frontmatter" {
+const TABLE_DELIMITER_LINE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/u;
+
+function isTableDelimiterLine(line: string): boolean {
+  return line.includes("|") && TABLE_DELIMITER_LINE.test(line);
+}
+
+function tableLineIndices(lines: readonly { text: string }[]): Set<number> {
+  const indices = new Set<number>();
+  let frontmatter = lines[0]?.text.trim() === "---";
+  let fence: "```" | "~~~" | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const text = lines[i].text;
+    if (frontmatter) { if (text.trim() === "---" && i > 0) frontmatter = false; continue; }
+    const fenceMatch = text.match(/^\s*(`{3,}|~{3,})/u);
+    if (fenceMatch) {
+      if (!fence) fence = fenceMatch[1][0] === "`" ? "```" : "~~~";
+      else if (fence[0] === fenceMatch[1][0] && fenceMatch[1].length >= 3 && new RegExp(`^\\s*${fence[0]}{3,}\\s*$`).test(text)) fence = null;
+      continue;
+    }
+    if (fence !== null) continue;
+    if (text.includes("|") && i + 1 < lines.length && isTableDelimiterLine(lines[i + 1].text)) {
+      indices.add(i);
+      indices.add(i + 1);
+      let row = i + 2;
+      while (row < lines.length && lines[row].text.trim() !== "" && lines[row].text.includes("|")) {
+        indices.add(row);
+        row++;
+      }
+      i = row - 1;
+    }
+  }
+  return indices;
+}
+
+function classify(line: string, inFence: boolean, isTableLine: boolean): BlockKind | "blank" | "frontmatter" {
   if (line.trim() === "") return "blank";
   if (inFence) return "code";
   if (/^\s{0,3}#{1,6}(?:\s|$)/u.test(line)) return "heading";
@@ -54,12 +100,13 @@ function classify(line: string, inFence: boolean): BlockKind | "blank" | "frontm
   if (/^\s*[-+*]\s+|^\s*\d+[.)]\s+/u.test(line)) return "list";
   if (/^\s*>/.test(line)) return "blockquote";
   if (/^\s*!\[\[[^\]]+\]\]\s*$/.test(line) || /^\s*!\[[^\]]*\]\([^)]+\)\s*$/.test(line)) return "image";
-  if (line.includes("|")) return "table";
+  if (isTableLine) return "table";
   return "paragraph";
 }
 
 export function documentLayoutBlocks(markdown: string): DocumentLayoutBlock[] {
   const lines = lineRanges(markdown);
+  const tableLines = tableLineIndices(lines);
   const blocks: DocumentLayoutBlock[] = [];
   let frontmatter = lines[0]?.text.trim() === "---";
   let fence: "```" | "~~~" | null = null;
@@ -74,7 +121,7 @@ export function documentLayoutBlocks(markdown: string): DocumentLayoutBlock[] {
       if (!fence) fence = fenceMatch[1][0] === "`" ? "```" : "~~~";
       else if (fence[0] === fenceMatch[1][0] && fenceMatch[1].length >= 3 && new RegExp(`^\\s*${fence[0]}{3,}\\s*$`).test(line.text)) fence = null;
     }
-    const kind = classify(line.text, insideFence || fence !== null || !!fenceMatch);
+    const kind = classify(line.text, insideFence || fence !== null || !!fenceMatch, tableLines.has(i));
     if (kind === "blank") { flush(); continue; }
     if (!BLOCK_KINDS.has(kind)) { flush(); continue; }
     const structural = kind as BlockKind;
@@ -187,15 +234,24 @@ function markerTextNodes(root: Element): Array<{ node: Text; parent: HTMLElement
 }
 
 export function isLayoutMarkerOnlyBlock(block: Element): boolean {
-  if (block.querySelector("img, video, table, ol, ul, blockquote, h1, h2, h3, h4, h5, h6")) return false;
+  const tag = block.tagName?.toLowerCase();
+  if (tag === "hr" || tag === "img") return false;
+  if (block.querySelector("img, video, svg, table, hr, ol, ul, blockquote, h1, h2, h3, h4, h5, h6")) return false;
   DOCUMENT_MARKER.lastIndex = 0;
   return (block.textContent || "").replace(DOCUMENT_MARKER, "").trim() === "";
+}
+
+function isRenderableLayoutBlock(candidate: Element): boolean {
+  if (isLayoutMarkerOnlyBlock(candidate)) return false;
+  if (candidate.textContent?.trim()) return true;
+  const tag = candidate.tagName?.toLowerCase();
+  return tag === "hr" || tag === "img" || Boolean(candidate.querySelector("img, svg, table, hr"));
 }
 
 function followingRealBlocks(root: Element, block: Element): Element[] {
   const children = Array.from(root.children);
   const index = children.indexOf(block);
-  return index < 0 ? [] : children.slice(index + 1).filter((candidate) => !isLayoutMarkerOnlyBlock(candidate) && !!candidate.textContent?.trim());
+  return index < 0 ? [] : children.slice(index + 1).filter(isRenderableLayoutBlock);
 }
 
 export function nextRealLayoutBlock(root: Element, block: Element): Element | null { return followingRealBlocks(root, block)[0] || null; }
@@ -267,6 +323,17 @@ export function applyDocumentLayoutMarkers(root: HTMLElement): number {
   for (const child of markerBlocks) if (isLayoutMarkerOnlyBlock(child)) child.remove();
   applyDefaultAnswers(root);
   return applied;
+}
+
+/** Removes any in-memory `FEUILLETS_LAYOUT_*` markers from Markdown text
+ * (used by text-based exports such as Pandoc so internal tokens never leak). */
+export function stripDocumentLayoutMarkers(markdown: string): string {
+  if (!markdown.includes(PREFIX)) return markdown;
+  const cleaned = markdown
+    .replace(/^[ \t]*FEUILLETS_LAYOUT_(?:PAGE_BREAK_BEFORE|PARAGRAPH_ALIGNMENT_(?:LEFT|CENTER|RIGHT|JUSTIFY)|PARAGRAPH_(?:INDENT|BEFORE|AFTER)_\d+)[ \t]*(?:\r?\n){1,2}/gmu, "")
+    .replace(/[ \t]*FEUILLETS_LAYOUT_(?:ANSWER_LINES_\d+|ANSWER_SPACE_\d+_(?:LH|MM))/gu, "");
+  DOCUMENT_MARKER.lastIndex = 0;
+  return cleaned.replace(DOCUMENT_MARKER, "");
 }
 
 export function hasRemainingDocumentLayoutMarker(root: HTMLElement): boolean { return markerTextNodes(root).length > 0 || root.textContent?.includes(PREFIX) === true; }

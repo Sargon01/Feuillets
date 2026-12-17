@@ -24,11 +24,20 @@ function headingMarkdownForOutput(markdown: string, lineEnding: string): string 
   return lineEnding === "\r\n" && markdown.endsWith("\r") ? markdown.slice(0, -1) : markdown;
 }
 
+const LAYOUT_MARKER_LINE_RE = /^FEUILLETS_LAYOUT_[A-Z0-9_]+$/u;
+
 function layoutMarkerImmediatelyBefore(markdown: string, start: number, end: number): string[] {
   const lines = markdown.slice(start, end).split(/\r?\n/u);
-  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
-  const lastLine = lines[lines.length - 1];
-  return lastLine === "FEUILLETS_LAYOUT_PAGE_BREAK_BEFORE" ? [lastLine] : [];
+  const found: string[] = [];
+  while (lines.length > 0) {
+    while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
+    if (lines.length === 0) break;
+    const lastLine = lines[lines.length - 1].trim();
+    if (!LAYOUT_MARKER_LINE_RE.test(lastLine)) break;
+    found.unshift(lastLine);
+    lines.pop();
+  }
+  return found;
 }
 
 function joinMarkdownParts(parts: string[], lineEnding: string): string {

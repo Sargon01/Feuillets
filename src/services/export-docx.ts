@@ -505,7 +505,7 @@ export async function exportDocx(app: App, settings: FeuilletsSettings, { markdo
             }),
           );
         }
-        (currentFrontBuffer || bodyParagraphs).push(new Paragraph({ heading: headingLevelForTag[tag], pageBreakBefore: headingPageBreakBefore(tag, headings), children: runs }));
+        (currentFrontBuffer || bodyParagraphs).push(new Paragraph({ heading: headingLevelForTag[tag], pageBreakBefore: child.classList.contains("feuillets-page-break-before") || headingPageBreakBefore(tag, headings), children: runs }));
         continue;
       }
       if (structuralHeadingHandled && !hasMath && sourceSubtitle && !subtitleHeadingSkipped && normalized(child.textContent || "") === sourceSubtitle) {

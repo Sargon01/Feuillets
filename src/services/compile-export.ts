@@ -47,7 +47,7 @@ import { extractCitekeysCached, resolveBibliographicScope, bibtexEntryToBibliogr
 import { getCachedBibtexCatalog, type BibtexCatalogEntry } from "./bibtex-catalog.js";
 import { resolveCitedSourceFilesForCompileFiles } from "./citation-registry.js";
 import { loadLayoutStore, layoutOverridesForFile, relativeLayoutFilePath } from "./layout-store.js";
-import { injectDocumentLayoutMarkers } from "./document-layout.js";
+import { injectDocumentLayoutMarkers, stripDocumentLayoutMarkers } from "./document-layout.js";
 import { selectedContentVariant, type ContentVariant } from "./content-variants.js";
 import type { ContentExtraction } from "./content-extractions.js";
 import { extractSectionsByRoles } from "./content-section-extraction.js";
@@ -1471,7 +1471,7 @@ export async function exportPandocPackageWithScope(
     const finalManuscript = joinCompiledSegments(
       transformedSegments.map((s) => ({
         ...s,
-        text: s.renderText ?? s.text,
+        text: stripDocumentLayoutMarkers(s.renderText ?? s.text),
       })),
       composition.separator
     );

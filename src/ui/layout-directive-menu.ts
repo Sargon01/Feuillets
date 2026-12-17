@@ -1,4 +1,4 @@
-import type { Menu, MenuItem } from "obsidian";
+import { Platform, type Menu, type MenuItem } from "obsidian";
 import { t } from "../i18n/index.js";
 import type { ParagraphLayoutProperties } from "../services/layout-store.js";
 
@@ -49,7 +49,7 @@ function addEntries(menu: Menu, entries: LayoutMenuEntry[], checks: Array<{ item
       menu.addItem((item) => {
         if (entry.icon) item.setIcon(entry.icon);
         const submenuItem = item as SubmenuItem;
-        if (typeof submenuItem.setSubmenu === "function") {
+        if (!Platform.isMobile && typeof submenuItem.setSubmenu === "function") {
           supported = true;
           item.setTitle(title);
           addEntries(submenuItem.setSubmenu(), entry.children, checks);

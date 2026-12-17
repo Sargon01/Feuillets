@@ -49,6 +49,23 @@ function semanticRoleOfBlockquote(markdown: string): SemanticRole | null {
   return lines.length > 0 ? semanticRoleOfLine(lines[0].text) : null;
 }
 
+const LAYOUT_MARKER_LINE_RE = /^FEUILLETS_LAYOUT_[A-Z0-9_]+$/u;
+
+function startWithLeadingLayoutMarkers(body: string, start: number): number {
+  let cursor = start;
+  while (cursor > 0) {
+    let probe = cursor;
+    while (probe > 0 && (body[probe - 1] === "\n" || body[probe - 1] === "\r")) probe--;
+    if (probe === 0) break;
+    let lineStart = probe;
+    while (lineStart > 0 && body[lineStart - 1] !== "\n" && body[lineStart - 1] !== "\r") lineStart--;
+    const line = body.slice(lineStart, probe).trim();
+    if (!LAYOUT_MARKER_LINE_RE.test(line)) break;
+    cursor = lineStart;
+  }
+  return cursor;
+}
+
 function stripInheritedBlockquoteDepth(markdown: string, inheritedDepth: number): string {
   if (inheritedDepth === 0) return markdown;
   const parts = markdown.split(/(\r\n|\n|\r)/u);
@@ -139,16 +156,17 @@ export function extractSectionsByRoles(
       else break;
     }
 
-    const start = previousHeading ? previousHeading.start : 0;
+    const rawStart = previousHeading ? previousHeading.start : 0;
+    const start = previousHeading ? startWithLeadingLayoutMarkers(body, rawStart) : 0;
     let end = body.length;
     if (previousHeading) {
       const next = headings.find((heading) => heading.start > previousHeading.start && heading.level <= previousHeading.level);
-      if (next) end = next.start;
+      if (next) end = startWithLeadingLayoutMarkers(body, next.start);
     } else {
-      end = headings[0].start;
+      end = startWithLeadingLayoutMarkers(body, headings[0].start);
     }
     if (!sections.has(start)) {
-      includeRange?.(sourceBase + start, sourceBase + end);
+      includeRange?.(sourceBase + rawStart, sourceBase + end);
       sections.set(start, {
         markdown: body.slice(start, end),
         heading: previousHeading?.title || null,

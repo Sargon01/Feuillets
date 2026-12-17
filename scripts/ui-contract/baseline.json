@@ -389,7 +389,6 @@
     "src/carnet/canvas/note-style.ts :: registerCarnetNoteStyleMenu :: (font as typeof font & { setSubmenu(): Menu })": 1,
     "src/carnet/canvas/note-style.ts :: registerCarnetNoteStyleMenu :: (item as typeof item & { setSubmenu(): Menu })": 2,
     "src/main.ts :: FeuilletsPlugin.buildFootnoteEditorSubmenu :: submenuItem": 1,
-    "src/ui/layout-directive-menu.ts :: addEntries :: submenuItem": 1,
     "src/views/base-feuillets-view.ts :: addChoices :: submenuItem": 1
   }
 }

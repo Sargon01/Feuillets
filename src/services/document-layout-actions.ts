@@ -103,7 +103,7 @@ export async function applyDocumentLayoutChanges(app: App, settings: FeuilletsSe
     return true;
   });
   const add = (input: NewLayoutInput): void => { store.overrides.push({ ...input, id: newLayoutOverrideId() }); };
-  if (values.question?.mode === "lines" && values.question.lines && target.questionAnchor) add({ file: relative, kind: "answer-lines", anchor: target.questionAnchor, lines: values.question.lines });
+  if (values.question?.mode === "lines" && values.question.lines !== undefined && values.question.lines >= 0 && target.questionAnchor) add({ file: relative, kind: "answer-lines", anchor: target.questionAnchor, lines: values.question.lines });
   if (values.question?.mode === "space" && values.question.amount && values.question.unit && target.questionAnchor) add({ file: relative, kind: "answer-space", anchor: target.questionAnchor, amount: values.question.amount, unit: values.question.unit });
   if (values.pagination && target.paginationAnchor) add({ file: relative, kind: "page-break-before", anchor: target.paginationAnchor });
   await saveLayoutStore(app, settings, store);

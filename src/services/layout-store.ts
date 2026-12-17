@@ -65,6 +65,10 @@ function finitePositiveInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value > 0;
 }
 
+function finiteNonNegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value >= 0;
+}
+
 export function validParagraphLayoutProperties(value: unknown): value is ParagraphLayoutProperties {
   const properties = record(value);
   if (!properties) return false;
@@ -83,7 +87,7 @@ function validOverride(value: unknown): value is LayoutOverride {
   const o = record(value);
   if (!o || typeof o.id !== "string" || !o.id || !validRelativeMarkdownPath(o.file) || typeof o.kind !== "string") return false;
   switch (o.kind) {
-    case "answer-lines": return validAnchor(o.anchor) && finitePositiveInteger(o.lines);
+    case "answer-lines": return validAnchor(o.anchor) && finiteNonNegativeInteger(o.lines);
     case "answer-space": return validAnchor(o.anchor) && finitePositiveInteger(o.amount) && typeof o.unit === "string" && UNITS.includes(o.unit as AnswerSpaceOverride["unit"]);
     case "page-break-before": return validAnchor(o.anchor);
     case "slide-layout": return validAnchor(o.anchor) && typeof o.layout === "string" && SLIDE_LAYOUTS.includes(o.layout as SlideLayoutOverride["layout"]);
