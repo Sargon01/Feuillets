@@ -3,6 +3,7 @@ import {
   IMAGE_WIDTH_PCT_MAX,
   IMAGE_WIDTH_PCT_MIN,
   resolveLayoutOverride,
+  isNestedImageOverride,
   type BlockFrameMode,
   type ImageLayoutProperties,
   type LayoutOverride,
@@ -190,13 +191,32 @@ export function documentLayoutBlocks(markdown: string): DocumentLayoutBlock[] {
   const lines = lineRanges(markdown);
   const tableLines = tableLineIndices(lines);
   const blocks: DocumentLayoutBlock[] = [];
-  let frontmatter = lines[0]?.text.trim() === "---";
+  const frontEnd = lines[0]?.text.trim() === "---"
+    ? lines.findIndex((line, i) => i > 0 && line.text.trim() === "---")
+    : 0;
+  if (frontEnd < 0) return blocks;
+  const firstLine = frontEnd ? frontEnd + 1 : 0;
+  const bodyStart = lines[firstLine]?.start ?? markdown.length;
+  // Lezer identifies paragraph continuations and interrupts inside a quote.
+  // Read only top-level quotes so nested quotes/lists cannot acquire anchors.
+  const quotes = /^ {0,3}>/mu.test(markdown)
+    ? PARAGRAPH_PARSER.parse(markdown.slice(bodyStart)).topNode.getChildren("Blockquote")
+    : [];
+  let quoteIndex = 0;
   let fence: "```" | "~~~" | null = null;
   let current: { kind: BlockKind; start: number; end: number; startLine: number; endLine: number } | null = null;
   const flush = () => { if (current) { blocks.push({ kind: current.kind, startOffset: current.start, endOffset: current.end, startLine: current.startLine, endLine: current.endLine }); current = null; } };
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = firstLine; i < lines.length; i++) {
     const line = lines[i];
-    if (frontmatter) { if (line.text.trim() === "---" && i > 0) frontmatter = false; continue; }
+    while (quotes[quoteIndex] && bodyStart + quotes[quoteIndex].from < line.start) quoteIndex++;
+    const quote = quotes[quoteIndex];
+    if (!fence && quote && /^ {0,3}>/u.test(line.text) && bodyStart + quote.from <= line.end) {
+      flush();
+      const startLine = i;
+      while (i + 1 < lines.length && lines[i + 1].start < bodyStart + quote.to) i++;
+      blocks.push({ kind: "blockquote", startOffset: line.start, endOffset: lines[i].end, startLine, endLine: i });
+      continue;
+    }
     const fenceMatch = line.text.match(/^\s*(`{3,}|~{3,})/u);
     const insideFence = fence !== null;
     if (fenceMatch) {
@@ -227,7 +247,7 @@ function blockAt(blocks: DocumentLayoutBlock[], start: number, end: number): Doc
   return blocks.find((block) => block.startOffset === start && block.endOffset === end) || null;
 }
 
-const NESTED_IMAGE_LINE_RE = /^\s*>\s*(?:!\[\[[^\]]+\]\]|!\[[^\]]*\]\([^)]+\))\s*$/u;
+const NESTED_IMAGE_LINE_RE = /^ {0,3}(?:>[ \t]*)?(?:!\[\[[^\]]+\]\]|!\[[^\]]*\]\([^)]+\))\s*$/u;
 const QUESTION_ITEM_LINE_RE = /^\s*>\s*\d+[.)]\s+/u;
 
 export function isNestedImageLine(line: string): boolean {
@@ -449,7 +469,7 @@ export function injectDocumentLayoutMarkers(
     }
     if (override.kind === "image-layout") {
       const resolved = resolveLayoutOverride(override, markdown);
-      const topTarget = resolved ? blockAt(blocks, resolved.start, resolved.end) : null;
+      const topTarget = resolved && !isNestedImageOverride(override) ? blockAt(blocks, resolved.start, resolved.end) : null;
       if (topTarget && topTarget.kind === "image") {
         const key = `${topTarget.startOffset}:${topTarget.endOffset}`;
         if (seenImageTargets.has(key)) continue;
@@ -458,13 +478,17 @@ export function injectDocumentLayoutMarkers(
         if (marker) insertions.push({ offset: topTarget.startOffset, text: `${marker}\n\n`, order: 2 });
         continue;
       }
-      const nested = resolveNestedImageTarget(override.anchor, markdown, blocks);
+      const nested = isNestedImageOverride(override) ? resolveNestedImageTarget(override.anchor, markdown, blocks) : null;
       if (!nested) continue;
       const key = `${nested.start}:${nested.end}`;
       if (seenImageTargets.has(key)) continue;
       seenImageTargets.add(key);
       const marker = markerFor(override, false, true);
-      if (marker) insertions.push({ offset: nested.start, text: `> ${marker}\n>\n`, order: 2 });
+      if (marker) {
+        // After the marker's quoted blank line, the image can no longer be lazy.
+        const quotePrefix = /^ {0,3}>/u.test(markdown.slice(nested.start, nested.end)) ? "" : "> ";
+        insertions.push({ offset: nested.start, text: `${quotePrefix ? ">\n" : ""}> ${marker}\n>\n${quotePrefix}`, order: 2 });
+      }
       continue;
     }
     const resolved = resolveLayoutOverride(override, markdown);

@@ -995,13 +995,18 @@ class FeuilletsPlugin extends Plugin {
       this.notifyEditorCursorChanged(change);
     }));
     registerPandocCitationReadingMode(this);
-    const notifyPreviewCrossReferenceChange = (file: TFile | TFolder, oldPath?: string) => {
+    const notifyPreviewFileChange = (file: TAbstractFile, oldPath?: string, created = false) => {
+      if (!(file instanceof TFile) && !(file instanceof TFolder)) return;
       for (const leaf of this.app.workspace.getLeavesOfType(VIEW_PREVIEW)) {
-        if (!leaf.isDeferred && leaf.view instanceof PreviewView) leaf.view.onCrossReferenceFileChanged(file, oldPath);
+        if (leaf.isDeferred || !(leaf.view instanceof PreviewView)) continue;
+        if (!created) leaf.view.onPreviewResourceChanged(oldPath ?? file.path, file instanceof TFolder);
+        if (file instanceof TFolder || file.extension === "md" || oldPath?.endsWith(".md")) {
+          leaf.view.onCrossReferenceFileChanged(file, oldPath);
+        }
       }
     };
     this.registerEvent(this.app.vault.on("modify", (file) => {
-      if (file instanceof TFile && file.extension === "md") notifyPreviewCrossReferenceChange(file);
+      notifyPreviewFileChange(file);
       if (!(file instanceof TFile)) return;
       const ext = file.extension.toLowerCase();
       if (ext === "bib" || ext === "csl") notifyCrossReferenceEditors(this.app);
@@ -1015,7 +1020,7 @@ class FeuilletsPlugin extends Plugin {
       }
     }));
     this.registerEvent(this.app.vault.on("create", (file) => {
-      if (file instanceof TFile && file.extension === "md") notifyPreviewCrossReferenceChange(file);
+      if (file instanceof TFile && file.extension === "md") notifyPreviewFileChange(file, undefined, true);
       if (!(file instanceof TFile)) return;
       const ext = file.extension.toLowerCase();
       if (ext === "bib" || ext === "csl") {
@@ -1023,9 +1028,7 @@ class FeuilletsPlugin extends Plugin {
       }
     }));
     this.registerEvent(this.app.vault.on("delete", (file) => {
-      if (file instanceof TFolder || (file instanceof TFile && file.extension === "md")) {
-        notifyPreviewCrossReferenceChange(file, file.path);
-      }
+      notifyPreviewFileChange(file, file.path);
       if (!(file instanceof TFile)) return;
       const ext = file.extension.toLowerCase();
       if (ext === "bib" || ext === "csl") {
@@ -1033,9 +1036,7 @@ class FeuilletsPlugin extends Plugin {
       }
     }));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
-      if (file instanceof TFolder || (file instanceof TFile && (file.extension === "md" || oldPath.endsWith(".md")))) {
-        notifyPreviewCrossReferenceChange(file, oldPath);
-      }
+      notifyPreviewFileChange(file, oldPath);
       if (!(file instanceof TFile)) return;
       const ext = file.extension.toLowerCase();
       const oldExt = oldPath.split(".").pop()?.toLowerCase();

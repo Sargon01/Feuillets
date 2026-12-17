@@ -27,7 +27,13 @@ export interface ImageLayoutProperties {
   alignment?: ImageLayoutAlignment;
   placement?: ImageLayoutPlacement;
 }
-export interface ImageLayoutOverride extends ImageLayoutProperties { id: string; file: string; kind: "image-layout"; anchor: SourceAnchor; }
+export interface ImageLayoutOverride extends ImageLayoutProperties { id: string; file: string; kind: "image-layout"; anchor: SourceAnchor; nested?: boolean; }
+
+/** Before lazy continuations, nested image anchors always included a quote marker. */
+export function isNestedImageOverride(override: ImageLayoutOverride): boolean {
+  return override.nested ?? /^\s*>/u.test(override.anchor.quote);
+}
+
 export interface ParagraphLayoutProperties {
   alignment?: "left" | "center" | "right" | "justify";
   firstLineIndentPt?: number;
@@ -137,7 +143,7 @@ function validOverride(value: unknown): value is LayoutOverride {
     case "pair-with-next": return validAnchor(o.anchor) && validAnchor(o.partnerAnchor);
     case "block-frame": return validAnchor(o.anchor) && typeof o.frame === "string" && BLOCK_FRAMES.includes(o.frame as BlockFrameMode);
     case "slide-layout": return validAnchor(o.anchor) && typeof o.layout === "string" && SLIDE_LAYOUTS.includes(o.layout as SlideLayoutOverride["layout"]);
-    case "image-layout": return validAnchor(o.anchor) && validImageLayoutProperties(o) && hasImageLayoutProperties(o);
+    case "image-layout": return validAnchor(o.anchor) && (o.nested === undefined || typeof o.nested === "boolean") && validImageLayoutProperties(o) && hasImageLayoutProperties(o);
     case "paragraph-layout": return validAnchor(o.anchor) && validParagraphLayoutProperties(o) && hasParagraphLayoutProperties(o);
     default: return false;
   }

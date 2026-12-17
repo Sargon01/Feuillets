@@ -274,10 +274,10 @@ test("Preview refresh preserves the reader's passage", async (t) => {
       await f.read(6);
       return f.view.previewViewport.scrollTop;
     });
-    await finishRender(page, 2);
+    await finishRender(page);
     await page.waitForTimeout(250);
     const after = await page.evaluate(() => ({ top: window.reading.view.previewViewport.scrollTop, frames: window.reading.frames.length - window.reading.frameCount }));
-    assert.equal(after.frames, 2);
+    assert.equal(after.frames, 1, "The superseded render must stop before mounting an iframe");
     assert.ok(Math.abs(after.top - before) < 2, JSON.stringify({ before, after }));
   });
 

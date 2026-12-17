@@ -1882,6 +1882,7 @@ export const en = {
   "preview.layout.header.image": "Layout — Image",
   "preview.layout.header.question": "Layout — Question",
   "preview.layout.header.questions": "Layout — Questions",
+  "preview.layout.containerBlock": "Container block",
   "preview.layout.header.block": "Layout — Block",
   "preview.layout.uncertainTarget": "Layout unavailable: the source text has changed or cannot be identified reliably.",
   "editorMenu.footnote": "Footnote",

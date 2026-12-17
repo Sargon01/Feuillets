@@ -1753,6 +1753,7 @@ export const ptBR = {
   "preview.layout.header.image": "Disposição — Imagem",
   "preview.layout.header.question": "Disposição — Questão",
   "preview.layout.header.questions": "Disposição — Questões",
+  "preview.layout.containerBlock": "Bloco contêiner",
   "preview.layout.header.block": "Disposição — Bloco",
   "preview.layout.uncertainTarget": "Disposição indisponível: o texto fonte foi alterado ou não pode ser identificado com segurança.",
   "editorMenu.footnote": "Nota de rodapé",

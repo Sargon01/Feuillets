@@ -1753,6 +1753,7 @@ export const tr = {
   "preview.layout.header.image": "Yerleşim — Görsel",
   "preview.layout.header.question": "Yerleşim — Soru",
   "preview.layout.header.questions": "Yerleşim — Sorular",
+  "preview.layout.containerBlock": "Kapsayıcı blok",
   "preview.layout.header.block": "Yerleşim — Blok",
   "preview.layout.uncertainTarget": "Yerleşim kullanılamıyor: kaynak metin değişti veya kesin olarak tanımlanamıyor.",
   "editorMenu.footnote": "Dipnot",

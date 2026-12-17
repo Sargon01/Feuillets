@@ -1754,6 +1754,7 @@ export const es = {
   "preview.layout.header.image": "Disposición — Imagen",
   "preview.layout.header.question": "Disposición — Pregunta",
   "preview.layout.header.questions": "Disposición — Preguntas",
+  "preview.layout.containerBlock": "Bloque contenedor",
   "preview.layout.header.block": "Disposición — Bloque",
   "preview.layout.uncertainTarget": "Disposición no disponible: el texto fuente ha cambiado o no puede identificarse con certeza.",
   "editorMenu.footnote": "Nota al pie",

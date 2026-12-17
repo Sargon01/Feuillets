@@ -1882,6 +1882,7 @@ export const fr = {
   "preview.layout.header.image": "Disposition — Image",
   "preview.layout.header.question": "Disposition — Question",
   "preview.layout.header.questions": "Disposition — Questions",
+  "preview.layout.containerBlock": "Bloc conteneur",
   "preview.layout.header.block": "Disposition — Bloc",
   "preview.layout.uncertainTarget": "Disposition indisponible : le texte source a été modifié ou ne peut pas être identifié avec certitude.",
   "editorMenu.footnote": "Note de bas de page",

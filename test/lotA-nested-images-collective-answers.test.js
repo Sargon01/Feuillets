@@ -558,7 +558,14 @@ test("Lot A: Preview & Editor menus expose nested-image controls, collective blo
       t("preview.layout.header.image"),
       t("editorMenu.layout.imageWidth"),
       t("editorMenu.layout.alignment"),
+      t("preview.layout.containerBlock"),
     ]);
+
+    await shownMenu.items.find((i) => i.title === t("preview.layout.containerBlock")).click();
+    assert.ok(shownMenu.items.some((i) => i.title === t("modal.layoutDirective.pageBreakBefore")));
+    assert.ok(shownMenu.items.some((i) => i.title === t("editorMenu.layout.blockFrame")));
+    assert.ok(!shownMenu.items.some((i) => i.title === t("editorMenu.layout.imageWidth")));
+    await view.onPreviewBlockContextMenu(frame, { target: imgEl, clientX: 10, clientY: 10, preventDefault() {} });
 
     // Click 50 % -> reopen -> "Réinitialiser la disposition de l'image" appears
     await shownMenu.items.find((i) => i.title === t("editorMenu.layout.imageWidth")).submenu.items.find((i) => i.title === "50 %").click();

@@ -238,6 +238,7 @@ type PreviewSource = {
   editorialDocument?: TFile;
   markdown: string;
   segments: PreviewCompileSegment[] | null;
+  sourceContent?: string;
   /** Chemin de FICHIER servant de contexte à Obsidian pour résoudre les
    * embeds (`![[image.png]]`) — jamais un chemin de dossier. */
   sourcePath: string;
@@ -581,6 +582,8 @@ export class PreviewView extends ItemView {
   private refreshGeneration = 0;
   private refreshInFlight = false;
   private rerunRequested = false;
+  private renderingImagePaths = new Set<string>();
+  private displayedImagePaths = new Set<string>();
   private pendingFrame: HTMLIFrameElement | null = null;
   private refreshTimer: number | null = null;
   /** La passe complète est volontairement différée jusqu'après le `load` de
@@ -960,6 +963,16 @@ export class PreviewView extends ItemView {
       (folder && (boundary === path || boundary.startsWith(`${path}/`)));
   }
 
+  onPreviewResourceChanged(path: string, folder: boolean): void {
+    if (this.closed) return;
+    const matches = (paths: Set<string>): boolean => paths.has(path)
+      || (folder && Array.from(paths).some((resource) => resource.startsWith(`${path}/`)));
+    if (!matches(this.displayedImagePaths) && !matches(this.renderingImagePaths)) return;
+    this.setStatus("stale");
+    if (this.refreshInFlight) this.rerunRequested = true;
+    else this.schedulePreviewRefresh();
+  }
+
   onCrossReferenceFileChanged(file: TFile | TFolder, oldPath?: string): void {
     if (this.closed) return;
     const folder = file instanceof TFolder;
@@ -1209,6 +1222,10 @@ export class PreviewView extends ItemView {
     }
   }
 
+  private previewIsObsolete(generation: number): boolean {
+    return this.closed || generation !== this.refreshGeneration || this.rerunRequested;
+  }
+
   /** Assemble le contenu à afficher selon le mode. Renvoie `null` avec un
    * message affiché si le mode ne peut rien montrer. */
   private async collectSource(
@@ -1265,7 +1282,7 @@ export class PreviewView extends ItemView {
       const publication = editorialDocument
         ? { ok: true as const, contentVariant: null, contentExtraction: null, contentCollection: null }
         : await resolvePublicationSelection(this.app, this.plugin, effectiveEditorialRoot);
-      if (generation !== this.refreshGeneration) return null;
+      if (this.previewIsObsolete(generation)) return null;
       if (!publication.ok) {
         this.showMessage("feuillets-preview-error", publication.message);
         return null;
@@ -1285,7 +1302,7 @@ export class PreviewView extends ItemView {
           ...(!editorialDocument && resolveDocumentCitationStyle(settings, activeScope.projectRoot, citationScopeFolderPath ?? activeScope.projectRoot) === "csl" ? { bibliographyMode: "csl" } : {}),
         })
       );
-      if (generation !== this.refreshGeneration) return null;
+      if (this.previewIsObsolete(generation)) return null;
       if (!result) {
         if (!keepCurrentFrame) this.showMessage("feuillets-preview-error", t("preview.message.emptyCompilation"));
         return null;
@@ -1313,7 +1330,7 @@ export class PreviewView extends ItemView {
 
     if (this.mode === "manuscript") {
       const publication = await resolvePublicationSelection(this.app, this.plugin, root);
-      if (generation !== this.refreshGeneration) return null;
+      if (this.previewIsObsolete(generation)) return null;
       if (!publication.ok) {
         this.showMessage("feuillets-preview-error", publication.message);
         return null;
@@ -1333,7 +1350,7 @@ export class PreviewView extends ItemView {
           ...(resolveDocumentCitationStyle(settings, root.path) === "csl" ? { bibliographyMode: "csl" } : {}),
         })
       );
-      if (generation !== this.refreshGeneration) return null;
+      if (this.previewIsObsolete(generation)) return null;
       if (!result) {
         this.showMessage("feuillets-preview-error", t("preview.message.emptyCompilation"));
         return null;
@@ -1369,7 +1386,7 @@ export class PreviewView extends ItemView {
       const effectiveEditorialCandidate = this.app.vault.getAbstractFileByPath(projectRootPath);
       const effectiveEditorialRoot = effectiveEditorialCandidate instanceof TFolder ? effectiveEditorialCandidate : root;
       const publication = await resolvePublicationSelection(this.app, this.plugin, effectiveEditorialRoot);
-      if (generation !== this.refreshGeneration) return null;
+      if (this.previewIsObsolete(generation)) return null;
       if (!publication.ok) {
         this.showMessage("feuillets-preview-error", publication.message);
         return null;
@@ -1384,7 +1401,7 @@ export class PreviewView extends ItemView {
             ...(resolveDocumentCitationStyle(settings, projectRootPath, active.parent?.path ?? projectRootPath) === "csl" ? { bibliographyMode: "csl" } : {}),
           })
         );
-        if (generation !== this.refreshGeneration) return null;
+        if (this.previewIsObsolete(generation)) return null;
         if (!result) {
           this.showMessage("feuillets-preview-empty", t("preview.message.emptyCompilation"));
           return null;
@@ -1410,6 +1427,7 @@ export class PreviewView extends ItemView {
          page 2 alors que l'éditeur était ligne 1 : c'était LA cause du
          décalage constaté, pas une page de titre. */
       const sourceContent = await this.readFileForPreview(active);
+      if (this.previewIsObsolete(generation)) return null;
       const body = stripFrontmatter(sourceContent).trim();
       const title = this.sceneTitleMarkdown(active, 1);
       const source: PreviewSource = {
@@ -1425,6 +1443,7 @@ export class PreviewView extends ItemView {
            Sans grand enjeu pratique : en Scène, l'aperçu EST déjà le
            feuillet actif dans l'éditeur. */
         segments: null,
+        sourceContent,
         sourcePath: active.path,
         title: this.binderFileTitle(active),
         subtitle: active.path,
@@ -1454,7 +1473,7 @@ export class PreviewView extends ItemView {
       const effectiveEditorialCandidate = this.app.vault.getAbstractFileByPath(projectRootPath);
       const effectiveEditorialRoot = effectiveEditorialCandidate instanceof TFolder ? effectiveEditorialCandidate : root;
       const publication = await resolvePublicationSelection(this.app, this.plugin, effectiveEditorialRoot);
-      if (generation !== this.refreshGeneration) return null;
+      if (this.previewIsObsolete(generation)) return null;
       if (!publication.ok) {
         this.showMessage("feuillets-preview-error", publication.message);
         return null;
@@ -1468,7 +1487,7 @@ export class PreviewView extends ItemView {
             ...(resolveDocumentCitationStyle(settings, projectRootPath, scope.parent?.path ?? projectRootPath) === "csl" ? { bibliographyMode: "csl" } : {}),
           })
         );
-        if (generation !== this.refreshGeneration) return null;
+        if (this.previewIsObsolete(generation)) return null;
         if (!result) {
           this.showMessage("feuillets-preview-empty", t("preview.message.emptyCompilation"));
           return null;
@@ -1495,7 +1514,7 @@ export class PreviewView extends ItemView {
     const effectiveEditorialCandidate = this.app.vault.getAbstractFileByPath(projectRootPath);
     const effectiveEditorialRoot = effectiveEditorialCandidate instanceof TFolder ? effectiveEditorialCandidate : root;
     const publication = await resolvePublicationSelection(this.app, this.plugin, effectiveEditorialRoot);
-    if (generation !== this.refreshGeneration) return null;
+    if (this.previewIsObsolete(generation)) return null;
     if (!publication.ok) {
       this.showMessage("feuillets-preview-error", publication.message);
       return null;
@@ -1509,7 +1528,7 @@ export class PreviewView extends ItemView {
           ...(resolveDocumentCitationStyle(settings, projectRootPath, scope.path) === "csl" ? { bibliographyMode: "csl" } : {}),
         })
       );
-      if (generation !== this.refreshGeneration) return null;
+      if (this.previewIsObsolete(generation)) return null;
       if (!result) {
         this.showMessage("feuillets-preview-empty", t("preview.message.emptyCompilation"));
         return null;
@@ -1528,7 +1547,8 @@ export class PreviewView extends ItemView {
       };
     }
 
-    const segments = await this.assembleFolder(scope);
+    const segments = await this.assembleFolder(scope, generation);
+    if (this.previewIsObsolete(generation)) return null;
     if (!segments.length) {
       this.showMessage("feuillets-preview-empty", t("preview.message.emptyFolder", { name: scope.name }));
       return null;
@@ -1671,7 +1691,7 @@ export class PreviewView extends ItemView {
    * (couverture, page de titre, dédicace, épigraphe) est explicitement
    * exclu, il n'appartient à aucun chapitre ni à aucune partie.
    */
-  private async assembleFolder(folder: TFolder): Promise<PreviewCompileSegment[]> {
+  private async assembleFolder(folder: TFolder, generation = this.refreshGeneration): Promise<PreviewCompileSegment[]> {
     const settings = this.plugin.settings;
     const preset = activePresetConfig(settings);
     const segments: PreviewCompileSegment[] = [];
@@ -1684,6 +1704,7 @@ export class PreviewView extends ItemView {
         if (isFrontMatter(this.app, settings, file)) continue;
         if (fmOf(this.app, file).compile === false) continue;
         const sourceContent = await this.readFileForPreview(file);
+        if (this.previewIsObsolete(generation)) return [];
         const body = stripFrontmatter(sourceContent).trim();
         if (!body) continue;
         const title = this.sceneTitleMarkdown(file, level);
@@ -1719,6 +1740,7 @@ export class PreviewView extends ItemView {
             if (isFrontMatter(this.app, settings, file)) continue;
             if (fmOf(this.app, file).compile === false) continue;
             const sourceContent = await this.readFileForPreview(file);
+            if (this.previewIsObsolete(generation)) return [];
             const body = stripFrontmatter(sourceContent).trim();
             if (!body) continue;
             const title = this.partFileTitleMarkdown(file, body, level);
@@ -1738,6 +1760,7 @@ export class PreviewView extends ItemView {
         if (isFrontMatter(this.app, settings, child)) continue;
         if (fmOf(this.app, child).compile === false) continue;
         const sourceContent = await this.readFileForPreview(child);
+        if (this.previewIsObsolete(generation)) return [];
         const body = stripFrontmatter(sourceContent).trim();
         if (!body) continue;
         const level = headingLevelOf(depthOf(this.app, settings, child));
@@ -1787,7 +1810,7 @@ export class PreviewView extends ItemView {
    * PreviewView construit lui-même (Scène/Chapitre/Partie), ce recalcul
    * n'est jamais utilisé : `titleBlockCount` est déjà connu avec certitude
    * (voir assembleFolder/collectSingleFileSource/collectSource). */
-  private async titleLeadingSkipFor(file: TFile): Promise<number> {
+  private titleLeadingSkipFor(file: TFile, raw: string): number {
     const settings = this.plugin.settings;
     const preset = activePresetConfig(settings);
     const role = roleOfFile(this.app, settings, file);
@@ -1795,7 +1818,7 @@ export class PreviewView extends ItemView {
     const chapter = this.chapterFolderOf(file);
     const baseFolder = chapter ?? file.parent;
     const depth = baseFolder ? depthOf(this.app, settings, baseFolder) : depthOf(this.app, settings, file);
-    const body = stripFrontmatter(await this.readFileForPreview(file)).trim();
+    const body = stripFrontmatter(raw).trim();
     const title = resolvedFileTitleMarkdown(this.app, file, body, wantTitle, depth + 1);
     return title ? title.split("\n\n").length : 0;
   }
@@ -1805,7 +1828,8 @@ export class PreviewView extends ItemView {
    * exclues : elles ont leur propre édition dédiée dans l'aperçu (rôles
    * `:::rôle:`), pas un clic bloc-par-bloc sur du texte ordinaire. */
   private async buildBlocksByPath(
-    segments: PreviewCompileSegment[] | null
+    segments: PreviewCompileSegment[] | null,
+    checkCurrent?: () => void,
   ): Promise<Map<string, SourceBlockMap>> {
     const map = new Map<string, SourceBlockMap>();
     if (!segments) return map;
@@ -1817,6 +1841,7 @@ export class PreviewView extends ItemView {
       const sourceSections = this.realSectionsFor(file);
       if (!sourceSections.length) continue;
       const raw = seg.sourceContent ?? await this.readFileForPreview(file);
+      checkCurrent?.();
       const blocks: { section: SourceBlockPosition; start: number; end: number }[] = [];
       for (const section of sourceSections) {
         const start = lineColToOffset(raw, { line: section.start.line, ch: section.start.col });
@@ -1839,7 +1864,7 @@ export class PreviewView extends ItemView {
       }
       const leadingSkip = typeof seg.titleBlockCount === "number"
         ? seg.titleBlockCount
-        : await this.titleLeadingSkipFor(file);
+        : this.titleLeadingSkipFor(file, raw);
       map.set(seg.path, { leadingSkip, sections: blocks.map((block) => block.section) });
     }
     return map;
@@ -1895,7 +1920,7 @@ export class PreviewView extends ItemView {
    * important de ne pas lire le reste de la portée pour prendre cette
    * décision.
    */
-  private async progressivePreviewScope(scope: CompileScope | null): Promise<CompileScope | null> {
+  private async progressivePreviewScope(scope: CompileScope | null, generation = this.refreshGeneration): Promise<CompileScope | null> {
     if (!scope || scope.type === "file") return null;
     if (scope.type !== "project" && scope.type !== "folder" && scope.type !== "selection") return null;
     if (currentExportDerivation(this.plugin, scope.projectRoot).kind !== "full") return null;
@@ -1908,6 +1933,7 @@ export class PreviewView extends ItemView {
     for (let index = 0; index < files.length; index++) {
       const file = files[index];
       const content = await this.readFileForPreview(file, fallbackRead);
+      if (this.previewIsObsolete(generation)) return null;
       words += countWords(stripFrontmatter(content));
       paths.push(file.path);
 
@@ -1964,14 +1990,17 @@ export class PreviewView extends ItemView {
        garantit que finish() est TOUJOURS appelé, quoi qu'il arrive. */
     try {
       const originalScope = this.compileScope;
-      const provisionalScope = await this.progressivePreviewScope(originalScope);
+      const provisionalScope = await this.progressivePreviewScope(originalScope, generation);
       if (generation !== this.refreshGeneration) return;
+
+      if (this.rerunRequested) { finish("stale"); return; }
 
       let source: PreviewSource | null = null;
       try {
         source = await this.collectSource(generation, provisionalScope ?? originalScope);
       } catch (e: unknown) {
         if (generation !== this.refreshGeneration) return;
+        if (this.rerunRequested) { finish("stale"); return; }
         const msg = e instanceof Error ? e.message : String(e);
         this.showMessage("feuillets-preview-error", t("preview.message.renderError", { message: msg }));
         finish("error");
@@ -1979,6 +2008,7 @@ export class PreviewView extends ItemView {
       }
 
       if (generation !== this.refreshGeneration) return;
+      if (this.rerunRequested) { finish("stale"); return; }
       this.watchedCrossReferenceScope = source?.crossReferenceTargetScope;
       if (!source) {
         finish("error");
@@ -2007,6 +2037,7 @@ export class PreviewView extends ItemView {
       }
     } catch (e: unknown) {
       if (generation !== this.refreshGeneration) return;
+      if (this.rerunRequested) { finish("stale"); return; }
       const msg = e instanceof Error ? e.message : String(e);
       console.error("Feuillets : échec du rendu de l'aperçu", e);
       this.showMessage("feuillets-preview-error", t("preview.message.renderError", { message: msg }));
@@ -2034,6 +2065,7 @@ export class PreviewView extends ItemView {
     try {
       const source = await this.collectSource(generation, originalScope, true);
       if (generation !== this.refreshGeneration) return;
+      if (this.rerunRequested) { finish("stale"); return; }
       this.watchedCrossReferenceScope = source?.crossReferenceTargetScope;
       if (!source) {
         finish("error");
@@ -2042,6 +2074,7 @@ export class PreviewView extends ItemView {
       await this.renderPreviewSource(source, generation, anchor, finish, undefined, true);
     } catch (e: unknown) {
       if (generation !== this.refreshGeneration) return;
+      if (this.rerunRequested) { finish("stale"); return; }
       console.error("Feuillets : échec du rendu complet de l'aperçu", e);
       /* L'iframe provisoire reste en place : seul un iframe final chargé la
          remplace dans onFrameLoad(). */
@@ -2064,11 +2097,21 @@ export class PreviewView extends ItemView {
     cooperatively = false
   ): Promise<void> {
 
+    const obsolete = () => this.previewIsObsolete(generation);
+    const checkCurrent = (): void => {
+      if (obsolete()) throw new DOMException("Preview superseded", "AbortError");
+    };
+    checkCurrent();
+    const imagePaths = new Set<string>();
+    this.renderingImagePaths = imagePaths;
+
     const settings = this.plugin.settings;
     const author = source.editorialDocument ? "" : settings.manuscriptAuthor || "";
     const tpl = source.editorialDocument
       ? legacyFieldsFromV2(editorialTemplate(settings, source.editorialDocument), "editorialDocument", "")
       : await resolveExportTemplate(this.app, settings, settings.exportTemplate);
+
+    checkCurrent();
 
     // Get project settings for Pandoc citation preview
     const projectRootCandidate = source.projectRootPath
@@ -2184,12 +2227,21 @@ export class PreviewView extends ItemView {
        n'y a rien à retrouver, l'aperçu EST le feuillet actif. */
     let containerEl: HTMLElement;
     let footnotes: Array<{ id: string; html: string; text: string }>;
-    let images = new Map<HTMLImageElement, { width: number; height: number }>();
+    const images = new Map<HTMLImageElement, { width: number; height: number }>();
+    const resources = {
+      checkCurrent,
+      dimensions: images,
+      imageUrl: (file: TFile) => {
+        imagePaths.add(file.path);
+        return this.app.vault.getResourcePath(file);
+      },
+    };
     const contentVariant = source.editorialDocument
       ? null
       : source.contentVariant !== undefined
         ? source.contentVariant
         : await selectedContentVariant(this.app, settings, projectRoot);
+    checkCurrent();
     if (source.segments && source.segments.length) {
       const separator = activePresetConfig(settings).separator || "\n\n";
       /* Le rendu du manuscrit doit combiner les marqueurs de source et le
@@ -2201,8 +2253,8 @@ export class PreviewView extends ItemView {
         ...segment,
         text: _renderText ?? segment.text,
       }));
-      const blocksByPath = source.hasContentDerivation ? new Map<string, SourceBlockMap>() : await this.buildBlocksByPath(source.segments);
-      if (generation !== this.refreshGeneration) return;
+      const blocksByPath = source.hasContentDerivation ? new Map<string, SourceBlockMap>() : await this.buildBlocksByPath(source.segments, checkCurrent);
+      checkCurrent();
       const rendered = await renderManuscriptHtmlWithFrontPages(
         this.app,
         markManuscript(previewSegments, separator),
@@ -2215,18 +2267,20 @@ export class PreviewView extends ItemView {
         createAfterVariantCallback(true),
         separator,
         tpl.dropCap?.enabled,
+        resources,
       );
       containerEl = rendered.containerEl;
       footnotes = rendered.footnotes;
-      images = rendered.images;
-      if (generation !== this.refreshGeneration) return;
+      checkCurrent();
     } else {
       const layoutStore = await loadLayoutStore(this.app, settings);
+      checkCurrent();
       const root = this.plugin?.getProjectFolder();
       const relative = root ? relativeLayoutFilePath(root.path, source.sourcePath) : null;
       const singleBlocks = !source.hasContentDerivation && source.sourcePath
-        ? (await this.buildBlocksByPath([{ path: source.sourcePath, text: source.markdown, frontType: null, titleBlockCount: source.titleBlockCount ?? 0 }])).get(source.sourcePath) ?? null
+        ? (await this.buildBlocksByPath([{ path: source.sourcePath, text: source.markdown, sourceContent: source.sourceContent, frontType: null, titleBlockCount: source.titleBlockCount ?? 0 }], checkCurrent)).get(source.sourcePath) ?? null
         : null;
+      checkCurrent();
       const rendered = await renderManuscriptHtml(
         this.app,
         source.markdown,
@@ -2235,11 +2289,12 @@ export class PreviewView extends ItemView {
         contentVariant,
         singleBlocks ? (container) => { applySingleFileBlockSourceMarkers(container, source.sourcePath, singleBlocks); } : undefined,
         createAfterVariantCallback(false),
+        undefined,
+        resources,
       );
       containerEl = rendered.containerEl;
       footnotes = rendered.footnotes;
-      images = rendered.images;
-      if (generation !== this.refreshGeneration) return;
+      checkCurrent();
     }
 
     if (hasRemainingDocumentLayoutMarker(containerEl)) throw new Error("Residual document layout marker in DOM.");
@@ -2266,7 +2321,7 @@ export class PreviewView extends ItemView {
     }
 
     const cover = source.fullPageCover?.enabled ? await resolveCoverImage(this.app, source.fullPageCover) : undefined;
-    if (generation !== this.refreshGeneration) return;
+    checkCurrent();
     const paginationOptions = {
       cover,
       hyphenationOverride: false,
@@ -2282,13 +2337,13 @@ export class PreviewView extends ItemView {
         author,
         paginationOptions,
         {
-          shouldAbort: () => this.closed || generation !== this.refreshGeneration,
+          shouldAbort: obsolete,
         }
       )
       : paginateManuscript(containerEl, footnotes, settings, tpl, source.title, author, paginationOptions);
+    checkCurrent();
     if (!pagination) return;
     const { pagesHtml } = pagination;
-    if (generation !== this.refreshGeneration) return;
 
     this.displayedPath = this.mode === "manuscript" ? null : source.subtitle;
     this.updateUI();
@@ -2296,6 +2351,7 @@ export class PreviewView extends ItemView {
     // `this.scaledContainer` peut en théorie devenir null entre-temps (fermeture
     // de l'onglet pendant un rendu en vol) — la vérification faite au tout début
     // de refreshPreview() ne se propage plus ici, méthode séparée oblige.
+    checkCurrent();
     if (!this.scaledContainer) return;
     this.pendingFrame?.remove();
     const frame = mountTemplatePreview(
@@ -2307,6 +2363,7 @@ export class PreviewView extends ItemView {
       (loadedFrame) => {
         this.onFrameLoad(generation, loadedFrame, anchor, !!onLoaded);
         if (this.closed || generation !== this.refreshGeneration) return;
+        if (this.previewFrame === loadedFrame) this.displayedImagePaths = imagePaths;
         if (onLoaded) onLoaded();
         else finish("fresh");
       }
@@ -2422,6 +2479,7 @@ export class PreviewView extends ItemView {
   private async onPreviewBlockContextMenu(
     frame: HTMLIFrameElement,
     event: { target: unknown; clientX: number; clientY: number; preventDefault(): void },
+    showContainer = false,
   ): Promise<void> {
     const target = event.target as Element | null;
     if (!target || typeof target.closest !== "function") return;
@@ -2441,10 +2499,12 @@ export class PreviewView extends ItemView {
     this.onPreviewInteraction();
 
     const verifyTarget = async (): Promise<{ resolved: NonNullable<ReturnType<typeof resolvePreviewLayoutTarget>>; content: string } | null> => {
-      if (this.plugin.getProjectFolder()?.path !== root.path) return null;
+      if (this.plugin.getProjectFolder()?.path !== root.path || this.app.vault.getAbstractFileByPath(path) !== file) return null;
       const diskContent = await this.app.vault.read(file);
       const liveContent = await this.readFileForPreview(file, () => Promise.resolve(diskContent));
-      const resolved = resolvePreviewLayoutTarget(target, liveContent, diskContent);
+      const clicked = resolvePreviewLayoutTarget(target, liveContent, diskContent);
+      if (showContainer && !clicked?.isNestedImage) return null;
+      const resolved = showContainer ? resolvePreviewLayoutTarget(blockEl, liveContent, diskContent) : clicked;
       return resolved ? { resolved, content: liveContent } : null;
     };
 
@@ -2542,8 +2602,8 @@ export class PreviewView extends ItemView {
       keepWithNext: () => applyMutation(({ resolved: current, content: currentContent }) =>
         toggleDocumentLayoutKeepWithNext(this.app, this.plugin.settings, root.path, file, currentContent, current.context.block.anchor)),
       pairWithNext: () => applyMutation(({ resolved: current, content: currentContent }) =>
-        current.target.pairPartnerAnchor
-          ? toggleDocumentLayoutPairWithNext(this.app, this.plugin.settings, root.path, file, currentContent, current.context.block.anchor, current.target.pairPartnerAnchor)
+        current.target.pairPartnerAnchor && resolved.target.pairPartnerAnchor
+          ? toggleDocumentLayoutPairWithNext(this.app, this.plugin.settings, root.path, file, currentContent, current.context.block.anchor, resolved.target.pairPartnerAnchor)
           : Promise.resolve(false)),
       blockFrame: (frame) => applyMutation(({ resolved: current, content: currentContent }) =>
         applyBlockFrameChange(this.app, this.plugin.settings, root.path, file, currentContent, current.context.block.anchor, frame)),
@@ -2613,13 +2673,19 @@ export class PreviewView extends ItemView {
       paragraph: resolved.isParagraph,
       image: resolved.isImage,
       nestedImage: resolved.isNestedImage,
-      questionsBlock: resolved.isQuestionsBlock && Boolean(resolved.target.blockAnswerAnchor),
+      questionsBlock: !showContainer && resolved.isQuestionsBlock && Boolean(resolved.target.blockAnswerAnchor),
       pairWithNext: Boolean(resolved.target.pairPartnerAnchor),
       semanticRole: !resolved.isNestedImage && Boolean(resolved.context.block.role),
       wrapped: false,
-      headerTitle: this.previewLayoutHeaderTitle(resolved),
+      headerTitle: showContainer ? t("preview.layout.containerBlock") : this.previewLayoutHeaderTitle(resolved),
       initialState: state,
     });
+
+    if (resolved.isNestedImage) {
+      menu.addSeparator();
+      menu.addItem((item) => item.setTitle(t("preview.layout.containerBlock")).setIcon("square")
+        .onClick(() => this.onPreviewBlockContextMenu(frame, event, true)));
+    }
 
     const rect = typeof frame.getBoundingClientRect === "function" ? frame.getBoundingClientRect() : { left: 0, top: 0 };
     menu.showAtPosition({ x: Math.round(rect.left + event.clientX), y: Math.round(rect.top + event.clientY) });
@@ -4544,6 +4610,8 @@ export class PreviewView extends ItemView {
   async onClose(): Promise<void> {
     this.closed = true;
     this.watchedCrossReferenceScope = undefined;
+    this.renderingImagePaths.clear();
+    this.displayedImagePaths.clear();
     this.crossReferenceDetect.clear();
     this.cancelProgressivePreview();
     this.openVisibleRequestId++;

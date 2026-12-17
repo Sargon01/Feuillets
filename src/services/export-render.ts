@@ -58,6 +58,13 @@ type ImageDimensions = {
   height: number;
 };
 
+/** Preview uses vault resource URLs. The exports still own their image bytes. */
+export type PreviewRenderResources = {
+  checkCurrent(): void;
+  imageUrl(file: TFile): string;
+  dimensions: Map<HTMLImageElement, DocumentMediaImage>;
+};
+
 type ImageMime = "image/jpeg" | "image/png" | "image/gif" | "image/svg+xml" | "image/webp";
 
 export const IMAGE_MIME_BY_EXTENSION: Readonly<Record<string, ImageMime>> = {
@@ -95,6 +102,7 @@ export async function renderManuscriptHtml(
   beforeVariant?: (container: HTMLElement) => void | Promise<void>,
   afterVariant?: (container: HTMLElement) => void | Promise<void>,
   keepAttribute?: (element: Element, name: string) => boolean,
+  preview?: PreviewRenderResources,
 ): Promise<RenderedManuscript> {
   /* Créé via l'helper Obsidian createDiv() : l'élément appartient au
      document principal Obsidian mais reste détaché du début à la fin de
@@ -108,6 +116,7 @@ export async function renderManuscriptHtml(
   try {
     const renderMarkdown = overrides.length ? injectDocumentLayoutMarkers(markdown, overrides) : markdown;
     await MarkdownRenderer.render(app, protectCitationKeysForStaticMarkdown(renderMarkdown), container, sourcePath, component);
+    preview?.checkCurrent();
     applySemanticRoles(container);
     applyDocumentLayoutMarkers(container);
     // MarkdownRenderer.render() runs every registered markdown post-processor,
@@ -131,16 +140,20 @@ export async function renderManuscriptHtml(
       }
     }
     await beforeVariant?.(container);
+    preview?.checkCurrent();
     applyContentVariant(container, variant);
-    media = await inlineImages(app, container, sourcePath);
+    media = await inlineImages(app, container, sourcePath, preview);
+    preview?.checkCurrent();
     const captions = media.captions.filter((el) => /[*_`$\\[<&]/.test(el.textContent ?? ""));
     const renderedCaptions = await renderImageCaptions(app, captions.map((el) => el.textContent ?? ""), sourcePath, component, container.ownerDocument);
+    preview?.checkCurrent();
     for (const [index, caption] of renderedCaptions) captions[index].replaceChildren(...Array.from(caption.childNodes));
     await afterVariant?.(container);
   } finally {
     component.unload();
   }
 
+  preview?.checkCurrent();
   const { images, missingResources } = media;
   const footnotes = extractFootnotes(container, images);
 
@@ -533,10 +546,11 @@ export async function renderManuscriptHtmlWithFrontPages(
   afterVariant?: (container: HTMLElement) => void | Promise<void>,
   separator = "\n\n",
   dropCaps = false,
+  preview?: PreviewRenderResources,
 ): Promise<RenderedManuscript> {
   const excludesDropCaps = (segment: ExportRenderSegment) => dropCaps && (segment.dropCapExcluded || segment.generatedType);
   if (!segments?.some((s) => s.frontType || s.renderText !== undefined || excludesDropCaps(s))) {
-    return renderManuscriptHtml(app, markdown, sourcePath, [], variant, beforeVariant, afterVariant);
+    return renderManuscriptHtml(app, markdown, sourcePath, [], variant, beforeVariant, afterVariant, undefined, preview);
   }
   const markedMarkdown = joinCompiledSegments(segments.map((seg) => ({
     ...seg,
@@ -544,7 +558,8 @@ export async function renderManuscriptHtmlWithFrontPages(
       : excludesDropCaps(seg) ? `${DROP_CAP_EXCLUSION_START}\n\n${seg.renderText ?? seg.text}\n\n${DROP_CAP_EXCLUSION_END}`
         : (seg.renderText ?? seg.text),
   })), separator);
-  const result = await renderManuscriptHtml(app, markedMarkdown, sourcePath, [], variant, beforeVariant, afterVariant);
+  const result = await renderManuscriptHtml(app, markedMarkdown, sourcePath, [], variant, beforeVariant, afterVariant, undefined, preview);
+  preview?.checkCurrent();
   if (dropCaps) {
     let excluded = false;
     for (const block of Array.from(result.containerEl.children)) {
@@ -746,7 +761,8 @@ function resolveImageFile(app: App, img: HTMLImageElement, src: string, sourcePa
 async function inlineImages(
   app: App,
   container: HTMLElement,
-  sourcePath?: string
+  sourcePath?: string,
+  preview?: PreviewRenderResources,
 ): Promise<{ images: Map<HTMLImageElement, RenderedImage>; missingResources: string[]; captions: HTMLElement[] }> {
   const captions: HTMLElement[] = [];
   const images = new Map<HTMLImageElement, RenderedImage>();
@@ -754,8 +770,10 @@ async function inlineImages(
   // formée) peut apparaître dans plusieurs scènes/segments du manuscrit —
   // un seul avertissement par source, jamais un doublon par occurrence.
   const missingResources = new Set<string>();
+  const naturalSizes = new Map<string, ImageDimensions>();
   const imgs = Array.from(container.querySelectorAll("img"));
   for (const img of imgs) {
+    preview?.checkCurrent();
     const alt = img.getAttribute("alt");
     const plainAlt = stripPandocXrefRawMarkup(alt ?? "");
     if (alt !== null && alt !== plainAlt) img.setAttribute("alt", plainAlt);
@@ -787,13 +805,15 @@ async function inlineImages(
         missingResources.add(src);
         continue;
       }
-      const buf = await app.vault.readBinary(file);
-      const b64 = arrayBufferToBase64(buf);
       const ext = (file.extension || "png").toLowerCase();
-      const mime = IMAGE_MIME_BY_EXTENSION[ext] || "image/png";
-      const dataUri = `data:${mime};base64,${b64}`;
-      img.setAttribute("src", dataUri);
-      const natural = await naturalSizeOf(dataUri);
+      const buf = preview ? null : await app.vault.readBinary(file);
+      const url = buf
+        ? `data:${IMAGE_MIME_BY_EXTENSION[ext] || "image/png"};base64,${arrayBufferToBase64(buf)}`
+        : preview!.imageUrl(file);
+      img.setAttribute("src", url);
+      const natural = naturalSizes.get(url) ?? await naturalSizeOf(url);
+      preview?.checkCurrent();
+      if (preview) naturalSizes.set(url, natural);
       const requested = requestedImageSize(img, natural);
       const { width, height } = requested;
       const caption = realCaption(alt, file);
@@ -820,8 +840,10 @@ async function inlineImages(
         figure.appendChild(figcaption);
         captions.push(figcaption);
       }
-      images.set(img, { bytes: new Uint8Array(buf), ext, width, height, caption: stripPandocXrefRawMarkup(caption) });
+      if (buf) images.set(img, { bytes: new Uint8Array(buf), ext, width, height, caption: stripPandocXrefRawMarkup(caption) });
+      else preview?.dimensions.set(img, { width, height });
     } catch (e) {
+      preview?.checkCurrent();
       console.error("Feuillets export: image non inlinée", src, e);
       missingResources.add(src);
     }

@@ -1,6 +1,7 @@
 import type { App, TFile } from "obsidian";
 import {
   layoutOverridesForFile,
+  isNestedImageOverride,
   loadLayoutStore,
   newLayoutOverrideId,
   relativeLayoutFilePath,
@@ -118,7 +119,7 @@ export async function documentLayoutValuesForTarget(app: App, settings: Feuillet
   const blockFrameOverride = overrides.find((entry): entry is BlockFrameOverride => entry.kind === "block-frame" && sameAnchor(entry, target.paginationAnchor, content));
   const paragraph = overrides.find((entry): entry is ParagraphLayoutOverride => entry.kind === "paragraph-layout" && sameAnchor(entry, target.paragraphAnchor, content));
   const activeImageAnchor = target.nestedImageAnchor ?? target.imageAnchor;
-  const image = overrides.find((entry): entry is ImageLayoutOverride => entry.kind === "image-layout" && sameAnchor(entry, activeImageAnchor, content));
+  const image = overrides.find((entry): entry is ImageLayoutOverride => entry.kind === "image-layout" && isNestedImageOverride(entry) === Boolean(target.nestedImageAnchor) && sameAnchor(entry, activeImageAnchor, content));
   const blockAnswers: BlockAnswerValue | null = target.blockAnswerAnchor
     ? (blockAnswer?.kind === "answer-lines"
       ? (blockAnswer.lines === 0 ? { mode: "none" } : { mode: "lines", lines: blockAnswer.lines })
@@ -181,7 +182,7 @@ export function updateImageLayoutOverride(store: LayoutStore, file: string, cont
   const targetStart = topBlock ? topBlock.startOffset : nested!.start;
   const targetEnd = topBlock ? topBlock.endOffset : nested!.end;
   const effectivePatch: ImageLayoutProperties = nested ? { ...patch, placement: undefined } : patch;
-  const matches = store.overrides.filter((entry): entry is ImageLayoutOverride => entry.kind === "image-layout" && entry.file === file && sameAnchor(entry, anchor, content));
+  const matches = store.overrides.filter((entry): entry is ImageLayoutOverride => entry.kind === "image-layout" && entry.file === file && isNestedImageOverride(entry) === Boolean(nested) && sameAnchor(entry, anchor, content));
   const existing = matches[0];
   const properties: ImageLayoutProperties = {
     ...(existing ? { widthPct: existing.widthPct, alignment: existing.alignment, ...(nested ? {} : { placement: existing.placement }) } : {}),
@@ -190,7 +191,7 @@ export function updateImageLayoutOverride(store: LayoutStore, file: string, cont
   for (const key of ["widthPct", "alignment", "placement"] as const) if (properties[key] === undefined) delete properties[key];
   const overrides = store.overrides.filter((entry) => !matches.some((candidate) => candidate === entry));
   const refreshed = createSourceAnchor(content, targetStart, targetEnd);
-  if (hasImageLayoutProperties(properties) && refreshed) overrides.push({ id: existing?.id ?? newLayoutOverrideId(), file, kind: "image-layout", anchor: refreshed, ...properties });
+  if (hasImageLayoutProperties(properties) && refreshed) overrides.push({ id: existing?.id ?? newLayoutOverrideId(), file, kind: "image-layout", anchor: refreshed, ...(nested ? { nested: true } : {}), ...properties });
   return { ...store, overrides };
 }
 
@@ -365,7 +366,7 @@ export async function resetBlockLayoutOverrides(app: App, settings: FeuilletsSet
     if (sameQuestionsBlockAnswer(override, target.blockAnswerAnchor, content)) return false;
     if ((override.kind === "page-break-before" || override.kind === "keep-with-next" || override.kind === "pair-with-next" || override.kind === "block-frame") && sameAnchor(override, target.paginationAnchor, content)) return false;
     if (override.kind === "paragraph-layout" && sameAnchor(override, target.paragraphAnchor, content)) return false;
-    if (override.kind === "image-layout" && sameAnchor(override, target.nestedImageAnchor ?? target.imageAnchor, content)) return false;
+    if (override.kind === "image-layout" && isNestedImageOverride(override) === Boolean(target.nestedImageAnchor) && sameAnchor(override, target.nestedImageAnchor ?? target.imageAnchor, content)) return false;
     return true;
   });
   if (store.overrides.length === before) return false;

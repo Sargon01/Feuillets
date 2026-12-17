@@ -1753,6 +1753,7 @@ export const de = {
   "preview.layout.header.image": "Layout — Bild",
   "preview.layout.header.question": "Layout — Frage",
   "preview.layout.header.questions": "Layout — Fragen",
+  "preview.layout.containerBlock": "Übergeordneter Block",
   "preview.layout.header.block": "Layout — Block",
   "preview.layout.uncertainTarget": "Layout nicht verfügbar: Der Quelltext wurde geändert oder kann nicht sicher zugeordnet werden.",
   "editorMenu.footnote": "Fußnote",

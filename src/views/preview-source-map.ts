@@ -30,6 +30,7 @@ import { joinCompiledSegments } from "../services/compile-segments.js";
 import {
   documentLayoutBlocks,
   isOrdinaryLayoutParagraph,
+  isNestedImageLine,
   nestedImageLineRanges,
   pairPartnerBlockFor,
   questionsHeaderLineRange,
@@ -38,7 +39,7 @@ import {
   resolveQuestionItemTarget,
   resolveQuestionsBlockTarget,
 } from "../services/document-layout.js";
-import { createSourceAnchor, resolveSourceAnchor, type SourceAnchor } from "../services/source-anchor.js";
+import { createSourceAnchor, resolveParagraphSourceAnchor, resolveSourceAnchor, type SourceAnchor } from "../services/source-anchor.js";
 import type { DocumentLayoutTarget } from "../services/document-layout-actions.js";
 import type { LayoutDirectiveContext } from "../utils/editor-layout-directives.js";
 import { lineColToOffset } from "../utils/scrivenings-editor-adapter.js";
@@ -238,26 +239,30 @@ function countImgsInElement(el: Element): number {
   return count;
 }
 
-function markNestedImages(block: Element): void {
+function markNestedImages(block: Element, source: string | undefined): void {
   const isBlockquoteOrCallout = block.tagName?.toUpperCase() === "BLOCKQUOTE"
     || Boolean(block.classList?.contains("feuillets-semantic-role"))
     || Boolean(block.classList?.contains("callout"))
     || Boolean(block.getAttribute?.("data-callout"));
-  if (!isBlockquoteOrCallout) return;
-  let index = 0;
+  if (!isBlockquoteOrCallout || !source) return;
+  const candidates: Element[] = [];
   const visit = (node: Element): void => {
     for (const child of Array.from(node.children ?? [])) {
       const tag = child.tagName?.toUpperCase();
       if (tag === "BLOCKQUOTE" || tag === "TABLE" || tag === "OL" || tag === "UL" || tag === "LI") continue;
       if (child.classList?.contains("callout-title")) continue;
       if ((tag === "P" || tag === "FIGURE") && countImgsInElement(child) === 1 && (child.textContent || "").trim() === "") {
-        child.setAttribute(SOURCE_IMAGE_INDEX_ATTR, String(index++));
+        candidates.push(child);
         continue;
       }
       visit(child);
     }
   };
   visit(block);
+  if (!candidates.length) return;
+  const sourceImages = source.split("\n").slice(1).filter(isNestedImageLine);
+  if (sourceImages.length !== candidates.length) return;
+  candidates.forEach((element, index) => element.setAttribute(SOURCE_IMAGE_INDEX_ATTR, String(index)));
 }
 
 function stampBlockSourceAttributes(el: Element, path: string, pos: SourceBlockPosition): void {
@@ -270,7 +275,7 @@ function stampBlockSourceAttributes(el: Element, path: string, pos: SourceBlockP
   if (pos.text !== undefined) el.setAttribute(SOURCE_TEXT_ATTR, pos.text);
   if (pos.replacements?.length) el.setAttribute(SOURCE_REPLACEMENTS_ATTR, JSON.stringify(pos.replacements));
   markQuestionItems(el);
-  markNestedImages(el);
+  markNestedImages(el, pos.text);
 }
 
 /** Repérage fail-closed pour un feuillet rendu seul (sans marqueur textuel
@@ -506,7 +511,10 @@ export function resolvePreviewLayoutTarget(
   if (block.kind === "blockquote" && targetEl && typeof targetEl.closest === "function") {
     const nestedImgEl = targetEl.closest(`[${SOURCE_IMAGE_INDEX_ATTR}]`);
     if (nestedImgEl && nestedImgEl !== blockEl && typeof blockEl.contains === "function" && blockEl.contains(nestedImgEl)) {
-      const idx = Number.parseInt(nestedImgEl.getAttribute(SOURCE_IMAGE_INDEX_ATTR) || "", 10);
+      const strictBlock = resolveParagraphSourceAnchor(blockAnchor, currentContent);
+      if (!strictBlock || strictBlock.start !== startOffset || strictBlock.end !== endOffset) return null;
+      const imageIndex = nestedImgEl.getAttribute(SOURCE_IMAGE_INDEX_ATTR);
+      const idx = imageIndex && /^\d+$/u.test(imageIndex) ? Number(imageIndex) : -1;
       const imageRanges = nestedImageLineRanges(currentContent, block);
       if (!Number.isInteger(idx) || idx < 0 || idx >= imageRanges.length) return null;
       const range = imageRanges[idx];
@@ -515,7 +523,10 @@ export function resolvePreviewLayoutTarget(
       if (!nestedAnchor || !verifiedNested || verifiedNested.start !== range.start || verifiedNested.end !== range.end) return null;
       if (diskContent !== undefined && diskContent !== currentContent) {
         const diskNested = resolveNestedImageTarget(nestedAnchor, diskContent);
-        if (!diskNested || diskNested.start !== range.start || diskNested.end !== range.end) return null;
+        const diskBlock = resolveParagraphSourceAnchor(blockAnchor, diskContent);
+        if (!diskBlock || diskBlock.start !== startOffset || diskBlock.end !== endOffset) return null;
+        if (!diskNested || diskNested.start !== range.start || diskNested.end !== range.end
+          || diskNested.block.startOffset !== startOffset || diskNested.block.endOffset !== endOffset) return null;
       }
       return {
         path,
