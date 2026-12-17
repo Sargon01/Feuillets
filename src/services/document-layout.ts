@@ -3,6 +3,7 @@ import {
   IMAGE_WIDTH_PCT_MAX,
   IMAGE_WIDTH_PCT_MIN,
   resolveLayoutOverride,
+  type BlockFrameMode,
   type ImageLayoutProperties,
   type LayoutOverride,
   type ParagraphLayoutProperties,
@@ -379,6 +380,7 @@ function markerFor(override: LayoutOverride, blockCollective = false, nestedImag
     case "answer-space": return `${PREFIX}${blockCollective ? "BLOCK_" : ""}ANSWER_SPACE_${override.amount}_${override.unit.toUpperCase()}`;
     case "page-break-before": return `${PREFIX}PAGE_BREAK_BEFORE`;
     case "keep-with-next": return `${PREFIX}KEEP_WITH_NEXT`;
+    case "block-frame": return `${PREFIX}BLOCK_FRAME_${override.frame.toUpperCase()}`;
     case "image-layout": return [
       override.widthPct !== undefined ? `${PREFIX}IMAGE_WIDTH_${override.widthPct}PCT` : "",
       override.alignment !== undefined ? `${PREFIX}IMAGE_ALIGN_${override.alignment.toUpperCase()}` : "",
@@ -471,6 +473,7 @@ export function injectDocumentLayoutMarkers(
     if (!marker) continue;
     const target = blockAt(blocks, resolved.start, resolved.end);
     if (!target || ((override.kind === "page-break-before" || override.kind === "keep-with-next") && target.kind === "code" && target.startOffset < resolved.start)) continue;
+    if (override.kind === "block-frame" && (target.kind !== "blockquote" || !target.role)) continue;
     if (override.kind === "paragraph-layout" && !isOrdinaryLayoutParagraph(markdown, target)) continue;
     const order = override.kind === "page-break-before" ? 0 : override.kind === "keep-with-next" ? 1 : 2;
     insertions.push({ offset: target.startOffset, text: `${marker}\n\n`, order });
@@ -483,7 +486,7 @@ export function injectDocumentLayoutMarkers(
 }
 
 /** The complete, deliberately punctuation-free in-memory protocol. */
-const DOCUMENT_MARKER = /FEUILLETS_LAYOUT_(?:(?:BLOCK_)?ANSWER_LINES_\d+|(?:BLOCK_)?ANSWER_SPACE_\d+_(?:LH|MM)|PAGE_BREAK_BEFORE|KEEP_WITH_NEXT|PAIR_(?:START|PARTNER)_[A-Z0-9]+|IMAGE_WIDTH_\d+PCT|IMAGE_ALIGN_(?:LEFT|CENTER|RIGHT)|IMAGE_PLACEMENT_(?:STACKED|SIDE_LEFT|SIDE_RIGHT)|PARAGRAPH_ALIGNMENT_(?:LEFT|CENTER|RIGHT|JUSTIFY)|PARAGRAPH_(?:INDENT|BEFORE|AFTER)_\d+)/gu;
+const DOCUMENT_MARKER = /FEUILLETS_LAYOUT_(?:(?:BLOCK_)?ANSWER_LINES_\d+|(?:BLOCK_)?ANSWER_SPACE_\d+_(?:LH|MM)|PAGE_BREAK_BEFORE|KEEP_WITH_NEXT|PAIR_(?:START|PARTNER)_[A-Z0-9]+|BLOCK_FRAME_(?:NONE|BORDER|TINTED)|IMAGE_WIDTH_\d+PCT|IMAGE_ALIGN_(?:LEFT|CENTER|RIGHT)|IMAGE_PLACEMENT_(?:STACKED|SIDE_LEFT|SIDE_RIGHT)|PARAGRAPH_ALIGNMENT_(?:LEFT|CENTER|RIGHT|JUSTIFY)|PARAGRAPH_(?:INDENT|BEFORE|AFTER)_\d+)/gu;
 
 const PARAGRAPH_CLASSES = {
   alignment: "feuillets-paragraph-alignment-",
@@ -497,6 +500,36 @@ const IMAGE_CLASSES = {
   alignment: "feuillets-image-align-",
   placement: "feuillets-image-placement-",
 } as const;
+
+export function blockFrameModeOf(element: { getAttribute(name: string): string | null }): BlockFrameMode | undefined {
+  for (const name of (element.getAttribute("class") || "").split(/\s+/u)) {
+    if (name === "feuillets-block-frame-none") return "none";
+    if (name === "feuillets-block-frame-border") return "border";
+    if (name === "feuillets-block-frame-tinted") return "tinted";
+  }
+  return undefined;
+}
+
+export function semanticRoleClassOf(element: { getAttribute(name: string): string | null }): SemanticRole | null {
+  for (const name of (element.getAttribute("class") || "").split(/\s+/u)) {
+    if (name.startsWith("feuillets-role-")) {
+      const role = SEMANTIC_ROLE_ALIASES[name.slice("feuillets-role-".length)];
+      if (role) return role;
+    }
+  }
+  return null;
+}
+
+export function effectiveBlockFrameOf(
+  element: { getAttribute(name: string): string | null },
+  templateFrames?: Partial<Record<string, "border" | "tinted">>,
+): BlockFrameMode {
+  const local = blockFrameModeOf(element);
+  if (local) return local;
+  const role = semanticRoleClassOf(element);
+  const inherited = role ? templateFrames?.[role] : undefined;
+  return inherited === "border" || inherited === "tinted" ? inherited : "none";
+}
 
 export function imageLayoutPropertiesOf(element: { getAttribute(name: string): string | null }): ImageLayoutProperties {
   const result: ImageLayoutProperties = {};
@@ -627,6 +660,15 @@ function applyToken(
   const pairPartner = marker.match(/^FEUILLETS_LAYOUT_PAIR_PARTNER_([A-Z0-9]+)$/u);
   if (pairPartner) {
     nextRealLayoutBlock(root, block)?.setAttribute(PAIR_PARTNER_ATTR, pairPartner[1]);
+    return;
+  }
+  const blockFrame = marker.match(/^FEUILLETS_LAYOUT_BLOCK_FRAME_(NONE|BORDER|TINTED)$/u);
+  if (blockFrame) {
+    const target = nextRealLayoutBlock(root, block);
+    if (target && target.classList.contains("feuillets-semantic-role")) {
+      target.classList.remove("feuillets-block-frame-none", "feuillets-block-frame-border", "feuillets-block-frame-tinted");
+      target.classList.add(`feuillets-block-frame-${blockFrame[1].toLowerCase()}`);
+    }
     return;
   }
   if (marker.startsWith(`${PREFIX}BLOCK_ANSWER_`)) {

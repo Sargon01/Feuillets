@@ -1,5 +1,6 @@
 /** CSS reflowable propre à l'EPUB, dérivé du modèle V2. Ce module ne partage
  * aucune implémentation avec templateToCss(), utilisé par Preview/PDF. */
+import { semanticRoleFramesCss } from "../utils/export-templates.js";
 function cssDeclaration(property: string, value: string | number | boolean | undefined): string {
   return value === undefined ? "" : `${property}: ${value};`;
 }
@@ -39,6 +40,7 @@ export function templateV2ToEpubCss(template: ExportTemplateV2): string {
     "figure { margin: 1em auto; text-align: center; max-width: 100%; break-inside: avoid; page-break-inside: avoid; }",
     "figure img { max-width: 100%; }",
     "figcaption { font-size: 0.85em; font-style: italic; color: #666; margin-top: 0.4em; }",
+    semanticRoleFramesCss(template),
     ...titleRoles,
   ].join("\n");
 }

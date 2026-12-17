@@ -10,6 +10,8 @@ import {
   hasParagraphLayoutProperties,
   validImageLayoutProperties,
   validParagraphLayoutProperties,
+  type BlockFrameMode,
+  type BlockFrameOverride,
   type ImageLayoutOverride,
   type ImageLayoutProperties,
   type LayoutStore,
@@ -54,6 +56,7 @@ export interface DocumentLayoutValues {
   keepWithNext?: boolean;
   pairWithNext?: boolean;
   canPairWithNext?: boolean;
+  blockFrame?: BlockFrameMode;
   paragraph?: ParagraphLayoutProperties;
   image?: ImageLayoutProperties;
 }
@@ -112,6 +115,7 @@ export async function documentLayoutValuesForTarget(app: App, settings: Feuillet
       canPairWithNext = pairWithNext || !blockedByNeighbor;
     }
   }
+  const blockFrameOverride = overrides.find((entry): entry is BlockFrameOverride => entry.kind === "block-frame" && sameAnchor(entry, target.paginationAnchor, content));
   const paragraph = overrides.find((entry): entry is ParagraphLayoutOverride => entry.kind === "paragraph-layout" && sameAnchor(entry, target.paragraphAnchor, content));
   const activeImageAnchor = target.nestedImageAnchor ?? target.imageAnchor;
   const image = overrides.find((entry): entry is ImageLayoutOverride => entry.kind === "image-layout" && sameAnchor(entry, activeImageAnchor, content));
@@ -129,6 +133,7 @@ export async function documentLayoutValuesForTarget(app: App, settings: Feuillet
     keepWithNext,
     pairWithNext,
     canPairWithNext,
+    blockFrame: blockFrameOverride?.frame,
     paragraph: paragraph ? { alignment: paragraph.alignment, firstLineIndentPt: paragraph.firstLineIndentPt, spacingBeforePt: paragraph.spacingBeforePt, spacingAfterPt: paragraph.spacingAfterPt } : {},
     image: image ? { widthPct: image.widthPct, alignment: image.alignment, ...(target.nestedImageAnchor ? {} : { placement: image.placement }) } : {},
   };
@@ -308,6 +313,44 @@ export async function toggleDocumentLayoutPairWithNext(
   return true;
 }
 
+export function updateBlockFrameOverride(
+  store: LayoutStore,
+  file: string,
+  content: string,
+  anchor: SourceAnchor,
+  frame: BlockFrameMode | undefined,
+): LayoutStore | null {
+  if (frame !== undefined && frame !== "none" && frame !== "border" && frame !== "tinted") return null;
+  const range = resolveParagraphSourceAnchor(anchor, content);
+  const block = range && documentLayoutBlocks(content).find((entry) => entry.startOffset === range.start && entry.endOffset === range.end);
+  if (!block || block.kind !== "blockquote" || !block.role) return null;
+  const matches = store.overrides.filter((entry): entry is BlockFrameOverride => entry.kind === "block-frame" && entry.file === file && sameAnchor(entry, anchor, content));
+  const overrides = store.overrides.filter((entry) => !matches.some((candidate) => candidate === entry));
+  if (frame !== undefined) {
+    const refreshed = createSourceAnchor(content, block.startOffset, block.endOffset);
+    if (!refreshed) return null;
+    overrides.push({ id: matches[0]?.id ?? newLayoutOverrideId(), file, kind: "block-frame", anchor: refreshed, frame });
+  }
+  return { ...store, overrides };
+}
+
+export async function applyBlockFrameChange(
+  app: App,
+  settings: FeuilletsSettings,
+  manuscriptPath: string,
+  file: TFile,
+  content: string,
+  anchor: SourceAnchor,
+  frame: BlockFrameMode | undefined,
+): Promise<boolean> {
+  const relative = relativeDocumentLayoutPath(manuscriptPath, file);
+  if (!relative) return false;
+  const next = updateBlockFrameOverride(await loadLayoutStore(app, settings), relative, content, anchor, frame);
+  if (!next) return false;
+  await saveLayoutStore(app, settings, next);
+  return true;
+}
+
 /** Removes local layout overrides strictly scoped to the provided target anchors.
  * Resetting a nested image never removes parent-block directives; resetting a
  * block never silently erases nested image or individual question overrides. */
@@ -320,7 +363,7 @@ export async function resetBlockLayoutOverrides(app: App, settings: FeuilletsSet
     if (override.file !== relative) return true;
     if (sameIndividualQuestionAnswer(override, target.questionAnchor, content)) return false;
     if (sameQuestionsBlockAnswer(override, target.blockAnswerAnchor, content)) return false;
-    if ((override.kind === "page-break-before" || override.kind === "keep-with-next" || override.kind === "pair-with-next") && sameAnchor(override, target.paginationAnchor, content)) return false;
+    if ((override.kind === "page-break-before" || override.kind === "keep-with-next" || override.kind === "pair-with-next" || override.kind === "block-frame") && sameAnchor(override, target.paginationAnchor, content)) return false;
     if (override.kind === "paragraph-layout" && sameAnchor(override, target.paragraphAnchor, content)) return false;
     if (override.kind === "image-layout" && sameAnchor(override, target.nestedImageAnchor ?? target.imageAnchor, content)) return false;
     return true;

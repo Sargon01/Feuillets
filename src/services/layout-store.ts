@@ -17,6 +17,8 @@ export interface AnswerSpaceOverride { id: string; file: string; kind: "answer-s
 export interface PageBreakBeforeOverride { id: string; file: string; kind: "page-break-before"; anchor: SourceAnchor; }
 export interface KeepWithNextOverride { id: string; file: string; kind: "keep-with-next"; anchor: SourceAnchor; }
 export interface PairWithNextOverride { id: string; file: string; kind: "pair-with-next"; anchor: SourceAnchor; partnerAnchor: SourceAnchor; }
+export type BlockFrameMode = "none" | "border" | "tinted";
+export interface BlockFrameOverride { id: string; file: string; kind: "block-frame"; anchor: SourceAnchor; frame: BlockFrameMode; }
 export interface SlideLayoutOverride { id: string; file: string; kind: "slide-layout"; anchor: SourceAnchor; layout: "flow" | "columns" | "image-left" | "image-right"; }
 export type ImageLayoutAlignment = "left" | "center" | "right";
 export type ImageLayoutPlacement = "stacked" | "side-left" | "side-right";
@@ -39,6 +41,7 @@ export type LayoutOverride =
   | PageBreakBeforeOverride
   | KeepWithNextOverride
   | PairWithNextOverride
+  | BlockFrameOverride
   | SlideLayoutOverride
   | ImageLayoutOverride
   | ParagraphLayoutOverride;
@@ -50,6 +53,7 @@ export type NewLayoutInput =
   | Omit<PageBreakBeforeOverride, "id">
   | Omit<KeepWithNextOverride, "id">
   | Omit<PairWithNextOverride, "id">
+  | Omit<BlockFrameOverride, "id">
   | Omit<SlideLayoutOverride, "id">
   | Omit<ImageLayoutOverride, "id">
   | Omit<ParagraphLayoutOverride, "id">;
@@ -59,6 +63,7 @@ const UNITS = ["lh", "mm"] as const;
 const SLIDE_LAYOUTS = ["flow", "columns", "image-left", "image-right"] as const;
 const IMAGE_ALIGNMENTS = ["left", "center", "right"] as const;
 const IMAGE_PLACEMENTS = ["stacked", "side-left", "side-right"] as const;
+const BLOCK_FRAMES = ["none", "border", "tinted"] as const;
 export const IMAGE_WIDTH_PCT_MIN = 10;
 export const IMAGE_WIDTH_PCT_MAX = 100;
 
@@ -130,6 +135,7 @@ function validOverride(value: unknown): value is LayoutOverride {
     case "page-break-before": return validAnchor(o.anchor);
     case "keep-with-next": return validAnchor(o.anchor);
     case "pair-with-next": return validAnchor(o.anchor) && validAnchor(o.partnerAnchor);
+    case "block-frame": return validAnchor(o.anchor) && typeof o.frame === "string" && BLOCK_FRAMES.includes(o.frame as BlockFrameMode);
     case "slide-layout": return validAnchor(o.anchor) && typeof o.layout === "string" && SLIDE_LAYOUTS.includes(o.layout as SlideLayoutOverride["layout"]);
     case "image-layout": return validAnchor(o.anchor) && validImageLayoutProperties(o) && hasImageLayoutProperties(o);
     case "paragraph-layout": return validAnchor(o.anchor) && validParagraphLayoutProperties(o) && hasParagraphLayoutProperties(o);
@@ -295,7 +301,7 @@ export async function deleteLayoutOverride(app: App, settings: FeuilletsSettings
 }
 
 export function resolveLayoutOverride(override: LayoutOverride, content: string): ResolvedSourceRange | null {
-  return override.kind === "paragraph-layout" || override.kind === "image-layout" || override.kind === "pair-with-next"
+  return override.kind === "paragraph-layout" || override.kind === "image-layout" || override.kind === "pair-with-next" || override.kind === "block-frame"
     ? resolveParagraphSourceAnchor(override.anchor, content)
     : resolveSourceAnchor(override.anchor, content);
 }
@@ -311,7 +317,7 @@ export function refreshLayoutOverrideAnchors(override: LayoutOverride, content: 
     const partnerAnchor = createSourceAnchor(content, second.start, second.end);
     return anchor && partnerAnchor ? { ...override, anchor, partnerAnchor } : null;
   }
-  const strict = override.kind === "paragraph-layout" || override.kind === "image-layout";
+  const strict = override.kind === "paragraph-layout" || override.kind === "image-layout" || override.kind === "block-frame";
   const range = strict ? resolveLayoutOverride(override, content) : null;
   const anchor = strict ? (range ? createSourceAnchor(content, range.start, range.end) : null) : refreshed(override.anchor, content);
   return anchor ? { ...override, anchor } : null;

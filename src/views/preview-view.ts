@@ -51,6 +51,7 @@ import { buildLayoutDirectiveMenu, promptCustomImageWidthPct } from "../ui/layou
 import { LayoutDirectiveModal } from "../ui/layout-directive-modal.js";
 import {
   applyBlockAnswerChanges,
+  applyBlockFrameChange,
   applyDocumentLayoutChanges,
   applyImageLayoutChange,
   applyParagraphLayoutChange,
@@ -2544,6 +2545,8 @@ export class PreviewView extends ItemView {
         current.target.pairPartnerAnchor
           ? toggleDocumentLayoutPairWithNext(this.app, this.plugin.settings, root.path, file, currentContent, current.context.block.anchor, current.target.pairPartnerAnchor)
           : Promise.resolve(false)),
+      blockFrame: (frame) => applyMutation(({ resolved: current, content: currentContent }) =>
+        applyBlockFrameChange(this.app, this.plugin.settings, root.path, file, currentContent, current.context.block.anchor, frame)),
       property: (patch) => applyMutation(({ resolved: current, content: currentContent }) =>
         applyParagraphLayoutChange(this.app, this.plugin.settings, root.path, file, currentContent, current.context.block.anchor, patch)),
       image: (patch) => applyMutation(({ resolved: current, content: currentContent }) => {
@@ -2612,6 +2615,7 @@ export class PreviewView extends ItemView {
       nestedImage: resolved.isNestedImage,
       questionsBlock: resolved.isQuestionsBlock && Boolean(resolved.target.blockAnswerAnchor),
       pairWithNext: Boolean(resolved.target.pairPartnerAnchor),
+      semanticRole: !resolved.isNestedImage && Boolean(resolved.context.block.role),
       wrapped: false,
       headerTitle: this.previewLayoutHeaderTitle(resolved),
       initialState: state,

@@ -271,6 +271,7 @@ test("Lot 3: Preview context menu filters commands per block type, uses exact im
     t("preview.layout.header.block"),
     t("modal.layoutDirective.pageBreakBefore"),
     t("editorMenu.layout.keepWithNext"),
+    t("editorMenu.layout.blockFrame"),
   ]);
 
   // 4. QUESTION #2 inside [!questions] — clicking on child .feuillets-answer-line

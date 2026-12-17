@@ -17,7 +17,8 @@ import type { ContentVariant } from "./content-variants.js";
 import type { BibliographyLayout } from "../api/citation-contract.js";
 import { CSL_BIBLIOGRAPHY_ANCHOR_ATTR } from "./csl-bibliography-anchor.js";
 import { readCslBibliographyLayout, cslBibliographyTabPositionPt } from "./csl-bibliography-layout.js";
-import { imageLayoutPropertiesOf, paragraphLayoutPropertiesOf } from "./document-layout.js";
+import { effectiveBlockFrameOf, imageLayoutPropertiesOf, paragraphLayoutPropertiesOf, semanticRoleClassOf } from "./document-layout.js";
+import { isSemanticFrameMonochrome, semanticFrameColors } from "../utils/semantic-roles.js";
 import { hasParagraphLayoutProperties, type ParagraphLayoutProperties } from "./layout-store.js";
 
 /** Premier nom de la liste `fontFamily` CSS du modèle (ex. "'Times New
@@ -96,6 +97,9 @@ type OdtOptions = {
   inParagraph?: boolean;
   cellStyle?: string;
   tables?: Map<Element, string>;
+  frameStyles?: Map<string, { borderHex: string; fillHex?: string }>;
+  semanticRoleFrames?: Partial<Record<string, "border" | "tinted">>;
+  monochromeFrames?: boolean;
 };
 
 type OdtImage = { path: string; bytes: Uint8Array; mime: string; widthCm: number; heightCm: number };
@@ -254,6 +258,25 @@ export function domToOdtContent(node: Node, opts: OdtOptions = {}): string {
     return Array.from(element.children)
       .map((child, i) => domToOdtContent(child, { ...opts, frontStyle: i === 0 ? "FrontPageFirst" : "FrontPage" }))
       .join("\n");
+  }
+  if (tag === "div" && element.classList?.contains("feuillets-semantic-role")) {
+    const frame = effectiveBlockFrameOf(element, opts.semanticRoleFrames);
+    if (frame !== "none") {
+      const role = semanticRoleClassOf(element);
+      const colors = semanticFrameColors(role, Boolean(opts.monochromeFrames));
+      const spec = { borderHex: colors.borderHex, ...(frame === "tinted" ? { fillHex: colors.fillHex } : {}) };
+      let cellStyleName = "FeuilletsTableCell";
+      if (opts.frameStyles) {
+        const existing = [...opts.frameStyles].find(([, v]) => v.borderHex === spec.borderHex && v.fillHex === spec.fillHex);
+        cellStyleName = existing?.[0] ?? `FeuilletsFrameCell${opts.frameStyles.size + 1}`;
+        if (!existing) opts.frameStyles.set(cellStyleName, spec);
+      }
+      const tableName = `FeuilletsFrame${(opts.tables?.size ?? 0) + 1}`;
+      opts.tables?.set(element, tableName);
+      const innerXml = Array.from(element.childNodes).map((child) => domToOdtContent(child, { ...opts, pendingBreak: false, pendingKeepWithNext: false })).join("");
+      const tableStyle = manualBreak ? "FeuilletsTableBreak" : "FeuilletsTable";
+      return `<table:table table:name="${tableName}" table:style-name="${tableStyle}"><table:table-column table:style-name="FeuilletsTableColumn"/><table:table-row><table:table-cell table:style-name="${cellStyleName}" office:value-type="string">${innerXml || '<text:p/>'}</table:table-cell></table:table-row></table:table>`;
+    }
   }
 
   const inParagraph = opts.inParagraph || ["p", "blockquote", "li", "h1", "h2", "h3", "h4", "h5", "h6"].includes(tag);
@@ -457,7 +480,10 @@ export async function exportOdt(app: App, settings: FeuilletsSettings, { markdow
   const bibliographyStyles = new Map<string, BibliographyLayout>();
   const paragraphStyles = new Map<string, OdtParagraphLayoutStyle>();
   const answerStyles = new Map<string, { ruled: boolean; heightPt: number }>();
-  const sceneDividerOpts: OdtOptions = { sceneDivider: template.sceneDivider, bibliographyStyles, paragraphStyles, answerStyles,
+  const frameStyles = new Map<string, { borderHex: string; fillHex?: string }>();
+  const sceneDividerOpts: OdtOptions = { sceneDivider: template.sceneDivider, bibliographyStyles, paragraphStyles, answerStyles, frameStyles,
+    semanticRoleFrames: template.semanticRoleFrames,
+    monochromeFrames: isSemanticFrameMonochrome(template),
     bodyFontSizePt: body.fontSizePt, bodyLineHeight: body.lineHeight,
     footnotes: new Map(footnotes.map((note) => [note.id, note])), emittedFootnotes: new Map(),
     images: odtImages, imageSources, unavailableImages: new Map(), tables: new Map() };
@@ -537,6 +563,7 @@ export async function exportOdt(app: App, settings: FeuilletsSettings, { markdow
     <style:style style:name="FeuilletsTableBreak" style:family="table"><style:table-properties style:width="${contentWidthCm}cm" table:align="left" fo:break-before="page"/></style:style>
     <style:style style:name="FeuilletsTableColumn" style:family="table-column"><style:table-column-properties style:rel-column-width="1*"/></style:style>
     <style:style style:name="FeuilletsTableCell" style:family="table-cell"><style:table-cell-properties fo:padding="0.08cm" fo:border="0.5pt solid #b0b0b0"/></style:style>
+    ${[...frameStyles].map(([name, spec]) => `<style:style style:name="${escapeXml(name)}" style:family="table-cell"><style:table-cell-properties fo:padding="0.25cm" fo:border="0.75pt solid ${escapeXml(spec.borderHex)}"${spec.fillHex ? ` fo:background-color="${escapeXml(spec.fillHex)}"` : ""}/></style:style>`).join("\n")}
     ${["Cell", "Header"].flatMap((kind) => ["Left", "Center", "Right"].map((align) => `<style:style style:name="FeuilletsTable${kind}${align}" style:family="paragraph"><style:paragraph-properties fo:text-align="${align.toLowerCase()}" fo:text-indent="0cm" fo:margin-top="0cm" fo:margin-bottom="0cm"/>${kind === "Header" ? '<style:text-properties fo:font-weight="bold"/>' : ""}</style:style>`)).join("\n")}
     <style:style style:name="FeuilletsImage" style:family="paragraph"><style:paragraph-properties fo:text-align="center" fo:text-indent="0cm" fo:keep-with-next="always"/></style:style>
     <style:style style:name="FeuilletsImageLeft" style:family="paragraph"><style:paragraph-properties fo:text-align="left" fo:text-indent="0cm" fo:keep-with-next="always"/></style:style>

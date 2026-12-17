@@ -413,6 +413,43 @@ function splittableQuestionsCallout(node: Element): SplittableQuestionsCallout |
   };
 }
 
+type SplittableSemanticCallout = {
+  title: Element | null;
+  content: Element;
+  children: Element[];
+};
+
+/** Generalized split fallback strictly for semantic role callouts whose total
+ * height exceeds an entire empty page (framed or unframed). Never runs when
+ * the block fits on a page. */
+function splittableSemanticCallout(node: Element): SplittableSemanticCallout | null {
+  if (!node.classList.contains("feuillets-semantic-role")) return null;
+  const directChildren = Array.from(node.children);
+  const content = directChildren.find((child) => child.classList.contains("callout-content")) ?? null;
+  if (!content || content.children.length <= 1) return null;
+  const title = directChildren.find((child) => child.classList.contains("callout-title")) ?? null;
+  return { title, content, children: Array.from(content.children) };
+}
+
+function cloneSemanticCalloutShell(
+  callout: Element,
+  info: SplittableSemanticCallout,
+  isContinuation: boolean,
+): { shell: Element; content: Element } {
+  const shell = callout.cloneNode(false) as Element;
+  if (isContinuation) {
+    shell.classList.remove("feuillets-page-break-before", "feuillets-frame-split-top");
+    shell.classList.add("feuillets-frame-split-cont");
+    shell.removeAttribute("id");
+    shell.removeAttribute("data-source-path");
+  } else if (info.title) {
+    shell.appendChild(info.title.cloneNode(true));
+  }
+  const content = info.content.cloneNode(false) as Element;
+  shell.appendChild(content);
+  return { shell, content };
+}
+
 function cloneQuestionsCalloutShell(
   callout: Element,
   info: SplittableQuestionsCallout,
@@ -422,7 +459,8 @@ function cloneQuestionsCalloutShell(
 ): { shell: Element; list: Element; content: Element } {
   const shell = callout.cloneNode(false) as Element;
   if (isContinuation) {
-    shell.classList.remove("feuillets-page-break-before");
+    shell.classList.remove("feuillets-page-break-before", "feuillets-frame-split-top");
+    shell.classList.add("feuillets-frame-split-cont");
     shell.removeAttribute("id");
     shell.removeAttribute("data-source-path");
   } else if (info.title) {
@@ -952,6 +990,7 @@ function* paginateDomSteps(nodes: Element[], geometry: PaginationGeometry): Gene
                   pending.unshift(...trailing);
                 }
               }
+              if (cursor < items.length) shell.classList.add("feuillets-frame-split-top");
               retain(shell);
               isContinuation = true;
               if (cursor < items.length) nextPage();
@@ -965,6 +1004,55 @@ function* paginateDomSteps(nodes: Element[], geometry: PaginationGeometry): Gene
               yield;
             }
             if (!scaled) shell.setAttribute("data-pagination-oversized", "true");
+            if (cursor + 1 < items.length) shell.classList.add("feuillets-frame-split-top");
+            place(shell);
+            cursor += 1;
+            isContinuation = true;
+            if (cursor < items.length || !scaled) nextPage();
+          }
+          if (front) nextPage();
+          continue;
+        }
+        // Fallback strictly for oversized semantic role callouts (framed or
+        // unframed) that still exceed a complete empty page: split between
+        // child blocks of `.callout-content` with visual frame continuity.
+        const semanticInfo = splittableSemanticCallout(source);
+        if (semanticInfo) {
+          const items = semanticInfo.children;
+          let cursor = 0;
+          let isContinuation = false;
+          while (cursor < items.length) {
+            const { shell, content } = cloneSemanticCalloutShell(source, semanticInfo, isContinuation);
+            page.content.appendChild(shell);
+            let taken = 0;
+            while (cursor + taken < items.length) {
+              const child = items[cursor + taken];
+              content.appendChild(child);
+              const childFits = !overflowsWithReservedBottomArea(page.content, geometry, root);
+              yield;
+              if (!childFits) {
+                content.removeChild(child);
+                break;
+              }
+              taken++;
+            }
+            if (taken > 0) {
+              cursor += taken;
+              if (cursor < items.length) shell.classList.add("feuillets-frame-split-top");
+              retain(shell);
+              isContinuation = true;
+              if (cursor < items.length) nextPage();
+              continue;
+            }
+            page.content.removeChild(shell);
+            content.appendChild(items[cursor]);
+            let scaled = false;
+            if (shell.querySelector("img")) {
+              scaled = tryFitOversizedImages(shell);
+              yield;
+            }
+            if (!scaled) shell.setAttribute("data-pagination-oversized", "true");
+            if (cursor + 1 < items.length) shell.classList.add("feuillets-frame-split-top");
             place(shell);
             cursor += 1;
             isContinuation = true;

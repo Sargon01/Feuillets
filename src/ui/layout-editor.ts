@@ -10,7 +10,7 @@ import type { App } from "obsidian";
 import { getLocale, t } from "../i18n/index.js";
 import { TitlePageMiniature } from "./title-page-miniature.js";
 import { isPedagogicalA4Template } from "../utils/export-templates.js";
-import { SEMANTIC_PALETTE } from "../utils/semantic-roles.js";
+import { SEMANTIC_PALETTE, SEMANTIC_ROLES } from "../utils/semantic-roles.js";
 import {
   PRESENTATION_THEME_IDS,
   isPresentationThemeId,
@@ -846,6 +846,54 @@ export class LayoutEditor {
         if (v === "legacy" || v === "show" || v === "hide") this.template.semanticRoleMarkers = v;
         await this.saveTemplate();
       }));
+    this.renderSemanticRoleFramesSection(insp);
+  }
+
+  private renderSemanticRoleFramesSection(insp: HTMLElement): void {
+    let expanded = false;
+    const activeCount = () => Object.values(this.template.semanticRoleFrames ?? {}).filter((v) => v === "border" || v === "tinted").length;
+    const statusText = () => {
+      const count = activeCount();
+      return count > 0 ? t("modal.layout.semanticRoleFramesCount", { count: String(count) }) : t("editorMenu.layout.none");
+    };
+    const setting = new Setting(insp)
+      .setName(t("modal.layout.semanticRoleFrames"))
+      .setDesc(statusText())
+      .setClass("feuillets-setting-compact");
+    const body = insp.createDiv({ cls: "feuillets-layout-section" });
+    const renderBody = () => {
+      body.empty();
+      if (!expanded) return;
+      for (const role of SEMANTIC_ROLES) {
+        const current = this.template.semanticRoleFrames?.[role] ?? "none";
+        new Setting(body)
+          .setName(t(`contentVariants.roles.${role}`))
+          .setClass("feuillets-setting-compact")
+          .addDropdown((d) => d
+            .addOption("none", t("editorMenu.layout.blockFrameNone"))
+            .addOption("border", t("editorMenu.layout.blockFrameBorder"))
+            .addOption("tinted", t("editorMenu.layout.blockFrameTinted"))
+            .setValue(current)
+            .onChange(async (v) => {
+              const frames: Partial<Record<string, "border" | "tinted">> = { ...(this.template.semanticRoleFrames ?? {}) };
+              if (v === "border" || v === "tinted") frames[role] = v;
+              else delete frames[role];
+              this.template.semanticRoleFrames = Object.keys(frames).length ? frames : undefined;
+              setting.setDesc(statusText());
+              await this.saveTemplate();
+            }));
+      }
+    };
+    setting.addExtraButton((btn) => {
+      const iconBtn = btn as { setIcon?: (icon: string) => unknown; setTooltip?: (tip: string) => unknown; onClick: (cb: () => void) => unknown };
+      iconBtn.setIcon?.("chevron-right");
+      iconBtn.setTooltip?.(t("modal.layout.semanticRoleFrames"));
+      iconBtn.onClick(() => {
+        expanded = !expanded;
+        iconBtn.setIcon?.(expanded ? "chevron-down" : "chevron-right");
+        renderBody();
+      });
+    });
   }
 
   private renderPageMarginsInspector(insp: HTMLElement): void {

@@ -53,6 +53,16 @@ function normalizedSemanticRoleMarkers(value: string | undefined): "legacy" | "s
   return value === "show" || value === "hide" ? value : "legacy";
 }
 
+function normalizedSemanticRoleFrames(value: unknown): ExportTemplateV2["semanticRoleFrames"] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const out: Partial<Record<string, "border" | "tinted">> = {};
+  for (const [key, mode] of Object.entries(value as Record<string, unknown>)) {
+    const k = key.trim().toLowerCase();
+    if (/^[a-z][a-z0-9-]*$/u.test(k) && (mode === "border" || mode === "tinted")) out[k] = mode;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 const HEADING_LEVELS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
 
 export function normalizeDropCap(value: Partial<TemplateDropCap> = {}): TemplateDropCap {
@@ -151,6 +161,7 @@ export function normalizeV2Template(tpl: ExportTemplateV2): ExportTemplateV2 {
     firstPage: { hideHeader: tpl.firstPage?.hideHeader !== false, pageNumberPosition: tpl.firstPage?.pageNumberPosition ?? "right" },
     titlePage: cloneTitlePage(tpl.titlePage),
     semanticRoleMarkers: normalizedSemanticRoleMarkers(tpl.semanticRoleMarkers),
+    ...(normalizedSemanticRoleFrames(tpl.semanticRoleFrames) ? { semanticRoleFrames: normalizedSemanticRoleFrames(tpl.semanticRoleFrames) } : {}),
   };
 }
 
@@ -247,5 +258,6 @@ export function normalizeLegacyTemplate(
     firstPage: { hideHeader: tpl.firstPage?.hideHeader ?? legacySettings.pdfHideFirstPageHeader !== false, pageNumberPosition: tpl.firstPage?.pageNumberPosition ?? legacySettings.pdfPageNumberPosition ?? "right" },
     titlePage: cloneTitlePage(tpl.titlePage),
     semanticRoleMarkers: normalizedSemanticRoleMarkers(tpl.semanticRoleMarkers),
+    ...(normalizedSemanticRoleFrames(tpl.semanticRoleFrames) ? { semanticRoleFrames: normalizedSemanticRoleFrames(tpl.semanticRoleFrames) } : {}),
   });
 }

@@ -537,6 +537,8 @@ declare type ExportTemplate = {
    *  DOCX. Absent = "legacy" (rendu historique inchangé) — voir
    *  templateToCss (utils/export-templates.ts). */
   semanticRoleMarkers?: "legacy" | "show" | "hide";
+  /** Encadrement par défaut par rôle sémantique (gabarit). Absent = aucun encadrement. */
+  semanticRoleFrames?: Partial<Record<string, "border" | "tinted">>;
 
   [key: string]: unknown;
 };
@@ -605,6 +607,8 @@ declare type ExportTemplateV2 = {
   /** Voir ExportTemplate.semanticRoleMarkers — même contrat, toujours
    *  normalisé ("legacy" par défaut) contrairement au champ legacy optionnel. */
   semanticRoleMarkers: "legacy" | "show" | "hide";
+  /** Encadrement optionnel par défaut par rôle sémantique (absent = rendu historique sans encadrement). */
+  semanticRoleFrames?: Partial<Record<string, "border" | "tinted">>;
 };
 
 /** Variante partielle d'un modèle V2, destinée aux entrées qui ne
@@ -622,6 +626,7 @@ declare type ExportTemplateV2Draft = {
   firstPage?: Partial<ExportTemplateV2["firstPage"]>;
   titlePage?: Partial<ExportTemplateV2["titlePage"]>;
   semanticRoleMarkers?: ExportTemplateV2["semanticRoleMarkers"];
+  semanticRoleFrames?: ExportTemplateV2["semanticRoleFrames"];
 };
 
 /** État persistant des fils narratifs. Les clés sont les valeurs de `thread`

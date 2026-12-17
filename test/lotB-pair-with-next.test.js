@@ -653,7 +653,7 @@ test("Lot B — Preview/Editor menus, scoped reset, real DOCX OOXML table, ODT f
   assert.match(xml, /<w:vAlign w:val="top"\/>/u, "DOCX cells top-aligned");
   const tcWidths = [...xml.matchAll(/<w:tcW\b([^>]+)\/>/gu)].map((m) => m[1]);
   assert.equal(tcWidths.length, 2, `expected 2 table cells, got ${tcWidths.length}`);
-  assert.ok(tcWidths.every((attrs) => /w:type="pct"/u.test(attrs) && /w:w="(?:50%|2500)"/u.test(attrs)), `expected two 50% cells, got ${JSON.stringify(tcWidths)}`);
+  assert.ok(tcWidths.every((attrs) => /w:type="dxa"/u.test(attrs) && /w:w="4500"/u.test(attrs)), `expected two equal 4500 dxa cells, got ${JSON.stringify(tcWidths)}`);
   assert.match(xml, /Document 1/u);
   assert.match(xml, /Document 2/u);
   assert.match(xml, /Légende doc 1/u);

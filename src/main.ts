@@ -241,6 +241,7 @@ import { createSourceAnchor } from "./services/source-anchor.js";
 import { addCitationOccurrence, remapCitationRegistryAfterRename } from "./services/citation-registry.js";
 import {
   applyBlockAnswerChanges,
+  applyBlockFrameChange,
   applyDocumentLayoutChanges,
   applyImageLayoutChange,
   applyParagraphLayoutChange,
@@ -2727,6 +2728,7 @@ class FeuilletsPlugin extends Plugin {
           pairWithNext: () => apply(() => context.pairPartnerAnchor
             ? toggleDocumentLayoutPairWithNext(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor, context.pairPartnerAnchor)
             : Promise.resolve(false)),
+          blockFrame: (frame) => apply(() => applyBlockFrameChange(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor, frame)),
           property: (patch) => apply(() => applyParagraphLayoutChange(this.app, this.settings, root.path, file, editor.getValue(), context.block.anchor, patch)),
           image: (patch) => apply(() => imageTargetAnchor ? applyImageLayoutChange(this.app, this.settings, root.path, file, editor.getValue(), imageTargetAnchor, patch) : Promise.resolve(false)),
           customImageWidth: (currentWidth) => {
@@ -2760,7 +2762,7 @@ class FeuilletsPlugin extends Plugin {
                 blockAnswerAnchor: target.blockAnswerAnchor,
               },
           )),
-        }, { paragraph, image, nestedImage, questionsBlock, pairWithNext: Boolean(!nestedImage && context.pairPartnerAnchor) });
+        }, { paragraph, image, nestedImage, questionsBlock, pairWithNext: Boolean(!nestedImage && context.pairPartnerAnchor), semanticRole: !nestedImage && Boolean(context.block.role) });
         const ready = documentLayoutValuesForTarget(this.app, this.settings, root.path, file, text, target).then(update).catch((error: unknown) => {
           new Notice(error instanceof Error ? error.message : String(error));
         });

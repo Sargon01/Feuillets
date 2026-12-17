@@ -1,6 +1,6 @@
 import { Notice, Platform, type App, type Menu, type MenuItem } from "obsidian";
 import { t } from "../i18n/index.js";
-import { IMAGE_WIDTH_PCT_MAX, IMAGE_WIDTH_PCT_MIN, type ImageLayoutPlacement, type ImageLayoutProperties, type ParagraphLayoutProperties } from "../services/layout-store.js";
+import { IMAGE_WIDTH_PCT_MAX, IMAGE_WIDTH_PCT_MIN, type BlockFrameMode, type ImageLayoutPlacement, type ImageLayoutProperties, type ParagraphLayoutProperties } from "../services/layout-store.js";
 import type { BlockAnswerValue } from "../services/document-layout-actions.js";
 import { promptText } from "./basic-modals.js";
 
@@ -12,6 +12,7 @@ export interface LayoutMenuState {
   keepWithNext?: boolean;
   pairWithNext?: boolean;
   canPairWithNext?: boolean;
+  blockFrame?: BlockFrameMode;
   paragraph?: ParagraphLayoutProperties;
   image?: ImageLayoutProperties;
   question?: { mode: "default" | "lines" | "space"; lines?: number; amount?: number; unit?: "lh" | "mm" } | null;
@@ -22,6 +23,7 @@ export interface LayoutDirectiveMenuActions {
   pageBreak: () => Promise<void>;
   keepWithNext?: () => Promise<void>;
   pairWithNext?: () => Promise<void>;
+  blockFrame?: (frame: BlockFrameMode | undefined) => Promise<void>;
   answer: () => void;
   blockAnswers?: (value: BlockAnswerValue) => Promise<void>;
   blockAnswersCustom?: (mode: "lines" | "space") => void;
@@ -38,6 +40,7 @@ export interface LayoutDirectiveMenuOptions {
   nestedImage?: boolean;
   questionsBlock?: boolean;
   pairWithNext?: boolean;
+  semanticRole?: boolean;
   wrapped?: boolean;
   headerTitle?: string;
   initialState?: LayoutMenuState;
@@ -72,7 +75,7 @@ export function hasActiveQuestionOverride(state: LayoutMenuState): boolean {
 }
 
 export function hasActiveBlockOverride(state: LayoutMenuState): boolean {
-  if (state.pagination || state.keepWithNext || state.pairWithNext) return true;
+  if (state.pagination || state.keepWithNext || state.pairWithNext || state.blockFrame !== undefined) return true;
   if (state.blockAnswers && state.blockAnswers.mode !== "default") return true;
   if (state.paragraph && (
     state.paragraph.alignment !== undefined
@@ -355,6 +358,22 @@ export function buildLayoutDirectiveMenu(
         checked: (state) => Boolean(state.pairWithNext),
         disabled: (state) => !(state.canPairWithNext || state.pairWithNext),
         run: actions.pairWithNext,
+      });
+    }
+    if (options.semanticRole && actions.blockFrame) {
+      const frames: ReadonlyArray<{ value: BlockFrameMode | undefined; key: string }> = [
+        { value: undefined, key: "editorMenu.layout.blockFrameInherit" },
+        { value: "none", key: "editorMenu.layout.blockFrameNone" },
+        { value: "border", key: "editorMenu.layout.blockFrameBorder" },
+        { value: "tinted", key: "editorMenu.layout.blockFrameTinted" },
+      ];
+      entries.push({
+        title: t("editorMenu.layout.blockFrame"),
+        children: frames.map(({ value, key }): LayoutMenuAction => ({
+          title: t(key),
+          checked: (state) => state.blockFrame === value,
+          run: () => actions.blockFrame?.(value),
+        })),
       });
     }
 

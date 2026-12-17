@@ -28,6 +28,7 @@ import {
   AlignmentType,
   FootnoteReferenceRun,
   BorderStyle,
+  ShadingType,
   TabStopType,
   LineRuleType,
   Tab,
@@ -52,7 +53,13 @@ import {
 import { readCslBibliographyLayout, cslBibliographyTabPositionPt } from "./csl-bibliography-layout.js";
 import { normalizeFootnoteFragment } from "./footnote-dom.js";
 import { CSL_BIBLIOGRAPHY_ANCHOR_ATTR } from "./csl-bibliography-anchor.js";
-import { imageLayoutPropertiesOf, paragraphLayoutPropertiesOf } from "./document-layout.js";
+import {
+  effectiveBlockFrameOf,
+  imageLayoutPropertiesOf,
+  paragraphLayoutPropertiesOf,
+  semanticRoleClassOf,
+} from "./document-layout.js";
+import { isSemanticFrameMonochrome, semanticFrameColors } from "../utils/semantic-roles.js";
 import { docxMathOf } from "./docx-math.js";
 import {
   DOCX_CAPTION_FONT_PT, DOCX_CAPTION_SPACING, fitDocxImage, isLongDocxCaption,
@@ -707,13 +714,56 @@ function figureParagraphs(
   return paragraphs;
 }
 
+function semanticFrameCellStyle(el: ExportDomElement, tpl: ExportTemplate): {
+  borders: { top: { style: typeof BorderStyle.SINGLE; size: number; color: string }; bottom: { style: typeof BorderStyle.SINGLE; size: number; color: string }; left: { style: typeof BorderStyle.SINGLE; size: number; color: string }; right: { style: typeof BorderStyle.SINGLE; size: number; color: string } };
+  shading?: { type: typeof ShadingType.CLEAR; fill: string; color: string };
+} | null {
+  if (!el.classList.contains("feuillets-semantic-role")) return null;
+  const mode = effectiveBlockFrameOf(el, tpl.semanticRoleFrames);
+  if (mode === "none") return null;
+  const role = semanticRoleClassOf(el);
+  const colors = semanticFrameColors(role, isSemanticFrameMonochrome(tpl));
+  const border = { style: BorderStyle.SINGLE, size: 6, color: colors.borderHex.replace(/^#/u, "") };
+  return {
+    borders: { top: border, bottom: border, left: border, right: border },
+    ...(mode === "tinted" ? { shading: { type: ShadingType.CLEAR, fill: colors.fillHex.replace(/^#/u, ""), color: "auto" } } : {}),
+  };
+}
+
+function estimateColumnHeightTwips(el: ExportDomElement, images: ExportImages, colWidthTwips: number, tpl: ExportTemplate): number {
+  const lineTwips = Math.round((tpl.fontSizePt ?? 12) * (tpl.lineHeight ?? 1.45) * 20);
+  let total = 0;
+  const walk = (node: ExportDomElement): void => {
+    const tag = node.tagName;
+    if (tag === "IMG") {
+      const info = images.get(node);
+      if (info && info.width && info.height) {
+        const w = Math.min(colWidthTwips, info.width * 15);
+        total += Math.round(w * (info.height / Math.max(1, info.width))) + 240;
+      } else {
+        total += 2200;
+      }
+      return;
+    }
+    if (node.classList.contains("feuillets-answer-line")) { total += lineTwips + 180; return; }
+    if (node.classList.contains("feuillets-answer-space")) { total += lineTwips * 2; return; }
+    if (tag === "P" || tag === "LI" || node.classList.contains("callout-title-inner")) {
+      const chars = (node.textContent || "").trim().length;
+      if (chars > 0) total += Math.max(1, Math.ceil(chars / 42)) * lineTwips + 120;
+    }
+    for (const child of Array.from(node.children ?? [])) walk(child);
+  };
+  walk(el);
+  return total;
+}
+
 export function blockToParagraphs(
   el: ExportDomElement,
   footnoteIdByHref: Map<string, number>,
   tpl: ExportTemplate,
   headings: { h1?: HeadingStyle; h2?: HeadingStyle; h3?: HeadingStyle } = {},
   images: ExportImages = new Map(),
-  frontOverride: { style?: TitlePageStyle | null; isTitleLine?: boolean; manualPageBreak?: boolean; keepNext?: boolean; imageWidthPctOverride?: number } | null = null,
+  frontOverride: { style?: TitlePageStyle | null; isTitleLine?: boolean; manualPageBreak?: boolean; keepNext?: boolean; imageWidthPctOverride?: number; skipBlockFrame?: boolean } | null = null,
   listDepth = 0,
   dropCap?: DocxDropCap,
   imageLayout?: DocxImageLayout,
@@ -752,19 +802,22 @@ export function blockToParagraphs(
       const figBlocks = blockToParagraphs(figureEl, footnoteIdByHref, tpl, headings, images, { imageWidthPctOverride: 100 }, listDepth, undefined, figureLayout);
       const textBlocks = blockToParagraphs(contentEl, footnoteIdByHref, tpl, headings, images, null, listDepth, undefined, contentLayout);
       const cellMargins = { top: 0, bottom: 0, left: 100, right: 100 };
+      const figWidthTwips = Math.round(baseWidth * (imgPct / 100));
+      const textWidthTwips = Math.max(1200, baseWidth - figWidthTwips);
       const figCell = new TableCell({
-        width: { size: imgPct, type: WidthType.PERCENTAGE },
+        width: { size: figWidthTwips, type: WidthType.DXA },
         margins: cellMargins,
         children: figBlocks.length ? figBlocks : [new Paragraph({})],
       });
       const textCell = new TableCell({
-        width: { size: textPct, type: WidthType.PERCENTAGE },
+        width: { size: textWidthTwips, type: WidthType.DXA },
         margins: cellMargins,
         children: textBlocks.length ? textBlocks : [new Paragraph({})],
       });
       const table = new Table({
         borders: TableBorders.NONE,
-        width: { size: 100, type: WidthType.PERCENTAGE },
+        width: { size: baseWidth, type: WidthType.DXA },
+        columnWidths: isRight ? [textWidthTwips, figWidthTwips] : [figWidthTwips, textWidthTwips],
         rows: [new TableRow({ cantSplit: true, children: isRight ? [textCell, figCell] : [figCell, textCell] })],
       });
       return manualPageBreak ? [new Paragraph({ pageBreakBefore: true }), table] : [table];
@@ -779,22 +832,56 @@ export function blockToParagraphs(
         widthTwips: Math.max(1200, Math.floor(baseWidth * 0.5) - 240),
         heightTwips: baseHeight,
       };
-      const leftBlocks = blockToParagraphs(pairChildren[0], footnoteIdByHref, tpl, headings, images, null, listDepth, undefined, colLayout);
-      const rightBlocks = blockToParagraphs(pairChildren[1], footnoteIdByHref, tpl, headings, images, null, listDepth, undefined, colLayout);
-      const cellMargins = { top: 0, bottom: 0, left: 100, right: 100 };
-      const cell = (children: DocxBlock[]) => new TableCell({
-        width: { size: 50, type: WidthType.PERCENTAGE },
+      const leftFrame = semanticFrameCellStyle(pairChildren[0], tpl);
+      const rightFrame = semanticFrameCellStyle(pairChildren[1], tpl);
+      const leftBlocks = blockToParagraphs(pairChildren[0], footnoteIdByHref, tpl, headings, images, leftFrame ? { skipBlockFrame: true } : null, listDepth, undefined, colLayout);
+      const rightBlocks = blockToParagraphs(pairChildren[1], footnoteIdByHref, tpl, headings, images, rightFrame ? { skipBlockFrame: true } : null, listDepth, undefined, colLayout);
+      const estHeight = Math.max(
+        estimateColumnHeightTwips(pairChildren[0], images, colLayout.widthTwips, tpl),
+        estimateColumnHeightTwips(pairChildren[1], images, colLayout.widthTwips, tpl),
+      );
+      const fitsOnePage = estHeight <= Math.round(baseHeight * 0.85);
+      const halfWidth = Math.floor(baseWidth / 2);
+      const rightWidth = baseWidth - halfWidth;
+      const cell = (children: DocxBlock[], frameStyle: ReturnType<typeof semanticFrameCellStyle>, widthTwips: number) => new TableCell({
+        width: { size: widthTwips, type: WidthType.DXA },
         verticalAlign: VerticalAlign.TOP,
-        margins: cellMargins,
+        margins: frameStyle ? { top: 100, bottom: 100, left: 140, right: 140 } : { top: 0, bottom: 0, left: 100, right: 100 },
+        borders: frameStyle ? frameStyle.borders : TableBorders.NONE,
+        ...(frameStyle?.shading ? { shading: frameStyle.shading } : {}),
         children: children.length ? children : [new Paragraph({})],
       });
       const table = new Table({
         borders: TableBorders.NONE,
-        width: { size: 100, type: WidthType.PERCENTAGE },
-        rows: [new TableRow({ cantSplit: true, children: [cell(leftBlocks), cell(rightBlocks)] })],
+        width: { size: baseWidth, type: WidthType.DXA },
+        columnWidths: [halfWidth, rightWidth],
+        rows: [new TableRow({ ...(fitsOnePage ? { cantSplit: true } : {}), children: [cell(leftBlocks, leftFrame, halfWidth), cell(rightBlocks, rightFrame, rightWidth)] })],
       });
       return manualPageBreak ? [new Paragraph({ pageBreakBefore: true }), table] : [table];
     }
+  }
+  const standaloneFrame = !frontOverride?.skipBlockFrame ? semanticFrameCellStyle(el, tpl) : null;
+  if (standaloneFrame) {
+    const baseWidth = imageLayout?.widthTwips ?? 9000;
+    const innerLayout = imageLayout
+      ? { widthTwips: Math.max(1200, imageLayout.widthTwips - 320), heightTwips: imageLayout.heightTwips }
+      : undefined;
+    const innerBlocks = blockToParagraphs(el, footnoteIdByHref, tpl, headings, images, { ...(frontOverride ?? {}), manualPageBreak: false, skipBlockFrame: true }, listDepth, undefined, innerLayout);
+    const frameTable = new Table({
+      borders: standaloneFrame.borders,
+      width: { size: baseWidth, type: WidthType.DXA },
+      columnWidths: [baseWidth],
+      rows: [new TableRow({
+        children: [new TableCell({
+          width: { size: baseWidth, type: WidthType.DXA },
+          margins: { top: 120, bottom: 120, left: 160, right: 160 },
+          borders: standaloneFrame.borders,
+          ...(standaloneFrame.shading ? { shading: standaloneFrame.shading } : {}),
+          children: innerBlocks.length ? innerBlocks : [new Paragraph({})],
+        })],
+      })],
+    });
+    return manualPageBreak ? [new Paragraph({ pageBreakBefore: true }), frameTable] : [frameTable];
   }
   if (el.classList.contains("callout-title-inner")) {
     const text = (el.textContent || "").trim();

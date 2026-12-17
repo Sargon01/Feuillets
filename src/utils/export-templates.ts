@@ -1,4 +1,12 @@
-import { SEMANTIC_PALETTE, SEMANTIC_ROLES, SEMANTIC_ROLE_FAMILY } from "./semantic-roles.js";
+import {
+  isSemanticFrameMonochrome,
+  SEMANTIC_PALETTE,
+  SEMANTIC_ROLE_ALIASES,
+  SEMANTIC_ROLES,
+  SEMANTIC_ROLE_FAMILY,
+  semanticFrameColors,
+  type SemanticRole,
+} from "./semantic-roles.js";
 import { dropCapCss } from "../services/export-drop-caps.js";
 
 /** Modèles de mise en page pour l'export natif (EPUB/DOCX/PDF), façon
@@ -432,6 +440,50 @@ function semanticRoleMarkerCss(mode: "show" | "hide"): string {
   ].join("\n");
 }
 
+/** Encadrement optionnel des blocs sémantiques (Preview, PDF et EPUB).
+ * Priorité : directive locale `block-frame` (`none`/`border`/`tinted`) >
+ * préférence par rôle du gabarit (`semanticRoleFrames`) > défaut (aucun).
+ * Zéro règle active tant qu'aucun encadrement n'est demandé. */
+export function semanticRoleFramesCss(
+  tpl: Pick<ExportTemplate, "profile" | "semanticRoleMarkers" | "semanticRoleFrames">,
+): string {
+  const monochrome = isSemanticFrameMonochrome(tpl);
+  const rolesByFamily = new Map<string, SemanticRole[]>();
+  for (const role of SEMANTIC_ROLES) {
+    const key = monochrome ? "mono" : SEMANTIC_ROLE_FAMILY[role];
+    const list = rolesByFamily.get(key) || [];
+    list.push(role);
+    rolesByFamily.set(key, list);
+  }
+  const rules: string[] = [
+    ".feuillets-semantic-role.feuillets-block-frame-border, .feuillets-semantic-role.feuillets-block-frame-tinted { box-sizing: border-box; border-radius: 3pt; padding: 8pt 10pt; }",
+    ".feuillets-semantic-role.feuillets-block-frame-border > .callout-content > :last-child, .feuillets-semantic-role.feuillets-block-frame-tinted > .callout-content > :last-child { margin-bottom: 0; }",
+    ".feuillets-semantic-role.feuillets-frame-split-top { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }",
+    ".feuillets-semantic-role.feuillets-frame-split-cont { border-top-left-radius: 0; border-top-right-radius: 0; }",
+  ];
+  for (const [, roles] of rolesByFamily) {
+    const colors = semanticFrameColors(roles[0], monochrome);
+    const borderSels = roles.map((r) => `.feuillets-semantic-role.feuillets-role-${r}.feuillets-block-frame-border`).join(", ");
+    const tintedSels = roles.map((r) => `.feuillets-semantic-role.feuillets-role-${r}.feuillets-block-frame-tinted`).join(", ");
+    rules.push(`${borderSels} { border: 1pt solid ${colors.borderHex}; background: transparent; }`);
+    rules.push(`${tintedSels} { border: 1pt solid ${colors.borderHex}; background: ${colors.fillHex}; }`);
+  }
+  const tplFrames = tpl.semanticRoleFrames;
+  if (tplFrames) {
+    const notLocal = ":not(.feuillets-block-frame-none):not(.feuillets-block-frame-border):not(.feuillets-block-frame-tinted)";
+    for (const [roleKey, mode] of Object.entries(tplFrames)) {
+      if (mode !== "border" && mode !== "tinted") continue;
+      const role = SEMANTIC_ROLE_ALIASES[roleKey];
+      if (!role) continue;
+      const colors = semanticFrameColors(role, monochrome);
+      const bg = mode === "tinted" ? colors.fillHex : "transparent";
+      rules.push(`.feuillets-semantic-role.feuillets-role-${role}${notLocal} { box-sizing: border-box; border: 1pt solid ${colors.borderHex}; border-radius: 3pt; padding: 8pt 10pt; background: ${bg}; }`);
+      rules.push(`.feuillets-semantic-role.feuillets-role-${role}${notLocal} > .callout-content > :last-child { margin-bottom: 0; }`);
+    }
+  }
+  return rules.join("\n");
+}
+
 /**
  * Résolution canonique de la police d'un niveau de titre (H1 à H6), partagée
  * entre l'Aperçu/PDF/EPUB (`templateToCss`) et l'export DOCX :
@@ -640,6 +692,7 @@ export function templateToCss(tpl: ExportTemplate) {
        paginé + PDF uniquement (partagent ce même générateur), jamais
        l'éditeur ni le DOCX. Absent/"legacy" = rien de plus ici. */
     ...(semanticRoleMarkersMode(tpl) !== "legacy" ? [semanticRoleMarkerCss(semanticRoleMarkersMode(tpl) as "show" | "hide")] : []),
+    semanticRoleFramesCss(tpl),
     dropCapCss(tpl),
   ]
     .filter(Boolean)
