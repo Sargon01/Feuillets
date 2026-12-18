@@ -187,7 +187,7 @@ export function indexPreviewText(doc: Document) {
 
 export function showPreviewTextHighlight(doc: Document | null | undefined, kind?: "word" | "selection", ranges: Range[] = []): void {
   const win = doc?.defaultView;
-  const highlights = win?.CSS?.highlights as Map<string, Highlight> | undefined;
+  const highlights = win?.CSS?.highlights;
   if (!highlights || !win?.Highlight) return;
   const active = kind ? `feuillets-preview-${kind}` : null;
   for (const key of ["feuillets-preview-word", "feuillets-preview-selection"]) {
