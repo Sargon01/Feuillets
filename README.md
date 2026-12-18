@@ -8,7 +8,7 @@ Feuillets brings writing, structure, research, revision, and editorial productio
 
 Go to [installation](#installation), [try Candide](docs/DISCOVER.md#discover-feuillets-in-five-minutes-with-candide), or browse the [guides](docs/README.md).
 
-**Feuillets 4.4.0** introduces **Active Reading** across both external and in-vault documents: floating preview and side-by-side panes for external PDFs (with manual page bookmarking and automatic `#page=N` resume on desktop), one-click **Open with its reading sheet** placing the PDF on the left and its editable Source sheet on the right, bidirectional right-click navigation from Source sheets (including Continuous), and full Source-sheet parity for linked vault libraries using Obsidian’s native PDF viewer. [Release notes](CHANGELOG.md#440) · [Research and linked folders](docs/RESEARCH-AND-LINKED-FOLDERS.md) · [Compatibility and limits](docs/COMPATIBILITY-AND-LIMITS.md)
+**Feuillets 4.5.0** introduces **contextual layout** without altering Markdown (right-click **Layout** from the editor and Preview: image sizing and placement, side-by-side semantic blocks, collective answer spaces, block framing, and safe pagination), simplifies the **Edition** panel and harmonizes the interface, refines **Markdown / Preview synchronization**, hardens **rewrite history**, and stabilizes automatic note sizing in the **Notebook**. [Release notes](CHANGELOG.md#450) · [Compose and export](docs/COMPOSITION-AND-EXPORT.md) · [Compatibility and limits](docs/COMPATIBILITY-AND-LIMITS.md)
 
 ## Choose a workflow
 
@@ -64,7 +64,7 @@ See [installation and integrations](docs/COMPANIONS-AND-INTEGRATIONS.md). You ca
 
 ## Installation
 
-Feuillets 4.4.0 requires **Obsidian 1.13.0 or later**.
+Feuillets 4.5.0 requires **Obsidian 1.13.0 or later**.
 
 ### Community plugins
 
@@ -72,7 +72,7 @@ Open **Settings → Community plugins → Browse**, search for **Feuillets**, th
 
 ### Manual installation
 
-Download `main.js`, `manifest.json`, and `styles.css` from the [4.4.0 release](https://github.com/Sargon01/Feuillets/releases/tag/4.4.0). Place the three files in `.obsidian/plugins/feuillets/` in your vault, reload Obsidian, and enable Feuillets under Community plugins.
+Download `main.js`, `manifest.json`, and `styles.css` from the [4.5.0 release](https://github.com/Sargon01/Feuillets/releases/tag/4.5.0). Place the three files in `.obsidian/plugins/feuillets/` in your vault, reload Obsidian, and enable Feuillets under Community plugins.
 
 ## Documentation
 

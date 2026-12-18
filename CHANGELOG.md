@@ -2,6 +2,38 @@
 
 Toutes les évolutions notables du plugin sont consignées ici.
 
+## 4.5.0
+
+### Français
+
+Feuillets 4.5.0 enrichit la mise en page sans modifier le texte Markdown grâce aux **directives locales de disposition contextuelle**, simplifie et harmonise l’interface (en particulier le panneau Édition), fiabilise la synchronisation entre l’éditeur Markdown et l’Aperçu paginé, et sécurise l’historique des réécritures ainsi que le Carnet.
+
+- **Disposition contextuelle sans altérer le Markdown (`layout.json`)** : accessibles par clic droit (**Disposition**) depuis l’éditeur Markdown et directement depuis l’Aperçu :
+  - largeur, alignement et placement côte à côte d’images locales (`image-layout`, y compris images imbriquées dans les blocs sémantiques) ;
+  - maintien avec le bloc suivant (`keep-with-next`) et appariement explicite côte à côte de deux blocs sémantiques (`pair-with-next`) ;
+  - zones de réponse collectives sur les blocs `[!questions]` (automatique, aucune, nombre de lignes uniforme ou hauteur uniforme) ;
+  - encadrement des blocs sémantiques (`block-frame` et `semanticRoleFrames` : sans encadrement, encadrement simple ou encadrement avec fond), reproduit en Aperçu/PDF, DOCX, ODT et EPUB avec pagination sûre pour les blocs volumineux.
+- **Simplification du panneau Édition** : navigation simplifiée, flux de publication unifié entre Aperçu et export, et rétablissement des contrôles réactifs de première page.
+- **Stabilisation et harmonisation de l’interface** : formalisation du contrat d’interface, garde-fous automatisés de non-régression UI, et correction de régressions vérifiées de mise en page et d’accessibilité.
+- **Synchronisation Markdown / Aperçu** : synchronisation fine des positions du texte et des sélections entre l’éditeur Markdown (y compris en mode Continu) et l’Aperçu paginé, avec surlignage contextuel, ciblage fiable des blocs sémantiques et optimisation des ressources d’images.
+- **Fiabilisation de l’historique des réécritures** : protection de l’intégrité des données d’historique et isolement propre des états corrompus sans perte silencieuse.
+- **Carnet et autres correctifs** : stabilisation du dimensionnement automatique des notes dans le Carnet (#19), stabilisation de la pagination et de la composition, et nettoyage du typage TypeScript.
+
+### English
+
+Feuillets 4.5.0 introduces **contextual local layout directives** without altering your Markdown source, simplifies and harmonizes the UI (especially the Edition panel), improves Markdown/Preview synchronization, and hardens rewrite history and Notebook sizing.
+
+- **Contextual layout without altering Markdown (`layout.json`)**: accessible via right-click (**Layout**) from both the Markdown editor and Preview:
+  - local image width, alignment, and side-by-side placement (`image-layout`, including images nested inside semantic blocks);
+  - keep-with-next grouping (`keep-with-next`) and explicit side-by-side pairing of two semantic blocks (`pair-with-next`);
+  - collective answer spaces on `[!questions]` blocks (automatic, none, uniform line count, or uniform height);
+  - semantic block framing (`block-frame` and `semanticRoleFrames`: none, simple frame, or filled frame), preserved across Preview/PDF, DOCX, ODT, and EPUB with safe pagination for tall blocks.
+- **Simplified Edition panel**: streamlined navigation, unified publication workflow across Preview and export, and restored responsive first-page controls.
+- **UI stabilization and harmonization**: formalized UI contract, automated UI regression guardrails, and verified layout and accessibility fixes.
+- **Markdown / Preview synchronization**: accurate text position and selection synchronization between the Markdown editor (including Continuous mode) and paginated Preview, with contextual highlighting, reliable semantic block targeting, and optimized image resource handling.
+- **Hardened rewrite history**: protects rewrite history integrity and safely isolates corrupted states without silent data loss.
+- **Notebook and other fixes**: stabilized automatic note sizing in the Notebook (#19), stabilized pagination and document composition, and cleaned up TypeScript typing.
+
 ## 4.4.0
 
 ### Français

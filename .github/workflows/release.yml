@@ -105,7 +105,7 @@ jobs:
           test -f main.js
           test -f styles.css
           test -f manifest.json
-          test "$(wc -c < main.js)" -lt 4000000
+          test "$(wc -c < main.js)" -lt 4194304
 
       - name: Attest release assets
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4

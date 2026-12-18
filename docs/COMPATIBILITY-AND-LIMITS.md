@@ -1,10 +1,10 @@
 # Compatibility and limits
 
-[Français](COMPATIBILITE-ET-LIMITES.md) · [Documentation](README.md) · Feuillets 4.4.0
+[Français](COMPATIBILITE-ET-LIMITES.md) · [Documentation](README.md) · Feuillets 4.5.0
 
 ## Platforms
 
-Feuillets 4.4.0 requires Obsidian 1.13.0 or later. Mobile availability below follows from the manifests and code paths. That availability does not establish a device test result. The [validation reports](README.md#archives-et-notes-de-version--archives-and-release-notes) identify the environments and scenarios that were actually observed.
+Feuillets 4.5.0 requires Obsidian 1.13.0 or later. Mobile availability below follows from the manifests and code paths. That availability does not establish a device test result. The [validation reports](README.md#archives-et-notes-de-version--archives-and-release-notes) identify the environments and scenarios that were actually observed.
 
 | Platform | Workflow and constraints |
 |---|---|
@@ -47,12 +47,23 @@ Feuillets protects supported technical syntax during compilation and typography 
 
 For a DOCX figure, prefer a local JPEG, PNG, GIF, or BMP. A Markdown image such as `![Map](map.png){#fig:map width=50%}` can retain its attribute block during compilation. Figure identifiers support [cross-references](CROSS-REFERENCES-EN.md#pandoc-cross-references). Preserving the syntax does not guarantee that Word applies every attribute. Open the DOCX to check size, caption, and figure order, especially for multiple images on one line or a caption containing a link. Full-page covers follow a separate conversion pipeline.
 
+### Local layout directives (`layout.json`)
+
+Accessible by right-click (**Layout**) from both the Markdown editor and Preview without altering the Markdown source:
+
+- **Image width, alignment, and placement (`image-layout`)**: reproduced in Preview/PDF and DOCX (borderless 2-column native table for *Image left* / *Image right*). Images nested inside semantic blocks support width and alignment across all formats (including `{width=N%}` in the Pandoc package). In ODT and EPUB, width and alignment are applied and side-by-side placement cleanly falls back to a vertical block.
+- **Side-by-side semantic block pairing (`pair-with-next`)**: reproduced as 2 equal top-aligned columns in Preview/PDF (automatic vertical fallback without content loss on page overflow) and DOCX (borderless 2-column native table, without `cantSplit` when a pair exceeds one page). In ODT, EPUB, Markdown, and Pandoc, both blocks cleanly fall back in Markdown order with no marker leakage.
+- **Collective answer spaces (`[!questions]`)**: *Automatic*, *None*, *Uniform line count*, and *Uniform height* modes reproduced in Preview, PDF, DOCX, ODT, and EPUB (without erasing individual settings).
+- **Semantic block framing (`block-frame` and `semanticRoleFrames`)**: *No frame*, *Simple frame*, and *Filled frame* modes (respecting semantic colors and monochrome print mode) reproduced in Preview/PDF, DOCX (native frame without `cantSplit`, merged into the cell when paired side by side), ODT, and EPUB. Tall blocks exceeding a full page remain splittable without silent truncation.
+- **Keep with next block (`keep-with-next`)**: honored in Preview/PDF (with safe fallback to normal flow when the group exceeds a page), DOCX (`<w:keepNext/>`), ODT (`fo:keep-with-next="always"`), and EPUB (`break-after: avoid`).
+- **PDF height overflow**: when an indivisible block exceeds the usable page height, a native notification reports the affected pages during PDF export.
+
 ## Companions
 
 | Feuillets alone | With the companion enabled |
 |---|---|
 | Source sheets, BibTeX, lightweight author-date rendering, Pandoc package. | **Feuillets CSL 0.1.5** renders CSL styles and bibliographies locally. Bundled locales are `en-US` and `fr-FR`. Citations can remain raw if required resources or the locale are unavailable. |
-| Text statistics, literary analysis, collaborative review, and DOCX Review. | **Feuillets Grammalecte 1.1.2** provides French language checking and linguistic analysis on desktop. |
+| Text statistics, literary analysis, collaborative review, and DOCX Review. | **Feuillets Grammalecte 1.1.3** provides French language checking and linguistic analysis on desktop. |
 | Standalone documents, packet composer, files to send, desktop PDF and DOCX. | **Courrier 0.2.2** provides letters, contacts, and integrated submission tracking, with or without a letter. You send the files yourself. Courrier PDF printing is unavailable on mobile. |
 
 The [companion and integrations guide](COMPANIONS-AND-INTEGRATIONS.md) covers installation, optional Advanced Canvas and Excalidraw use, and bibliographic inputs from external tools.

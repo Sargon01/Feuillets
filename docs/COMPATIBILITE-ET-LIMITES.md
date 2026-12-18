@@ -1,10 +1,10 @@
 # Compatibilité et limites
 
-[English](COMPATIBILITY-AND-LIMITS.md) · [Documentation](README.md) · Feuillets 4.4.0
+[English](COMPATIBILITY-AND-LIMITS.md) · [Documentation](README.md) · Feuillets 4.5.0
 
 ## Plateformes
 
-Feuillets 4.4.0 requiert Obsidian 1.13.0 ou ultérieur. Les fonctions marquées « accessibles » sur mobile sont déduites des manifestes et des chemins du code. Leur disponibilité ne constitue pas un résultat de recette sur appareil. Les rapports de [validation](README.md#archives-et-notes-de-version--archives-and-release-notes) nomment les environnements et scénarios effectivement observés.
+Feuillets 4.5.0 requiert Obsidian 1.13.0 ou ultérieur. Les fonctions marquées « accessibles » sur mobile sont déduites des manifestes et des chemins du code. Leur disponibilité ne constitue pas un résultat de recette sur appareil. Les rapports de [validation](README.md#archives-et-notes-de-version--archives-and-release-notes) nomment les environnements et scénarios effectivement observés.
 
 | Plateforme | Flux et contraintes |
 |---|---|
@@ -63,7 +63,7 @@ Accessibles par clic droit (**Disposition**) depuis l’éditeur Markdown et l�
 | Avec Feuillets seul | Avec le compagnon activé |
 |---|---|
 | Fiches Source, BibTeX, auteur-date léger, paquet Pandoc. | **Feuillets CSL 0.1.5** rend un style CSL et sa bibliographie localement. Les locales embarquées sont `en-US` et `fr-FR`. Un appel peut rester brut si ses ressources ou sa locale ne sont pas utilisables. |
-| Statistiques du texte et analyse littéraire, Relecture et Révision DOCX. | **Feuillets Grammalecte 1.1.2** fournit correction et analyse linguistique en français, sur ordinateur. |
+| Statistiques du texte et analyse littéraire, Relecture et Révision DOCX. | **Feuillets Grammalecte 1.1.3** fournit correction et analyse linguistique en français, sur ordinateur. |
 | Documents autonomes, compositeur, préparation des fichiers à transmettre, PDF sur ordinateur et DOCX. | **Courrier 0.2.2** fournit lettres, contacts et suivi intégré des soumissions, avec ou sans lettre. L’utilisateur effectue l’envoi. L’impression PDF Courrier est indisponible sur mobile. |
 
 Le [guide des compagnons et intégrations](COMPAGNONS-ET-INTEGRATIONS.md) précise l’installation et la contribution facultative d’Advanced Canvas et d’Excalidraw, ainsi que l’import bibliographique depuis des outils externes.
