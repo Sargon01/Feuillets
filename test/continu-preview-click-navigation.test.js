@@ -97,8 +97,8 @@ function fakePreviewForClick({ continu = null } = {}) {
   view.openVisibleRequestId = 0;
   view.explicitContinuSource = null;
   const openPreviewBlockInEditorCalls = [];
-  view.openPreviewBlockInEditor = async (path, from, to) => {
-    openPreviewBlockInEditorCalls.push({ path, from, to });
+  view.openPreviewBlockInEditor = async (path, position) => {
+    openPreviewBlockInEditorCalls.push({ path, position });
   };
   view.openPreviewBlockInEditorCalls = openPreviewBlockInEditorCalls;
   if (continu) continu._viewDuringCall = view;
@@ -130,7 +130,7 @@ test("A. Continu lié, clic sur un passage valide : focusSourcePosition appelé,
   assert.equal(view.syncingFromPreview, false);
 });
 
-test("B. Continu non lié : comportement Markdown historique — openPreviewBlockInEditor appelé", async () => {
+test("B. Continu non lié : navigation Markdown avec la sélection native de l’aperçu disponible", async () => {
   const view = fakePreviewForClick({ continu: null });
   Object.defineProperty(view, "compileScope", { value: SCOPE, configurable: true }); // scope Preview posé, mais aucun Continu central
   const block = blockElement({ path: "B.md", startLine: 3, startCol: 0, endLine: 4, endCol: 12 });
@@ -139,12 +139,11 @@ test("B. Continu non lié : comportement Markdown historique — openPreviewBloc
   view.onPreviewBlockClick(event);
   await flush();
 
-  assert.equal(event.calls.preventDefault, 1);
+  assert.equal(event.calls.preventDefault, 0);
   assert.equal(view.openPreviewBlockInEditorCalls.length, 1);
   assert.deepEqual(view.openPreviewBlockInEditorCalls[0], {
     path: "B.md",
-    from: { line: 3, ch: 0 },
-    to: { line: 4, ch: 12 },
+    position: { line: 3, ch: 0 },
   });
 });
 

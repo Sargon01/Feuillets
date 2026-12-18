@@ -87,6 +87,8 @@ export function mountTemplatePreview(
     "body, .pdf-page-content { hyphens: none; }",
     ".feuillets-preview-caret-marker { position: absolute; width: 0; border-left: 2px solid var(--interactive-accent, #7864b5); pointer-events: none; z-index: 3; }",
     ".feuillets-preview-caret-marker.is-block-fallback { border-left-style: dashed; }",
+    "::highlight(feuillets-preview-word) { background-color: color-mix(in srgb, var(--interactive-accent, #7864b5) 16%, transparent); }",
+    "::highlight(feuillets-preview-selection) { background-color: color-mix(in srgb, var(--interactive-accent, #7864b5) 32%, transparent); }",
     "html { margin: 0; padding: 0; width: 100%; }",
     "body { margin: 0; padding: 0; width: 100%; overflow: hidden; background: var(--background-secondary, #f0f2f5); }",
     ".feuillets-preview-pages-wrapper {",

@@ -1,11 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  applyBlockSourceMarkers,
+  applySingleFileBlockSourceMarkers,
   applySourceMarkers,
   markManuscript,
   markSegments,
+  SOURCE_BLOCK_PATH_ATTR,
   SOURCE_MARKER_PREFIX,
   SOURCE_PATH_ATTR,
+  SOURCE_START_LINE_ATTR,
 } from "../src/views/preview-source-map.js";
 
 /* Repères de source de l'aperçu (voir preview-source-map.ts). Module PUR :
@@ -13,12 +17,15 @@ import {
  * texte, puis parcourir un arbre minimal. */
 
 class Node {
-  constructor(tag, text = "") {
+  constructor(tag, text = "", classes = [], childNodes = undefined) {
     this.tagName = tag.toUpperCase();
     this.textContent = text;
     this.children = [];
+    this.childNodes = childNodes;
     this.parentElement = null;
     this.attributes = new Map();
+    const classSet = new Set(classes);
+    this.classList = { contains: (cls) => classSet.has(cls) };
   }
   setAttribute(name, value) { this.attributes.set(name, value); }
   getAttribute(name) { return this.attributes.get(name) ?? null; }
@@ -146,4 +153,51 @@ test("applySourceMarkers : marqueur en fin de document, sans bloc suivant", () =
   // Repli sur le parent plutôt que perdre le repère.
   assert.deepEqual(found, ["z.md"]);
   assert.equal(root.getAttribute(SOURCE_PATH_ATTR), "z.md");
+});
+
+test("applySingleFileBlockSourceMarkers : ignore section.footnotes et paragraphes vides issus de commentaires", () => {
+  const heading = new Node("h1", "Titre");
+  const emptyComment = new Node("p", "", [], []);
+  const nonbreakingSpace = new Node("p", "\u00a0");
+  const para = new Node("p", "Paragraphe réel.");
+  const footnotes = new Node("section", "1. Note.", ["footnotes"]);
+  const root = container(heading, emptyComment, nonbreakingSpace, para, footnotes);
+
+  applySingleFileBlockSourceMarkers(root, "Projet/Scene.md", {
+    leadingSkip: 0,
+    sections: [
+      { start: { line: 0, col: 0 }, end: { line: 0, col: 7 }, text: "# Titre" },
+      { start: { line: 4, col: 0 }, end: { line: 4, col: 16 }, text: "Paragraphe réel." },
+    ],
+  });
+
+  assert.equal(heading.getAttribute(SOURCE_BLOCK_PATH_ATTR), "Projet/Scene.md");
+  assert.equal(heading.getAttribute(SOURCE_START_LINE_ATTR), "0");
+  assert.equal(emptyComment.getAttribute(SOURCE_BLOCK_PATH_ATTR), null);
+  assert.equal(nonbreakingSpace.getAttribute(SOURCE_BLOCK_PATH_ATTR), null);
+  assert.equal(para.getAttribute(SOURCE_BLOCK_PATH_ATTR), "Projet/Scene.md");
+  assert.equal(para.getAttribute(SOURCE_START_LINE_ATTR), "4");
+  assert.equal(footnotes.getAttribute(SOURCE_BLOCK_PATH_ATTR), null);
+});
+
+test("applyBlockSourceMarkers : ignore section.footnotes et paragraphes vides sans échouer le repérage", () => {
+  const marker = new Node("p", `${SOURCE_MARKER_PREFIX}Projet/Scene.md`);
+  const emptyComment = new Node("p", "", [], []);
+  const nonbreakingSpace = new Node("p", "\u00a0");
+  const para = new Node("p", "Texte avec note.");
+  const footnotes = new Node("section", "1. Note.", ["footnotes"]);
+  const root = container(marker, emptyComment, nonbreakingSpace, para, footnotes);
+
+  applyBlockSourceMarkers(root, new Map([
+    ["Projet/Scene.md", {
+      leadingSkip: 0,
+      sections: [{ start: { line: 2, col: 0 }, end: { line: 2, col: 16 }, text: "Texte avec note." }],
+    }],
+  ]));
+
+  assert.equal(emptyComment.getAttribute(SOURCE_BLOCK_PATH_ATTR), null);
+  assert.equal(nonbreakingSpace.getAttribute(SOURCE_BLOCK_PATH_ATTR), null);
+  assert.equal(para.getAttribute(SOURCE_BLOCK_PATH_ATTR), "Projet/Scene.md");
+  assert.equal(para.getAttribute(SOURCE_START_LINE_ATTR), "2");
+  assert.equal(footnotes.getAttribute(SOURCE_BLOCK_PATH_ATTR), null);
 });

@@ -908,7 +908,7 @@ function fireLoad(frame) { frame.dispatch("load"); }
  * exactement ce que lit la production (`event.target`), une vraie
  * propagation DOM n'apporterait rien de plus ici. */
 function simulateBlockClick(doc, target) {
-  const event = { target, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+  const event = { target, detail: 1, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
   doc.dispatch("click", event);
   return event;
 }
@@ -4736,8 +4736,8 @@ test("openWithPreview — une feuille d'aperçu réutilisée mais DIFFÉRÉE (Ob
    ========================================================================= */
 
 /** Feuille d'éditeur factice : son `editor` est TOUT ce que le clic bloc →
- *  éditeur utilise de l'API Editor publique d'Obsidian (setCursor,
- *  scrollIntoView, focus) — jamais `editor.cm`. Son `.cm-scroller` est un
+ *  éditeur utilise pour la navigation via l'API publique d'Obsidian.
+ *  Son `.cm-scroller` est un
  *  VRAI scroller (comme `openMarkdownPane`) et `scrollIntoView` y déplace
  *  réellement `scrollTop` puis émet un `scroll` — exactement ce qu'un vrai
  *  CodeMirror ferait à l'ouverture d'un feuillet. Sans ce détail, le test de
@@ -4751,6 +4751,7 @@ function makeEditorLeaf() {
   scroller.scrollHeight = 2000;
   scroller.clientHeight = 600;
   const editor = {
+    getValue() { return leaf.view.file?.content ?? ""; },
     setCursor(pos) { calls.setCursor.push(pos); },
     scrollIntoView(range, center) {
       calls.scrollIntoView.push({ range, center });
@@ -4850,16 +4851,16 @@ test("clic bloc — Aperçu project : clic sur le second paragraphe du second fe
   const event = await clickBlockAndSettle(doc, target);
   dom.runTimers(); // écoule tout job de synchronisation source → Aperçu qui aurait été programmé
 
-  assert.equal(event.defaultPrevented, true);
+  assert.equal(event.defaultPrevented, false);
   assert.equal(opened.length, 1, "le second feuillet doit être ouvert");
   assert.equal(opened[0].file.path, sceneFile2.path);
-  assert.deepEqual(opened[0].options, { active: true });
+  assert.deepEqual(opened[0].options, { active: false });
   assert.deepEqual(calls.setCursor[0], { line: 5, ch: 0 }, "curseur à la VRAIE ligne source");
   assert.equal(calls.scrollIntoView.length, 1, "scrollIntoView appelé");
-  assert.deepEqual(calls.scrollIntoView[0].range, { from: { line: 5, ch: 0 }, to: { line: 5, ch: 37 } });
-  assert.equal(calls.scrollIntoView[0].center, true);
-  assert.equal(calls.focus, 1, "l'éditeur reçoit le focus");
-  assert.equal(focused, 1, "setActiveLeaf appelé : clic = navigation explicite, le focus est normal");
+  assert.deepEqual(calls.scrollIntoView[0].range, { from: { line: 5, ch: 0 }, to: { line: 5, ch: 0 } });
+  assert.equal(calls.scrollIntoView[0].center, undefined);
+  assert.equal(calls.focus, 0, "le focus reste dans l'Aperçu");
+  assert.equal(focused, 0, "la navigation conserve la feuille active");
 
   assert.equal(view.compileScope.type, "project", "compileScope reste project");
   assert.equal(rendered.length, renderedBefore, "aucun nouveau rendu de l'Aperçu");
@@ -4897,7 +4898,7 @@ test("clic bloc — Aperçu folder : même contrat, compileScope reste folder", 
   assert.equal(opened.length, 1);
   assert.equal(opened[0].file.path, sceneFile2.path);
   assert.deepEqual(calls.setCursor[0], { line: 5, ch: 0 });
-  assert.equal(calls.focus, 1);
+  assert.equal(calls.focus, 0);
   assert.equal(view.compileScope.type, "folder", "compileScope reste folder, jamais transformé en file");
   assert.equal(rendered.length, renderedBefore, "aucun nouveau rendu");
   assert.equal(view.refreshGeneration, generationBefore, "aucune compilation déclenchée");
@@ -4985,7 +4986,7 @@ test("clic bloc — deux paragraphes identiques : cliquer le second vise la lign
   assert.deepEqual(calls.setCursor[0], { line: 5, ch: 0 }, "le SECOND bloc, pas le premier trouvé par un texte identique");
 }));
 
-test("clic bloc — liste multiligne : une seule SectionCache, sa plage start/end complète est utilisée", withCapture(async () => {
+test("clic bloc — liste multiligne : une seule SectionCache, le défilement vise le point cliqué", withCapture(async () => {
   const { view, app, viewport, sceneFile } = await openLoadedView("manuscript");
   sceneFile.content = "---\ntitre: Scene\n---\n- item un\n- item deux\n- item trois";
   app.metadataCache.getFileCache = (file) => (file === sceneFile
@@ -5011,8 +5012,7 @@ test("clic bloc — liste multiligne : une seule SectionCache, sa plage start/en
   assert.deepEqual(calls.setCursor[0], { line: 3, ch: 0 }, "curseur en TÊTE de liste");
   assert.deepEqual(
     calls.scrollIntoView[0].range,
-    { from: { line: 3, ch: 0 }, to: { line: 5, ch: 11 } },
-    "la plage complète de la liste est transmise à scrollIntoView, pas un point unique"
+    { from: { line: 3, ch: 0 }, to: { line: 3, ch: 0 } }
   );
 }));
 
@@ -5205,10 +5205,11 @@ test("typing — en portée project, seul le feuillet ACTUELLEMENT édité utili
   app.openMarkdownPane(sceneFile2, {
     getValue: () => "---\ntitre: Scene 2\n---\nContenu vivant du second feuillet.",
   });
+  app.setActiveFile(sceneFile2);
   /* Un tampon qui diffère du disque SIGNIFIE qu'on vient de taper : sans cet
      événement, le fixture décrivait une situation qui n'existe pas dans
      Obsidian. Il est désormais requis, car c'est lui qui rend le tampon
-     vivant digne de confiance (voir liveBufferIsTrustworthy). */
+     vivant digne de confiance. */
   app.emitWorkspace("editor-change");
 
   await view.refreshPreview();
@@ -5287,7 +5288,7 @@ test("clic bloc — un changement réellement externe (second clic) continue de 
 
   assert.equal(opened2.length, 1, "second clic : fonctionne toujours normalement");
   assert.equal(opened2[0].file.path, sceneFile2.path);
-  assert.equal(calls2.focus, 1);
+  assert.equal(calls2.focus, 0);
   assert.equal(view.compileScope.type, "project");
 }));
 

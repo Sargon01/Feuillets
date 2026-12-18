@@ -1,8 +1,9 @@
 import { editorialTemplate, resolveEditorialDocument } from "../services/editorial-document.js";
 import { manuscriptPathIsProtected } from "../services/folder-structure.js";
 import { legacyFieldsFromV2 } from "../services/export-templates-custom.js";
-import type { EditorCursorChange } from "../services/editor-cursor-tracking.js";
+import { previewEditorScrollEffect, showEditorCorrespondence, type CursorEditorView, type EditorCursorChange } from "../services/editor-cursor-tracking.js";
 import { lineColToOffset, offsetToLineCol } from "../utils/scrivenings-editor-adapter.js";
+import { parseFootnotes } from "../utils/footnotes.js";
 import {
   compileScopesEqual,
   createProjectScope,
@@ -20,7 +21,7 @@ import { fullPageCoverFor, resolveCoverImage } from "../services/full-page-cover
 import { shouldGenerateGenericTitlePage } from "../services/export-template-v2.js";
 import { composeDocumentMedia, renderManuscriptHtml, renderManuscriptHtmlWithFrontPages, FRONT_PAGE_CSS } from "../services/export-render.js";
 import type { ExportRenderSegment } from "../services/export-render.js";
-import { DOCUMENT_LAYOUT_EXPORT_CSS, hasRemainingDocumentLayoutMarker } from "../services/document-layout.js";
+import { documentLayoutBlocks, DOCUMENT_LAYOUT_EXPORT_CSS, hasRemainingDocumentLayoutMarker } from "../services/document-layout.js";
 import { loadLayoutStore, layoutOverridesForFile, relativeLayoutFilePath } from "../services/layout-store.js";
 import { applyPandocCitationPreview } from "../services/pandoc-citation-preview.js";
 import type { CslCitationHost } from "../services/csl-citation-host.js";
@@ -72,8 +73,10 @@ import { mountTemplatePreview } from "../ui/template-preview.js";
 import { frontTitleCandidates } from "../ui/first-page-panel.js";
 import {
   applyBlockSourceMarkers,
+  applyPreviewFootnotePositions,
   applySingleFileBlockSourceMarkers,
   applySourceMarkers,
+  collectPreviewFootnotePositions,
   markManuscript,
   markSegments,
   previewLayoutBlockElement,
@@ -84,13 +87,10 @@ import {
   SOURCE_PATH_ATTR,
   SOURCE_START_COL_ATTR,
   SOURCE_START_LINE_ATTR,
-  SOURCE_TEXT_ATTR,
-  blockSourceReplacements,
-  sourceOffsetToRenderedOffset,
-  renderedOffsetToSourceOffset,
   type SourceBlockMap,
   type SourceBlockPosition,
 } from "./preview-source-map.js";
+import { compareTextPositions, indexPreviewText, previewWordAt, showPreviewTextHighlight, type TextPosition } from "./preview-text-sync.js";
 import {
   findSourceScroller,
   progressWithinSection,
@@ -223,14 +223,15 @@ type ScrollAnchor = {
   block: { path: string; line: number; col: number; progress: number } | null;
 };
 
-/** Sous-ensemble de `Editor` (API publique Obsidian) réellement utilisé par
- * le clic Aperçu → éditeur — jamais `editor.cm`, jamais d'API interne. */
+/** API Obsidian et accès optionnel à CodeMirror pour les décorations. */
 type PreviewEditorLike = {
-  setCursor(pos: { line: number; ch: number }): void;
-  scrollIntoView(range: { from: { line: number; ch: number }; to: { line: number; ch: number } }, center?: boolean): void;
-  focus(): void;
+  cm?: CursorEditorView;
+  setCursor(pos: TextPosition): void;
+  getCursor?(): TextPosition;
+  scrollIntoView(range: { from: TextPosition; to: TextPosition }, center?: boolean): void;
   getValue(): string;
 };
+type PreviewSourceSelection = { path: string; from: TextPosition; to: TextPosition; head: TextPosition };
 
 /** Contenu prêt à paginer, quel que soit le mode qui l'a produit. */
 type PreviewSource = {
@@ -503,10 +504,17 @@ export class PreviewView extends ItemView {
   private sourceScrollTop: number | null = null;
   private lastSourceScrollAt = 0;
   private lastPreviewScrollAt = 0;
-  /* Arbitrent à eux deux la confiance accordée au tampon vivant de l'éditeur
-     — voir liveBufferIsTrustworthy(). */
-  private lastEditorChangeAt = 0;
-  private lastFileSwitchAt = 0;
+  private lastEditorCursorRevealAt = 0;
+  private textIndex: ReturnType<typeof indexPreviewText> | null = null;
+  private displayedSourceBlocks = new Map<string, SourceBlockMap>();
+  private verifiedEditorText = new WeakMap<CursorEditorView, { doc: CursorEditorView["state"]["doc"]; raw: string; matches: boolean }>();
+  private previewPoint: PreviewSourceSelection | null = null;
+  private correspondencePath: string | null = null;
+  private correspondenceEditor: CursorEditorView | null = null;
+  private correspondenceHandle: { id: number; kind: "frame" | "timeout" } | null = null;
+  private revealCorrespondence = false;
+  private markdownContextPath: string | null = null;
+  private liveEditorPath: string | null = null;
   /** Vrai tant qu'un rendu emprunte `vault.cachedRead` (voir compileForPreview). */
   private cachedReadPatched = false;
   private syncJob: (() => void) | null = null;
@@ -598,6 +606,7 @@ export class PreviewView extends ItemView {
 
   async setCompileScope(scope: CompileScope): Promise<void> {
     const preservePosition = this.compileScope !== null && compileScopesEqual(this.compileScope, scope);
+    if (!preservePosition) this.clearMarkdownCorrespondence();
     this.openVisibleRequestId++;
     this.preservingPreviewScrollRequestId = null;
     if (this.autoOpenVisibleTimer !== null) {
@@ -649,6 +658,7 @@ export class PreviewView extends ItemView {
   setContinuSource(source: ContinuSourceView | null): void {
     this.explicitContinuSource = source;
     if (this.closed) return;
+    if (source) this.clearMarkdownCorrespondence();
     // Réutilise le mécanisme EXISTANT de branchement/détachement — jamais
     // un second cleanup : bindSourcePane() recalcule kind/scroller à partir
     // de linkedContinuView(), qui consulte désormais explicitContinuSource
@@ -788,6 +798,7 @@ export class PreviewView extends ItemView {
        CompileScope déjà établie : la portée est la source de vérité, le mode
        ne sert de repli que lorsqu'aucune portée explicite n'est posée. */
     if (this.mode === mode) return;
+    this.clearMarkdownCorrespondence();
     this.openVisibleRequestId++;
     this.preservingPreviewScrollRequestId = null;
     if (this.autoOpenVisibleTimer !== null && typeof window !== "undefined") {
@@ -945,10 +956,11 @@ export class PreviewView extends ItemView {
 
   private onEditorChange(): void {
     if (this.closed) return;
-    const file = this.app.workspace.getActiveFile();
+    const file = this.activeMarkdownView()?.file ?? this.app.workspace.getActiveFile();
     if (!this.isPreviewableFile(file)) return;
     // Une frappe rend de nouveau le tampon vivant plus à jour que le cache.
-    this.lastEditorChangeAt = Date.now();
+    this.markdownContextPath = file.path;
+    this.liveEditorPath = file.path;
     this.setStatus("stale");
     this.schedulePreviewRefresh();
   }
@@ -988,15 +1000,22 @@ export class PreviewView extends ItemView {
    * reste la référence : seul un changement de portée déclenche un rendu. */
   private async onActiveFileChanged(): Promise<void> {
     if (this.closed) return;
-    /* Tout changement de feuillet périme le tampon vivant : l'éditeur peut
-       annoncer le nouveau fichier en contenant encore le texte de l'ancien
-       (voir liveBufferIsTrustworthy). */
-    this.lastFileSwitchAt = Date.now();
+    const markdownPath = this.activeMarkdownView()?.file?.path;
+    if (markdownPath && markdownPath !== this.markdownContextPath) {
+      // Obsidian can report the new path before CodeMirror replaces the document.
+      this.markdownContextPath = markdownPath;
+      this.liveEditorPath = null;
+    }
     /* La feuille suivie change AVANT toute décision de rendu : même si rien
        n'est re-rendu (Chapitre/Manuscrit), le défilement doit désormais
        suivre le bon éditeur. */
     this.bindSourcePane();
     this.updateUI();
+    if (markdownPath && markdownPath !== this.correspondencePath) {
+      this.clearMarkdownCorrespondence();
+      this.correspondencePath = markdownPath;
+    }
+    this.scheduleMarkdownCorrespondence();
 
     const scope = this.compileScope;
     if (scope) {
@@ -1123,6 +1142,8 @@ export class PreviewView extends ItemView {
    * en portée Dossier/Projet, le feuillet en cours d'écriture n'est pas
    * forcément la feuille au focus au moment du rafraîchissement. */
   private editorForFile(file: TFile): PreviewEditorLike | null {
+    const active = this.activeMarkdownView();
+    if (active?.file === file && active.editor) return active.editor;
     const workspace = this.app.workspace as unknown as {
       getLeavesOfType?(type: string): Array<{ view?: { file?: unknown; editor?: PreviewEditorLike } }>;
     };
@@ -1135,25 +1156,6 @@ export class PreviewView extends ItemView {
     return null;
   }
 
-  /** Le tampon vivant n'est DIGNE DE CONFIANCE que si l'utilisatrice a tapé
-   * depuis le dernier changement de feuillet.
-   *
-   * `editorForFile` reconnaît un éditeur par `view.file.path`. Or, pendant un
-   * changement de fichier, Obsidian met `view.file` à jour AVANT que le
-   * document CodeMirror n'ait été remplacé : l'éditeur se présente donc comme
-   * celui du nouveau feuillet tout en contenant encore le texte de l'ANCIEN.
-   * Lire `editor.getValue()` dans cette fenêtre produit un document hybride —
-   * titre et métadonnées du bon feuillet (ils viennent du MetadataCache),
-   * corps d'un autre (défaut constaté : titre « Al-Malik », corps d'« Ar-Rahim »).
-   *
-   * Le tampon vivant n'existe que pour une raison : rendre la DERNIÈRE FRAPPE
-   * visible sans attendre le cycle d'enregistrement d'Obsidian. Ce besoin
-   * n'existe donc que lorsqu'on vient de taper. Hors de ce cas, `cachedRead()`
-   * est à la fois suffisant et sûr. */
-  private liveBufferIsTrustworthy(): boolean {
-    return this.lastEditorChangeAt > this.lastFileSwitchAt;
-  }
-
   /** Contenu à utiliser pour LE RENDU de l'Aperçu — trois priorités :
    * 1. LOT 3 — Continu LIÉ (voir linkedContinuView()) : le corps VIVANT de
    *    `file` dans Continu (getLiveBody), recomposé avec le frontmatter
@@ -1162,7 +1164,7 @@ export class PreviewView extends ItemView {
    *    fournie au pipeline EXISTANT change (voir §9 du lot, barrière
    *    hyphenation).
    * 2. le tampon vivant d'un MarkdownView, quand il est digne de confiance
-   *    (voir liveBufferIsTrustworthy) — comportement historique inchangé.
+   *    (liveEditorPath), conservé lorsque le focus passe dans l’Aperçu.
    * 3. `cachedRead()` — repli disque historique inchangé. */
   private async readFileForPreview(
     file: TFile,
@@ -1177,7 +1179,7 @@ export class PreviewView extends ItemView {
         return frontmatter + liveBody;
       }
     }
-    if (this.liveBufferIsTrustworthy()) {
+    if (this.liveEditorPath === file.path) {
       const editor = this.editorForFile(file);
       if (editor) return editor.getValue();
     }
@@ -1786,6 +1788,22 @@ export class PreviewView extends ItemView {
    * elle-même : les positions RÉELLES (MetadataCache) et le nombre de blocs
    * de titre artificiels insérés devant chaque feuillet. */
 
+  private static readonly NON_RENDERED_SECTION_TYPES = new Set([
+    "yaml",
+    "footnoteDefinition",
+    "comment",
+    "definition",
+    "text",
+    "element",
+  ]);
+
+  private isNonRenderedBlockSlice(slice: string): boolean {
+    if (!/\S/u.test(slice)) return true;
+    return /^\s{0,3}\[\^[^\]]+\]:/u.test(slice)
+      || /^\s*%%[\s\S]*%%\s*$/u.test(slice)
+      || /^\s{0,3}\[[^\]^][^\]]*\]:\s*\S/u.test(slice);
+  }
+
   /** Sections réelles d'un feuillet, dans l'ordre du fichier, frontmatter
    * YAML exclu — jamais recalculées depuis le texte rendu. `null` si le
    * cache n'a rien à offrir (fichier non indexé, par exemple juste créé). */
@@ -1793,11 +1811,48 @@ export class PreviewView extends ItemView {
     const sections = this.app.metadataCache.getFileCache(file)?.sections;
     if (!sections || !sections.length) return [];
     return sections
-      .filter((section) => section.type !== "yaml" && section.type !== "footnoteDefinition" && section.type !== "comment")
+      .filter((section) => !PreviewView.NON_RENDERED_SECTION_TYPES.has(section.type))
       .map((section) => ({
         start: { line: section.position.start.line, col: section.position.start.col },
         end: { line: section.position.end.line, col: section.position.end.col },
       }));
+  }
+
+  private sectionsFromLiveMarkdown(raw: string): SourceBlockPosition[] {
+    const lines = raw.split(/\r?\n/);
+    return documentLayoutBlocks(raw).map((block) => ({
+      start: { line: block.startLine, col: 0 },
+      end: { line: block.endLine, col: (lines[block.endLine] ?? "").length },
+    }));
+  }
+
+  private cachedSectionsStaleForRaw(raw: string, sections: readonly SourceBlockPosition[]): boolean {
+    const lines = raw.split(/\r?\n/);
+    const coveredLines = new Set<number>();
+    for (const section of sections) {
+      if (section.start.line < 0 || section.end.line >= lines.length || section.end.line < section.start.line) {
+        return true;
+      }
+      const startLineText = lines[section.start.line] ?? "";
+      const endLineText = lines[section.end.line] ?? "";
+      if (section.start.col < 0 || section.start.col > startLineText.length) return true;
+      if (section.end.col < 0 || section.end.col > endLineText.length) return true;
+      if (/\S/u.test(endLineText.slice(section.end.col))) return true;
+      const start = lineColToOffset(raw, { line: section.start.line, ch: section.start.col });
+      const end = lineColToOffset(raw, { line: section.end.line, ch: section.end.col });
+      if (end <= start || !/\S/u.test(raw.slice(start, end))) return true;
+      for (let line = section.start.line; line <= section.end.line; line++) coveredLines.add(line);
+    }
+    for (const block of documentLayoutBlocks(raw)) {
+      const slice = raw.slice(block.startOffset, block.endOffset);
+      if (this.isNonRenderedBlockSlice(slice)) continue;
+      let covered = false;
+      for (let line = block.startLine; line <= block.endLine; line++) {
+        if (coveredLines.has(line)) { covered = true; break; }
+      }
+      if (!covered) return true;
+    }
+    return false;
   }
 
   /** Nombre de blocs de titre artificiel qu'un feuillet issu de `compile()`
@@ -1838,17 +1893,22 @@ export class PreviewView extends ItemView {
       if (map.has(seg.path)) continue; // un feuillet n'apparaît qu'une fois
       const file = this.app.vault.getAbstractFileByPath(seg.path);
       if (!(file instanceof TFile)) continue;
-      const sourceSections = this.realSectionsFor(file);
-      if (!sourceSections.length) continue;
+      let sourceSections = this.realSectionsFor(file);
       const raw = seg.sourceContent ?? await this.readFileForPreview(file);
       checkCurrent?.();
+      const isLiveSource = (this.liveEditorPath === file.path && !!this.editorForFile(file))
+        || this.linkedContinuView()?.getLiveBody(file.path) != null;
+      if (isLiveSource && (!sourceSections.length || this.cachedSectionsStaleForRaw(raw, sourceSections))) {
+        sourceSections = this.sectionsFromLiveMarkdown(raw);
+      }
+      if (!sourceSections.length) continue;
       const blocks: { section: SourceBlockPosition; start: number; end: number }[] = [];
       for (const section of sourceSections) {
         const start = lineColToOffset(raw, { line: section.start.line, ch: section.start.col });
         const end = lineColToOffset(raw, { line: section.end.line, ch: section.end.col });
         const slice = raw.slice(start, end);
-        // Footnote definitions and standalone Obsidian comments emit 0 inline top-level DOM blocks.
-        if (/^\s{0,3}\[\^[^\]]+\]:/u.test(slice) || /^\s*%%[\s\S]*%%\s*$/u.test(slice)) continue;
+        // Footnote definitions, link definitions and standalone Obsidian comments emit 0 inline top-level DOM blocks.
+        if (this.isNonRenderedBlockSlice(slice)) continue;
         const previous = blocks[blocks.length - 1];
         // A replacement spanning the entire separator merges the rendered source blocks.
         if (previous && seg.crossReferenceReplacements?.some((entry) => entry.from <= previous.end && entry.to >= start)) {
@@ -1865,9 +1925,32 @@ export class PreviewView extends ItemView {
       const leadingSkip = typeof seg.titleBlockCount === "number"
         ? seg.titleBlockCount
         : this.titleLeadingSkipFor(file, raw);
-      map.set(seg.path, { leadingSkip, sections: blocks.map((block) => block.section) });
+      const footnotes = this.previewFootnoteDefinitions(file, raw, isLiveSource);
+      map.set(seg.path, { leadingSkip, sections: blocks.map((block) => block.section), raw, footnotes });
     }
     return map;
+  }
+
+  private previewFootnoteDefinitions(file: TFile, raw: string, live: boolean): Map<string, SourceBlockPosition> {
+    const footnotes = new Map<string, SourceBlockPosition>();
+    if (!raw.includes("[^")) return footnotes;
+    const definitions = live ? parseFootnotes(raw).definitions : (this.app.metadataCache.getFileCache(file)?.footnotes ?? [])
+      .map(({ id, position: { start, end } }) => ({
+        id,
+        start: lineColToOffset(raw, { line: start.line, ch: start.col }),
+        end: lineColToOffset(raw, { line: end.line, ch: end.col }),
+      }));
+    for (const definition of definitions) {
+      const { id, start, end } = definition;
+      const text = raw.slice(start, end);
+      const prefix = /^ {0,3}\[\^([^\]]+)\]:[ \t]*/u.exec(text);
+      if (prefix?.[1] !== id || footnotes.has(id)) continue;
+      const from = offsetToLineCol(raw, start + prefix[0].length);
+      const to = offsetToLineCol(raw, end);
+      footnotes.set(id, { start: { line: from.line, col: from.ch }, end: { line: to.line, col: to.ch },
+        text: text.slice(prefix[0].length) });
+    }
+    return footnotes;
   }
 
   /** Dossier-PARTIE auquel appartient un feuillet : l'ancêtre de rôle
@@ -2145,6 +2228,8 @@ export class PreviewView extends ItemView {
       }
     }
 
+    let displayedSourceBlocks = new Map<string, SourceBlockMap>();
+    let footnotePositions: ReturnType<typeof collectPreviewFootnotePositions> = new Map();
     // Create afterVariant callback that chains applySourceMarkers and citation rendering
     const createAfterVariantCallback = (hasSourceMarkers: boolean) => async (container: HTMLElement) => {
       if (hasSourceMarkers) {
@@ -2174,6 +2259,7 @@ export class PreviewView extends ItemView {
       } else {
         await applyPandocCitationPreview(this.app, container, pandocPreviewStyle, pandocBibliographyPath);
       }
+      footnotePositions = collectPreviewFootnotePositions(container, displayedSourceBlocks);
     };
 
     // Même CSS de gabarit pour Scène, Chapitre et Manuscrit (voir helper).
@@ -2253,7 +2339,7 @@ export class PreviewView extends ItemView {
         ...segment,
         text: _renderText ?? segment.text,
       }));
-      const blocksByPath = source.hasContentDerivation ? new Map<string, SourceBlockMap>() : await this.buildBlocksByPath(source.segments, checkCurrent);
+      if (!source.hasContentDerivation) displayedSourceBlocks = await this.buildBlocksByPath(source.segments, checkCurrent);
       checkCurrent();
       const rendered = await renderManuscriptHtmlWithFrontPages(
         this.app,
@@ -2262,7 +2348,7 @@ export class PreviewView extends ItemView {
         source.sourcePath,
         contentVariant,
         (container) => {
-          applyBlockSourceMarkers(container, blocksByPath);
+          applyBlockSourceMarkers(container, displayedSourceBlocks);
         },
         createAfterVariantCallback(true),
         separator,
@@ -2277,9 +2363,13 @@ export class PreviewView extends ItemView {
       checkCurrent();
       const root = this.plugin?.getProjectFolder();
       const relative = root ? relativeLayoutFilePath(root.path, source.sourcePath) : null;
-      const singleBlocks = !source.hasContentDerivation && source.sourcePath
-        ? (await this.buildBlocksByPath([{ path: source.sourcePath, text: source.markdown, sourceContent: source.sourceContent, frontType: null, titleBlockCount: source.titleBlockCount ?? 0 }], checkCurrent)).get(source.sourcePath) ?? null
-        : null;
+      if (!source.hasContentDerivation && source.sourcePath) {
+        displayedSourceBlocks = await this.buildBlocksByPath([{
+          path: source.sourcePath, text: source.markdown, sourceContent: source.sourceContent,
+          frontType: null, titleBlockCount: source.titleBlockCount ?? 0,
+        }], checkCurrent);
+      }
+      const singleBlocks = displayedSourceBlocks.get(source.sourcePath);
       checkCurrent();
       const rendered = await renderManuscriptHtml(
         this.app,
@@ -2361,7 +2451,8 @@ export class PreviewView extends ItemView {
       this.zoomScale,
       this.mode,
       (loadedFrame) => {
-        this.onFrameLoad(generation, loadedFrame, anchor, !!onLoaded);
+        if (loadedFrame.contentDocument && footnotePositions.size) applyPreviewFootnotePositions(loadedFrame.contentDocument, footnotePositions);
+        this.onFrameLoad(generation, loadedFrame, anchor, !!onLoaded, displayedSourceBlocks);
         if (this.closed || generation !== this.refreshGeneration) return;
         if (this.previewFrame === loadedFrame) this.displayedImagePaths = imagePaths;
         if (onLoaded) onLoaded();
@@ -2377,7 +2468,10 @@ export class PreviewView extends ItemView {
 
   /** Iframe lifecycle for the Document preview. */
 
-  private onFrameLoad(generation: number, frame: HTMLIFrameElement, anchor: ScrollAnchor | null, provisional = false): void {
+  private onFrameLoad(
+    generation: number, frame: HTMLIFrameElement, anchor: ScrollAnchor | null, provisional = false,
+    sourceBlocks = new Map<string, SourceBlockMap>(),
+  ): void {
     if (generation !== this.refreshGeneration) {
       frame.remove();
       if (this.pendingFrame === frame) this.pendingFrame = null;
@@ -2401,10 +2495,14 @@ export class PreviewView extends ItemView {
     this.bindSourcePane();
     if (anchor) this.syncingFromEditor = true;
     const previousFrame = this.previewFrame;
+    const previewHadFocus = previousFrame?.contentDocument?.hasFocus?.();
     const followed = previousFrame?.contentDocument?.querySelector<HTMLElement>(".feuillets-preview-followed-block");
-    const caret = previousFrame?.contentDocument?.querySelector<HTMLElement>(".feuillets-preview-caret-marker");
     frame.removeClass("is-preview-frame-loading");
     this.previewFrame = frame;
+    this.textIndex = frame.contentDocument ? indexPreviewText(frame.contentDocument) : null;
+    const pointPath = this.previewPoint?.path;
+    if (pointPath && sourceBlocks.get(pointPath)?.raw !== this.displayedSourceBlocks.get(pointPath)?.raw) this.previewPoint = null;
+    this.displayedSourceBlocks = sourceBlocks;
     this.pendingFrame = null;
     this.frameLoaded = true;
 
@@ -2432,7 +2530,7 @@ export class PreviewView extends ItemView {
       block: { line: Number(followed.getAttribute(SOURCE_START_LINE_ATTR)), col: Number(followed.getAttribute(SOURCE_START_COL_ATTR)), progress: 0, viewportRatio: 0 } }));
     const cursor = this.linkedContinuView()?.getSourcePosition?.();
     if (cursor) this.markSourcePosition(cursor.path, cursor);
-    else if (caret) this.markSourcePosition(caret.dataset.path || "", { line: Number(caret.dataset.line), ch: Number(caret.dataset.ch) });
+    else this.scheduleMarkdownCorrespondence(!previewHadFocus && !!this.liveEditorPath);
     if (this.syncScrollEnabled && !restored) {
       this.applySourceToPreview();
     }
@@ -2450,12 +2548,7 @@ export class PreviewView extends ItemView {
     if (anchor) this.releaseAfterFrame(() => { this.syncingFromEditor = false; });
   }
 
-  /* =================== Clic dans l'Aperçu → éditeur =====================
-   * Navigation EXPLICITE (contrairement au défilement automatique) : rien
-   * n'empêche l'éditeur de prendre le focus, c'est même le but. Un seul
-   * écouteur, posé par délégation sur le DOCUMENT de l'iframe à chaque
-   * chargement — la précédente iframe est de toute façon détachée (voir
-   * onFrameLoad), inutile de désabonner quoi que ce soit. */
+  /* =================== Navigation et sélection dans l'Aperçu ===================== */
 
   /** Installe le gestionnaire de clic délégué. Sans effet si l'iframe n'a
    * pas de `contentDocument` exploitable (sandbox trop strict, iframe déjà
@@ -2463,7 +2556,15 @@ export class PreviewView extends ItemView {
   private bindPreviewBlockClicks(frame: HTMLIFrameElement): void {
     const doc = frame.contentDocument;
     if (!doc || typeof doc.addEventListener !== "function") return;
-    doc.addEventListener("click", (event: MouseEvent) => this.onPreviewBlockClick(event));
+    doc.addEventListener("click", (event: MouseEvent) => {
+      if (frame === this.previewFrame && (event.detail <= 1 || this.linkedContinuView())) this.onPreviewBlockClick(event);
+    });
+    doc.addEventListener("selectionchange", () => {
+      if (frame === this.previewFrame) this.scheduleMarkdownCorrespondence();
+    });
+    doc.defaultView?.addEventListener("blur", () => {
+      if (frame === this.previewFrame) this.scheduleMarkdownCorrespondence();
+    });
     doc.addEventListener("contextmenu", (event: MouseEvent) => { void this.onPreviewBlockContextMenu(frame, event); });
     for (const event of ["wheel", "pointerdown", "keydown"]) doc.addEventListener(event, () => this.onPreviewInteraction(), { passive: true, capture: true });
   }
@@ -2487,7 +2588,7 @@ export class PreviewView extends ItemView {
 
     const blockEl = previewLayoutBlockElement(target);
     if (!blockEl) return;
-    if (blockEl.closest(".feuillets-frontpage")) return;
+    if (blockEl.closest(".feuillets-frontpage, .pdf-page-footnote-content")) return;
 
     const path = blockEl.getAttribute(SOURCE_BLOCK_PATH_ATTR);
     if (!path) return;
@@ -2497,7 +2598,6 @@ export class PreviewView extends ItemView {
 
     event.preventDefault();
     this.onPreviewInteraction();
-
     const verifyTarget = async (): Promise<{ resolved: NonNullable<ReturnType<typeof resolvePreviewLayoutTarget>>; content: string } | null> => {
       if (this.plugin.getProjectFolder()?.path !== root.path || this.app.vault.getAbstractFileByPath(path) !== file) return null;
       const diskContent = await this.app.vault.read(file);
@@ -2717,22 +2817,25 @@ export class PreviewView extends ItemView {
       return;
     }
 
-    event.preventDefault();
+    const continu = this.linkedContinuView();
+    const doc = this.previewFrame?.contentDocument;
+    const selection = doc?.getSelection?.();
+    if (!continu && selection && !selection.isCollapsed) return;
     this.onPreviewInteraction();
     this.markFollowedBlock(this.fragmentsForAnchor({ path, progress: 0,
       block: { line: startLine, col: startCol, progress: 0, viewportRatio: 0 } }));
 
     // A linked Continu keeps its editor; only explicit sheet opening switches to Markdown.
-    const continu = this.linkedContinuView();
-    const position = continu ? this.sourcePositionAtClick(block, event) : { line: startLine, ch: startCol };
-    this.markSourcePosition(path, position);
+    const position = this.sourcePositionAtClick(block, event);
     if (continu) {
+      event.preventDefault();
+      this.markSourcePosition(path, position);
       void this.focusContinuFromPreviewClick(continu, path, position);
       return;
     }
 
     this.lastPreviewScrollAt = 0;
-    void this.openPreviewBlockInEditor(path, { line: startLine, ch: startCol }, { line: endLine, ch: endCol });
+    void this.openPreviewBlockInEditor(path, position);
   }
 
   /** Keep the latest navigation valid through CodeMirror measurement and
@@ -2756,83 +2859,56 @@ export class PreviewView extends ItemView {
     }
   }
 
-  /** Ouvre le feuillet source dans l'éditeur existant (jamais une nouvelle
-   * feuille inutile — même résolveur que le reste de l'aperçu) et place le
-   * curseur en tête du bloc cliqué. Ne touche ni `compileScope`, ni
-   * `previewMode`, ne rerend rien : seule la feuille MARKDOWN change. */
-  private async openPreviewBlockInEditor(
-    path: string,
-    from: { line: number; ch: number },
-    to: { line: number; ch: number }
-  ): Promise<void> {
+  /** Navigue sur un clic simple. Une sélection native est conservée et
+   * reçoit seulement une indication de correspondance dans l'éditeur. */
+  private async openPreviewBlockInEditor(path: string, position: TextPosition): Promise<void> {
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) return;
+    type SourceLeaf = {
+      view?: { file?: unknown; contentEl?: HTMLElement; editor?: PreviewEditorLike };
+    };
 
-    const leaf = this.plugin.getLeafForOpeningFile?.() || this.app.workspace.getLeaf(false);
+    const { workspace } = this.app;
+    const existing = workspace.getLeavesOfType?.("markdown").find((entry) => (entry as SourceLeaf).view?.file === file);
+    const leaf = existing || this.plugin.getLeafForOpeningFile?.() || workspace.getLeaf(false);
     if (!leaf) return;
-
-    /* La navigation vise l'ÉDITEUR, jamais l'Aperçu — même garde-fou que
-       openVisibleFeuillet({ alignFromPreview: true }) contre un scroll
-       TARDIF émis par l'éditeur nouvellement monté (position initiale à
-       l'ouverture, puis `scrollIntoView` juste après) : sans lui, ce
-       scroll-là est pris pour un geste de lecture par `onSourceScroll` et
-       réappliqué à l'Aperçu via `applySourceToPreview` — c'est CE
-       mécanisme, pas un rerendu, qui faisait « remonter » l'Aperçu au clic.
-       Aucune iframe n'est jamais reconstruite ici ; seule sa position de
-       défilement l'était par erreur, corrigée à la source (le scroll-sync
-       ne se déclenche plus du tout pendant cette fenêtre) plutôt que
-       masquée après coup par un `scrollTo()` différé.
-
-       Volontairement PAS de `this.lastPreviewScrollAt = Date.now()` ici :
-       ce champ nourrit le délai générique `SCROLL_SYNC_SUSPEND_MS` (200 ms)
-       qu'`applySourceToPreview` applique à TOUT scroll source suivant, pas
-       seulement à celui du clic — le poser aurait ignoré, par effet de
-       bord, un scroll manuel authentique de l'éditeur survenu dans les 200 ms
-       après le clic (régression constatée : la synchronisation Markdown →
-       Aperçu restait inerte après un clic). `preservingPreviewScrollRequestId`
-       seul suffit : il ne couvre que la fenêtre d'une frame, exactement
-       celle du scroll programmatique de `scrollIntoView` ci-dessous. */
+    this.cancelAutoOpenVisible();
     const requestId = ++this.openVisibleRequestId;
     this.preservingPreviewScrollRequestId = requestId;
 
-    await leaf.openFile(file, { active: true });
-    if (this.closed || requestId !== this.openVisibleRequestId) return;
+    try {
+      if (!existing) await leaf.openFile(file, { active: false });
+      if (this.closed || requestId !== this.openVisibleRequestId) return;
+      const view = (leaf as SourceLeaf).view;
+      const editor = view?.editor;
+      if (!editor || view?.file !== file || !this.editorMatchesPreview(path, editor)) return;
 
-    // Duck-typing volontaire (comme activeMarkdownView) : dans les tests
-    // comme dans certaines vues, `leaf.view` n'est jamais une VRAIE instance
-    // de MarkdownView, seulement un objet qui en a la forme.
-    const view = (leaf as unknown as {
-      view?: { file?: unknown; contentEl?: HTMLElement; editor?: PreviewEditorLike };
-    }).view;
-    const editor = view?.editor;
-    if (!editor || typeof editor.setCursor !== "function") {
-      if (this.preservingPreviewScrollRequestId === requestId) this.preservingPreviewScrollRequestId = null;
-      return;
+      this.synchronizedFeuilletPath = path;
+      this.correspondencePath = path;
+      this.previewPoint = { path, from: position, to: position, head: position };
+      this.bindSourcePane({ file, contentEl: view.contentEl || null });
+      const cm = editor.cm;
+      if (cm) {
+        const offset = this.editorOffset(cm, position);
+        if (offset === null) return;
+        const singleCaret = cm.state.selection.ranges.length === 1 && cm.state.selection.main.empty;
+        cm.dispatch({
+          selection: singleCaret && cm.state.selection.main.head !== offset ? { anchor: offset } : undefined,
+          effects: previewEditorScrollEffect(cm, offset),
+        });
+      } else {
+        editor.setCursor(position);
+        editor.scrollIntoView({ from: position, to: position });
+      }
+      this.markSourcePosition(path, position);
+      this.scheduleMarkdownCorrespondence();
+    } finally {
+      this.releaseAfterFrame(() => {
+        if (this.preservingPreviewScrollRequestId !== requestId) return;
+        this.sourceScrollTop = this.syncScroller?.scrollTop ?? null;
+        this.preservingPreviewScrollRequestId = null;
+      });
     }
-
-    this.synchronizedFeuilletPath = file.path;
-    this.app.workspace.setActiveLeaf(leaf, { focus: true });
-
-    /* Brancher le suivi AVANT de bouger le curseur : `scrollIntoView`
-       ci-dessous peut émettre un `scroll` sur ce panneau, et c'est
-       précisément `preservingPreviewScrollRequestId` (posé plus haut) qui
-       doit l'intercepter côté `onSourceScroll` — le brancher après aurait
-       laissé passer ce premier scroll sans écouteur pour le voir. */
-    this.bindSourcePane({
-      file: view?.file instanceof TFile ? view.file : file,
-      contentEl: view?.contentEl || null,
-    });
-
-    // Le curseur SEUL : jamais de sélection du paragraphe entier, qu'une
-    // frappe distraite pourrait remplacer par inadvertance.
-    editor.setCursor(from);
-    editor.scrollIntoView({ from, to }, true);
-    editor.focus();
-
-    this.releaseAfterFrame(() => {
-      if (this.preservingPreviewScrollRequestId !== requestId) return;
-      this.preservingPreviewScrollRequestId = null;
-    });
   }
 
   /** Rend les champs déjà présents sur la page de titre cliquables. Le DOM
@@ -3238,14 +3314,14 @@ export class PreviewView extends ItemView {
      vue Scrivening (plusieurs feuillets dans un seul panneau), qui expose
      ses propres repères de scène. */
 
-  private activeMarkdownView(): { file: TFile | null; contentEl: HTMLElement | null } | null {
+  private activeMarkdownView(): { file: TFile | null; contentEl: HTMLElement | null; editor?: PreviewEditorLike } | null {
     const workspace = this.app.workspace as unknown as {
       getActiveViewOfType?<T>(type: unknown): T | null;
-      getLeavesOfType?(type: string): Array<{ view?: { file?: unknown; contentEl?: HTMLElement } }>;
+      getLeavesOfType?(type: string): Array<{ view?: { file?: unknown; contentEl?: HTMLElement; editor?: PreviewEditorLike } }>;
       getActiveFile?(): unknown;
     };
-    const view = workspace.getActiveViewOfType?.<{ file?: unknown; contentEl?: HTMLElement }>(MarkdownView);
-    if (view) return { file: view.file instanceof TFile ? view.file : null, contentEl: view.contentEl || null };
+    const view = workspace.getActiveViewOfType?.<{ file?: unknown; contentEl?: HTMLElement; editor?: PreviewEditorLike }>(MarkdownView);
+    if (view) return { file: view.file instanceof TFile ? view.file : null, contentEl: view.contentEl || null, editor: view.editor };
 
     /* Repli (et seul chemin dans les tests) : la feuille Markdown dont le
        fichier EST le fichier actif. Sans repère de focus disponible, c'est
@@ -3255,7 +3331,7 @@ export class PreviewView extends ItemView {
     for (const leaf of workspace.getLeavesOfType?.("markdown") || []) {
       const candidate = leaf?.view;
       if (candidate?.file instanceof TFile && candidate.file.path === active.path) {
-        return { file: candidate.file, contentEl: candidate.contentEl || null };
+        return { file: candidate.file, contentEl: candidate.contentEl || null, editor: candidate.editor };
       }
     }
     return null;
@@ -3323,11 +3399,14 @@ export class PreviewView extends ItemView {
       this.syncingFromPreview = false;
       if (scroller && typeof scroller.addEventListener === "function") {
         const handler = (): void => this.onSourceScroll();
-        const interact = (): void => {
+        const interact = (event: Event): void => {
           this.openVisibleRequestId++;
           this.preservingPreviewScrollRequestId = null;
           this.syncingFromPreview = false;
           this.lastPreviewScrollAt = 0;
+          if (event.type === "wheel" || event.type === "pointerdown") {
+            this.lastEditorCursorRevealAt = 0;
+          }
         };
         scroller.addEventListener("scroll", handler);
         for (const event of ["wheel", "pointerdown", "keydown"]) scroller.addEventListener(event, interact, { passive: true, capture: true });
@@ -3355,6 +3434,7 @@ export class PreviewView extends ItemView {
     this.syncingFromPreview = false;
     this.lastSourceScrollAt = 0;
     this.lastPreviewScrollAt = 0;
+    this.lastEditorCursorRevealAt = 0;
     this.cancelFrame(this.syncHandle);
     this.syncHandle = null;
     this.syncJob = null;
@@ -3383,12 +3463,21 @@ export class PreviewView extends ItemView {
     this.scheduleSync(() => this.applySourceToPreview());
   }
 
+  private cancelAutoOpenVisible(): void {
+    if (this.autoOpenVisibleTimer !== null && typeof window !== "undefined") {
+      window.clearTimeout(this.autoOpenVisibleTimer);
+      this.autoOpenVisibleTimer = null;
+    }
+  }
+
   private onPreviewInteraction(): void {
+    this.cancelAutoOpenVisible();
     this.openVisibleRequestId++;
     this.preservingPreviewScrollRequestId = null;
     this.syncingFromEditor = false;
     this.syncingFromPreview = false;
     this.lastSourceScrollAt = 0;
+    this.lastEditorCursorRevealAt = 0;
     this.lastPreviewScrollAt = Date.now();
     this.cancelFrame(this.syncHandle);
     this.syncHandle = null;
@@ -3711,53 +3800,31 @@ export class PreviewView extends ItemView {
       && element.getBoundingClientRect().height > 0);
   }
 
-  private sourceTextNodes(fragments: HTMLElement[]): Text[] | null {
-    const source = fragments[0]?.getAttribute(SOURCE_TEXT_ATTR);
-    if (source === null || source === undefined) return null;
-    const nodes: Text[] = [];
-    for (const fragment of fragments) {
-      const walker = fragment.ownerDocument.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) nodes.push(node as Text);
+  private getPreviewTextIndex(): ReturnType<typeof indexPreviewText> | null {
+    if (!this.textIndex && this.previewFrame?.contentDocument) {
+      this.textIndex = indexPreviewText(this.previewFrame.contentDocument);
     }
-    return nodes;
+    return this.textIndex;
   }
 
-  private sourceRange(fragments: HTMLElement[], position: { line: number; ch: number }): Range | null {
-    const nodes = this.sourceTextNodes(fragments);
-    if (!nodes?.length) return null;
-    const first = fragments[0];
-    const startLine = Number(first.getAttribute(SOURCE_START_LINE_ATTR));
-    const source = first.getAttribute(SOURCE_TEXT_ATTR) || "";
-    const sourceOffset = lineColToOffset(source, {
-      line: position.line - startLine,
-      ch: position.ch - (position.line === startLine ? Number(first.getAttribute(SOURCE_START_COL_ATTR)) : 0),
-    });
-    let offset = sourceOffsetToRenderedOffset(source, nodes.map((node) => node.data).join(""), sourceOffset, blockSourceReplacements(first));
-    if (offset === null) return null;
-    for (const node of nodes) {
-      if (offset < node.length || node === nodes[nodes.length - 1]) {
-        const range = node.ownerDocument.createRange();
-        const start = Math.min(offset, Math.max(0, node.length - 1));
-        range.setStart(node, start);
-        range.setEnd(node, Math.min(node.length, start + 1));
-        return range;
-      }
-      offset -= node.length;
-    }
-    return null;
+  private textBlockAt(path: string, position: TextPosition) {
+    return this.getPreviewTextIndex()?.paths.get(path)?.find((block) =>
+      compareTextPositions(block.start, position) <= 0 && compareTextPositions(position, block.end) <= 0);
   }
 
-  private markSourcePosition(path: string, position: { line: number; ch: number }): HTMLElement | null {
+  private markSourcePosition(path: string, position: TextPosition): HTMLElement | null {
     const doc = this.previewFrame?.contentDocument;
     if (!doc?.body) return null;
     doc.querySelector(".feuillets-preview-caret-marker")?.remove();
-    const fragments = this.fragmentsForAnchor({ path, progress: 0,
-      block: { line: position.line, col: position.ch, progress: 0, viewportRatio: 0 } });
-    if (!fragments.length) return null;
-    const range = this.sourceRange(fragments, position);
+    const block = this.textBlockAt(path, position);
+    const blocks = this.getPreviewTextIndex()?.paths.get(path);
+    const fallback = block ?? blocks?.find((candidate) => candidate.start.line >= position.line) ?? blocks?.[blocks.length - 1];
+    const fragment = fallback?.fragments.find((candidate) => candidate.getBoundingClientRect().height > 0);
+    if (!fragment) return null;
+    const range = block?.caretAt(position);
     const lineRect = range?.getBoundingClientRect();
     const precise = !!lineRect && lineRect.height > 0;
-    const rect = precise ? lineRect : fragments[0].getBoundingClientRect();
+    const rect = precise ? lineRect : fragment.getBoundingClientRect();
     const marker = createFrameElement(doc, "span");
     marker.classList.add("feuillets-preview-caret-marker");
     marker.classList.toggle("is-block-fallback", !precise);
@@ -3766,7 +3833,7 @@ export class PreviewView extends ItemView {
     marker.dataset.line = String(position.line);
     marker.dataset.ch = String(position.ch);
     marker.dataset.precision = precise ? "line" : "block";
-    const bounds = range?.startContainer.parentElement?.closest(`[${SOURCE_BLOCK_PATH_ATTR}]`)?.getBoundingClientRect() || fragments[0].getBoundingClientRect();
+    const bounds = range?.startContainer.parentElement?.closest(`[${SOURCE_BLOCK_PATH_ATTR}]`)?.getBoundingClientRect() || fragment.getBoundingClientRect();
     marker.style.left = `${Math.max(0, bounds.left - 6)}px`;
     marker.style.top = `${rect.top}px`;
     marker.style.height = `${precise ? rect.height : Math.min(12, rect.height)}px`;
@@ -3774,13 +3841,169 @@ export class PreviewView extends ItemView {
     return marker;
   }
 
+  private revealCaretMarker(marker: HTMLElement | null, fromFocusedMarkdown = false): boolean {
+    const viewport = this.previewViewport;
+    if (!marker || !viewport || this.syncingFromPreview || this.preservingPreviewScrollRequestId !== null) return false;
+    if (!fromFocusedMarkdown && Date.now() - this.lastPreviewScrollAt < SCROLL_SYNC_SUSPEND_MS) return false;
+    const rect = marker.getBoundingClientRect();
+    const top = this.frameTopWithinScroll() + rect.top - viewport.scrollTop;
+    const bottom = top + rect.height;
+    if (top >= 0 && bottom <= viewport.clientHeight) return false;
+    const delta = top + rect.height / 2 - viewport.clientHeight / 2;
+    const target = Math.max(0, Math.min(scrollableAmount(viewport), viewport.scrollTop + delta));
+    if (Math.abs(target - viewport.scrollTop) < 1) return false;
+    this.syncingFromEditor = true;
+    viewport.scrollTop = target;
+    this.releaseAfterFrame(() => { this.syncingFromEditor = false; });
+    return true;
+  }
+
+  private editorMatchesPreview(path: string, editor: PreviewEditorLike): boolean {
+    const raw = this.displayedSourceBlocks.get(path)?.raw;
+    if (raw === undefined) return !this.textIndex;
+    const cm = editor.cm;
+    if (!cm) return editor.getValue() === raw;
+    const doc = cm.state.doc;
+    const cache = this.verifiedEditorText.get(cm);
+    if (cache?.doc === doc && cache.raw === raw) return cache.matches;
+    const matches = doc.toString() === raw.replace(/\r\n/g, "\n");
+    this.verifiedEditorText.set(cm, { doc, raw, matches });
+    return matches;
+  }
+
+  private editorOffset(cm: CursorEditorView, position: TextPosition): number | null {
+    if (position.line < 0 || position.line >= cm.state.doc.lines) return null;
+    const line = cm.state.doc.line(position.line + 1);
+    return position.ch >= 0 && position.ch <= line.length ? line.from + position.ch : null;
+  }
+
+  private editorPosition(cm: CursorEditorView, offset: number): TextPosition {
+    const line = cm.state.doc.lineAt(offset);
+    return { line: line.number - 1, ch: offset - line.from };
+  }
+
+  private clearMarkdownCorrespondence(): void {
+    this.cancelFrame(this.correspondenceHandle);
+    this.correspondenceHandle = null;
+    this.revealCorrespondence = false;
+    this.previewPoint = null;
+    this.correspondencePath = null;
+    const doc = this.previewFrame?.contentDocument;
+    doc?.querySelector(".feuillets-preview-caret-marker")?.remove();
+    showPreviewTextHighlight(doc);
+    if (this.correspondenceEditor) showEditorCorrespondence(this.correspondenceEditor, null);
+    this.correspondenceEditor = null;
+  }
+
+  private scheduleMarkdownCorrespondence(reveal = false): void {
+    if (this.closed || this.linkedContinuView() || typeof this.previewFrame?.contentDocument?.getSelection !== "function") return;
+    this.revealCorrespondence ||= reveal;
+    if (this.correspondenceHandle) return;
+    this.correspondenceHandle = this.requestFrame(() => {
+      this.correspondenceHandle = null;
+      const reveal = this.revealCorrespondence;
+      this.revealCorrespondence = false;
+      this.updateMarkdownCorrespondence(reveal);
+    });
+  }
+
+  private readPreviewSelection(doc: Document): PreviewSourceSelection | null {
+    const selection = doc.getSelection();
+    if (!doc.hasFocus() || !selection?.rangeCount || selection.isCollapsed) return null;
+    const range = selection.getRangeAt(0);
+    const point = (node: Node, offset: number, previous: boolean) => {
+      const element = node.parentElement?.closest(`[${SOURCE_BLOCK_PATH_ATTR}]`);
+      return element ? this.textIndex?.elements.get(element)?.pointAt(node, offset, previous) : null;
+    };
+    const from = point(range.startContainer, range.startOffset, false);
+    const to = point(range.endContainer, range.endOffset, true);
+    if (!from || !to || from.path !== to.path || compareTextPositions(from, to) >= 0) return null;
+    const backwards = selection.focusNode === range.startContainer && selection.focusOffset === range.startOffset;
+    return { path: from.path, from, to, head: backwards ? from : to };
+  }
+
+  private showMarkdownCorrespondence(cm: CursorEditorView, source: PreviewSourceSelection, nativeSelection: boolean): void {
+    if (this.correspondenceEditor && this.correspondenceEditor !== cm) {
+      showEditorCorrespondence(this.correspondenceEditor, null);
+    }
+    this.correspondenceEditor = cm;
+    if (cm.hasFocus) {
+      showEditorCorrespondence(cm, null);
+      return;
+    }
+    const offset = this.editorOffset(cm, source.head);
+    const from = this.editorOffset(cm, source.from);
+    const to = this.editorOffset(cm, source.to);
+    if (offset === null || from === null || to === null) {
+      showEditorCorrespondence(cm, null);
+      return;
+    }
+    if (nativeSelection) {
+      showEditorCorrespondence(cm, { path: source.path, from, to });
+      if (this.previewFrame?.contentDocument?.hasFocus()) {
+        const reveal = previewEditorScrollEffect(cm, offset);
+        if (reveal) {
+          this.syncingFromPreview = true;
+          cm.dispatch({ effects: reveal });
+          this.releaseAfterFrame(() => { this.syncingFromPreview = false; });
+        }
+      }
+    } else {
+      const line = cm.state.doc.lineAt(offset);
+      const word = previewWordAt(line.text, offset - line.from);
+      showEditorCorrespondence(cm, {
+        path: source.path, caret: offset, from: word ? line.from + word.from : offset, to: word ? line.from + word.to : offset,
+      });
+    }
+  }
+
+  private updateMarkdownCorrespondence(reveal: boolean): void {
+    const doc = this.previewFrame?.contentDocument;
+    if (this.closed || this.linkedContinuView() || !doc) return;
+    const active = this.activeMarkdownView();
+    const activePath = active?.file?.path;
+    const previewSelection = this.readPreviewSelection(doc);
+    const path = previewSelection?.path ?? this.previewPoint?.path ?? activePath ?? this.correspondencePath ?? this.syncSourcePath;
+    const file = path && this.app.vault.getAbstractFileByPath(path);
+    const editor = file instanceof TFile ? activePath === path && active?.editor ? active.editor : this.editorForFile(file) : null;
+    if (!path || !editor || !this.getPreviewTextIndex()?.paths.has(path) || !this.editorMatchesPreview(path, editor)) {
+      this.clearMarkdownCorrespondence();
+      return;
+    }
+    this.correspondencePath = path;
+    const cm = editor.cm;
+    if (cm?.hasFocus) this.previewPoint = null;
+    const cursor = editor.getCursor?.();
+    const main = cm?.state.selection.main;
+    const head = main && cm ? this.editorPosition(cm, main.head) : cursor;
+    if (!head) return;
+    const from = main && cm ? this.editorPosition(cm, main.from) : head;
+    const to = main && cm ? this.editorPosition(cm, main.to) : head;
+    const source = previewSelection ?? this.previewPoint ?? { path, from, to, head };
+    const marker = this.markSourcePosition(path, source.head);
+    if (cm) this.showMarkdownCorrespondence(cm, source, !!previewSelection || (!this.previewPoint && !main?.empty));
+
+    if (previewSelection || this.previewPoint || doc.hasFocus()) {
+      showPreviewTextHighlight(doc);
+    } else if (main && !main.empty) {
+      const ranges = this.textIndex?.paths.get(path)?.flatMap((block) => block.selectionBetween(from, to)) ?? [];
+      showPreviewTextHighlight(doc, "selection", ranges);
+    } else {
+      showPreviewTextHighlight(doc, "word", this.textBlockAt(path, head)?.wordAt(head));
+    }
+    if (reveal && !doc.hasFocus() && !this.previewPoint && this.revealCaretMarker(marker, true)) {
+      this.lastEditorCursorRevealAt = Date.now();
+    }
+  }
+
   onEditorCursorChanged(change: EditorCursorChange): void {
-    if (this.closed || this.linkedContinuView() || this.activeMarkdownView()?.file?.path !== change.filePath) return;
-    const file = this.app.vault.getAbstractFileByPath(change.filePath);
-    if (!(file instanceof TFile)) return;
-    const editor = this.editorForFile(file);
-    if (!editor) return;
-    this.markSourcePosition(change.filePath, offsetToLineCol(editor.getValue(), change.cursorOffset));
+    if (this.closed || this.linkedContinuView()) return;
+    const active = this.activeMarkdownView();
+    if (active?.file && active.file.path !== change.filePath) return;
+    if (active?.editor?.cm && change.view && active.editor.cm !== change.view) return;
+    if (!active && this.correspondencePath !== change.filePath && this.syncSourcePath !== change.filePath) return;
+    if (change.docChanged || change.view?.hasFocus) this.previewPoint = null;
+    this.scheduleMarkdownCorrespondence(!change.focusChanged && change.selectionSet !== false);
   }
 
   onContinuSelectionChanged(source: ContinuSourceView): void {
@@ -3788,37 +4011,22 @@ export class PreviewView extends ItemView {
     const position = source.getSourcePosition?.();
     if (!position) return;
     const marker = this.markSourcePosition(position.path, position);
-    const viewport = this.previewViewport;
-    if (!marker || !viewport || this.syncingFromPreview) return;
-    const rect = marker.getBoundingClientRect();
-    const top = this.frameTopWithinScroll() + rect.top - viewport.scrollTop;
-    const delta = top < 0 ? top : Math.max(0, top + rect.height - viewport.clientHeight);
-    if (Math.abs(delta) < 1) return;
-    this.syncingFromEditor = true;
-    viewport.scrollTop += delta;
-    this.releaseAfterFrame(() => { this.syncingFromEditor = false; });
+    this.revealCaretMarker(marker);
   }
 
-  private sourcePositionAtClick(block: Element, event: { clientX?: number; clientY?: number }): { line: number; ch: number } {
+  private sourcePositionAtClick(block: Element, event: { clientX?: number; clientY?: number }): TextPosition {
     const line = Number(block.getAttribute(SOURCE_START_LINE_ATTR));
     const ch = Number(block.getAttribute(SOURCE_START_COL_ATTR));
     if (event.clientX === undefined || event.clientY === undefined) return { line, ch };
-    const path = block.getAttribute(SOURCE_BLOCK_PATH_ATTR) || "";
-    const fragments = this.fragmentsForAnchor({ path, progress: 0, block: { line, col: ch, progress: 0, viewportRatio: 0 } });
-    const nodes = this.sourceTextNodes(fragments);
     const doc = this.previewFrame?.contentDocument;
     const caret = doc?.caretPositionFromPoint?.(event.clientX, event.clientY);
-    if (!caret || !nodes?.includes(caret.offsetNode as Text)) return { line, ch };
-    let offset = caret.offset;
-    for (const node of nodes) {
-      if (node === caret.offsetNode) break;
-      offset += node.length;
-    }
-    const source = fragments[0].getAttribute(SOURCE_TEXT_ATTR) || "";
-    const sourceOffset = renderedOffsetToSourceOffset(source, nodes.map((node) => node.data).join(""), offset, blockSourceReplacements(fragments[0]));
-    if (sourceOffset === null) return { line, ch };
-    const position = offsetToLineCol(source, sourceOffset);
-    return { line: line + position.line, ch: position.ch + (position.line === 0 ? ch : 0) };
+    // Older mobile WebKit only provides the Range variant of this API.
+    const legacyDoc: { caretRangeFromPoint?(x: number, y: number): Range | null } | null | undefined = doc;
+    const legacy = typeof doc?.caretPositionFromPoint !== "function" ? legacyDoc?.caretRangeFromPoint?.(event.clientX, event.clientY) : null;
+    const node = caret?.offsetNode ?? legacy?.startContainer;
+    if (!node) return { line, ch };
+    const point = this.getPreviewTextIndex()?.elements.get(block)?.pointAt(node, caret?.offset ?? legacy?.startOffset ?? 0);
+    return point ? { line: point.line, ch: point.ch } : { line, ch };
   }
 
   private markFollowedBlock(fragments: HTMLElement[]): void {
@@ -3888,6 +4096,8 @@ export class PreviewView extends ItemView {
       this.releaseAfterFrame(() => { this.syncingFromEditor = false; });
       return;
     }
+
+    if (Date.now() - this.lastEditorCursorRevealAt < SCROLL_SYNC_SUSPEND_MS) return;
 
     const target = this.previewTarget();
     if (target == null) return;
@@ -4155,6 +4365,7 @@ export class PreviewView extends ItemView {
     this.applyPreviewToSource();
     this.releaseAfterFrame(() => {
       if (this.preservingPreviewScrollRequestId !== requestId) return;
+      this.sourceScrollTop = this.syncScroller?.scrollTop ?? null;
       this.preservingPreviewScrollRequestId = null;
     });
   }
@@ -4442,6 +4653,7 @@ export class PreviewView extends ItemView {
     let block: ScrollAnchor["block"] = null;
     let blockTop = -Infinity;
     for (const element of Array.from(doc.querySelectorAll<HTMLElement>(`[${SOURCE_BLOCK_PATH_ATTR}]`))) {
+      if (element.classList?.contains("pdf-page-footnote-content")) continue;
       const rect = element.getBoundingClientRect();
       const top = stackTop + rect.top;
       if (rect.height <= 0 || top > position || top < blockTop) continue;
@@ -4609,6 +4821,9 @@ export class PreviewView extends ItemView {
 
   async onClose(): Promise<void> {
     this.closed = true;
+    this.clearMarkdownCorrespondence();
+    this.textIndex = null;
+    this.displayedSourceBlocks.clear();
     this.watchedCrossReferenceScope = undefined;
     this.renderingImagePaths.clear();
     this.displayedImagePaths.clear();

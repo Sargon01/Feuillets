@@ -103,7 +103,7 @@ import {
 } from "./utils/cm-pandoc-citation-live-preview.js";
 import { wakeAllPandocCitationCatalogViews } from "./services/pandoc-citation-preview.js";
 import { createEditorImageCaptionExtension } from "./utils/cm-editor-image-caption.js";
-import { createEditorCursorTrackingExtension, type EditorCursorChange, type EditorCursorListener } from "./services/editor-cursor-tracking.js";
+import { createEditorCursorTrackingExtension, editorCorrespondenceExtension, type EditorCursorChange, type EditorCursorListener } from "./services/editor-cursor-tracking.js";
 import {
   registerPandocCitationReadingMode,
   refreshPandocCitationReadingModeViews,
@@ -745,8 +745,10 @@ class FeuilletsPlugin extends Plugin {
   }
 
   notifyEditorCursorChanged(change: EditorCursorChange): void {
-    this.updateSelectionStatusBar();
-    for (const listener of this._editorCursorListeners) listener(change);
+    if (change.selectionSet !== false) {
+      this.updateSelectionStatusBar();
+      for (const listener of this._editorCursorListeners) listener(change);
+    }
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_PREVIEW)) {
       if (leaf.isDeferred) continue;
       if (leaf.view instanceof PreviewView) leaf.view.onEditorCursorChanged(change);
@@ -991,9 +993,9 @@ class FeuilletsPlugin extends Plugin {
         : pandocCitationExtension
     );
     this.registerEditorExtension(createEditorImageCaptionExtension(() => this.settings));
-    this.registerEditorExtension(createEditorCursorTrackingExtension((change) => {
-      this.notifyEditorCursorChanged(change);
-    }));
+    this.registerEditorExtension([editorCorrespondenceExtension,
+      createEditorCursorTrackingExtension((change) => this.notifyEditorCursorChanged(change)),
+    ]);
     registerPandocCitationReadingMode(this);
     const notifyPreviewFileChange = (file: TAbstractFile, oldPath?: string, created = false) => {
       if (!(file instanceof TFile) && !(file instanceof TFolder)) return;
