@@ -397,7 +397,7 @@ test("Continu and Preview follow the active reader", async (t) => {
         f.api.createEditorCursorTrackingExtension((change) => f.plugin.notifyEditorCursorChanged(change)),
       ] }) });
       f.sourceLeaf.view.contentEl = host;
-      f.sourceLeaf.view.editor = { getValue: () => f.markdown.state.doc.toString() };
+      f.sourceLeaf.view.editor = { cm: f.markdown, getValue: () => f.markdown.state.doc.toString() };
       f.view.bindSourcePane();
       f.cursorSignals = [];
       f.plugin.registerEditorCursorListener((change) => f.cursorSignals.push(change));
@@ -405,6 +405,12 @@ test("Continu and Preview follow the active reader", async (t) => {
       f.markdown.dispatch({ effects: f.api.EditorView.scrollIntoView(f.markdown.state.doc.line(5).from, { y: "start", yMargin: 20 }) });
       await f.idle();
       await f.read(4);
+      const position = { line: 4, ch: 50 };
+      const target = f.view.textBlockAt(f.files[4].path, position).caretAt(position).getBoundingClientRect();
+      f.view.syncingFromEditor = true;
+      f.view.previewViewport.scrollTop = f.view.frameTopWithinScroll() + target.top - 80;
+      await f.idle();
+      f.view.syncingFromEditor = false;
       return { source: f.markdown.scrollDOM.scrollTop, preview: f.view.previewViewport.scrollTop,
         pages: f.view.previewFrame.contentDocument.querySelectorAll(".pdf-page").length };
     });
@@ -560,7 +566,7 @@ test("Continu and Preview follow the active reader", async (t) => {
         f.api.createEditorCursorTrackingExtension((change) => f.plugin.notifyEditorCursorChanged(change)),
       ] }) });
       f.sourceLeaf.view.contentEl = host;
-      f.sourceLeaf.view.editor = { getValue: () => f.markdown.state.doc.toString() };
+      f.sourceLeaf.view.editor = { cm: f.markdown, getValue: () => f.markdown.state.doc.toString() };
       const block = f.paragraph(4, 0);
       block.setAttribute("data-source-start-line", "0");
       block.setAttribute("data-source-start-col", "0");
@@ -575,6 +581,12 @@ test("Continu and Preview follow the active reader", async (t) => {
         f.markdown.dispatch({ changes: { from: 0, to: f.markdown.state.doc.length, insert: source } });
         block.setAttribute("data-source-text", source);
         block.innerHTML = html;
+        const lines = source.split("\n");
+        block.setAttribute("data-source-end-line", String(lines.length - 1));
+        block.setAttribute("data-source-end-col", String(lines.at(-1).length));
+        // The fixture replaces both source and preview in place, emulating a frame swap.
+        f.view.displayedSourceBlocks.set(f.files[4].path, { raw: source });
+        f.view.textIndex = null;
         await f.idle();
         f.view.previewViewport.scrollTop += block.getBoundingClientRect().top + f.view.frameTopWithinScroll() - f.view.previewViewport.scrollTop - 80;
         await f.idle();

@@ -25,7 +25,9 @@
  */
 
 import { frenchTypography } from "../utils/core.js";
-import { parser } from "@lezer/markdown";
+import { GFM, parser } from "@lezer/markdown";
+import { decodeXmlEntities } from "../utils/xml.js";
+import { footnoteCallId, footnoteCallsInOrder } from "../services/footnote-dom.js";
 import { joinCompiledSegments } from "../services/compile-segments.js";
 import {
   documentLayoutBlocks,
@@ -173,7 +175,12 @@ export type SourceBlockPosition = { start: SourceLineCol; end: SourceLineCol; te
 /** Repères d'un feuillet : ses sections réelles, dans l'ordre du fichier
  * (frontmatter déjà exclu), et le nombre de blocs de titre ARTIFICIELS que
  * PreviewView a insérés devant elles dans le rendu. */
-export type SourceBlockMap = { leadingSkip: number; sections: SourceBlockPosition[] };
+export type SourceBlockMap = {
+  leadingSkip: number;
+  sections: SourceBlockPosition[];
+  raw?: string;
+  footnotes?: Map<string, SourceBlockPosition>;
+};
 
 /** Chemin du feuillet porté par un BLOC repéré ligne à ligne.
  *
@@ -278,6 +285,15 @@ function stampBlockSourceAttributes(el: Element, path: string, pos: SourceBlockP
   markNestedImages(el, pos.text);
 }
 
+function isNonBodyBlockElement(el: Element): boolean {
+  const tag = el.tagName?.toLowerCase();
+  if (el.classList?.contains("footnotes")) return true;
+  // Obsidian renders both standalone comments and lines containing only NBSP
+  // as paragraphs. They can stay in the page layout without consuming a source block.
+  if (tag === "p" && !el.children.length && !(el.textContent || "").trim()) return true;
+  return false;
+}
+
 /** Repérage fail-closed pour un feuillet rendu seul (sans marqueur textuel
  * `FEUILLETS-SRC:`, ex. mode Scène). Abandonne dès que le nombre d'éléments
  * DOM réels ne correspond pas exactement à `leadingSkip + sections.length`. */
@@ -287,7 +303,7 @@ export function applySingleFileBlockSourceMarkers(
   info: SourceBlockMap | null | undefined,
 ): void {
   if (!path || !info || !info.sections.length) return;
-  const children = Array.from(containerEl.children);
+  const children = Array.from(containerEl.children).filter((el) => !isNonBodyBlockElement(el));
   const need = info.leadingSkip + info.sections.length;
   if (children.length !== need) return;
   children.slice(info.leadingSkip).forEach((el, i) => stampBlockSourceAttributes(el, path, info.sections[i]));
@@ -309,7 +325,7 @@ export function applyBlockSourceMarkers(
     const collected: Element[] = [];
     let node: Element | null = marker.nextElementSibling;
     while (node && !isSourceMarkerElement(node) && collected.length < need) {
-      collected.push(node);
+      if (!isNonBodyBlockElement(node)) collected.push(node);
       node = node.nextElementSibling;
     }
     if (collected.length < need) continue; // pas assez de blocs avant le feuillet suivant : abandon fail-closed
@@ -321,6 +337,62 @@ export function applyBlockSourceMarkers(
 
 
 type TextOffsets = { source: Array<number | null>; rendered: Array<number | null> };
+const textOffsetParser = parser.configure(GFM);
+const markdownDelimiters = new Set([
+  "EmphasisMark", "StrikethroughMark", "HeaderMark", "QuoteMark", "ListMark",
+  "CodeMark", "CodeInfo", "TableDelimiter", "HardBreak", "HTMLTag",
+]);
+
+type PreviewFootnote = { path: string; position: SourceBlockPosition };
+
+/** Reuses the rendered call's ID so that namespaced and renumbered notes
+ * retain the coordinates of their original definition after pagination. */
+export function collectPreviewFootnotePositions(
+  container: HTMLElement, sources: ReadonlyMap<string, SourceBlockMap>,
+): Map<string, PreviewFootnote> {
+  const positions = new Map<string, PreviewFootnote>();
+  const ambiguous = new Set<string>();
+  const blocks = new Set(Array.from(container.querySelectorAll("sup.footnote-ref"),
+    (call) => call.closest(`[${SOURCE_BLOCK_PATH_ATTR}]`)));
+  for (const block of blocks) {
+    if (!block) continue;
+    const path = block.getAttribute(SOURCE_BLOCK_PATH_ATTR);
+    if (!path) continue;
+    const definitions = sources.get(path)?.footnotes;
+    if (!definitions?.size) continue;
+    const text = block.getAttribute(SOURCE_TEXT_ATTR) ?? "";
+    const labels: Array<string | null> = [];
+    textOffsetParser.parse(text).iterate({
+      enter(node) {
+        if (node.name !== "Link") return;
+        if (text[node.from - 1] === "^") labels.push(null);
+        else if (text.startsWith("[^", node.from)) labels.push(text.slice(node.from + 2, node.to - 1));
+      },
+    });
+    const calls = footnoteCallsInOrder(block);
+    if (calls.length !== labels.length) continue;
+    calls.forEach((call, index) => {
+      const id = footnoteCallId(call);
+      const label = labels[index];
+      if (!id || ambiguous.has(id) || !label) return;
+      const position = definitions.get(label);
+      if (!position) return;
+      const previous = positions.get(id);
+      if (previous && previous.position !== position) {
+        ambiguous.add(id);
+        positions.delete(id);
+      } else positions.set(id, { path, position });
+    });
+  }
+  return positions;
+}
+
+export function applyPreviewFootnotePositions(doc: Document, positions: ReadonlyMap<string, PreviewFootnote>): void {
+  for (const content of Array.from(doc.querySelectorAll(".pdf-page-footnote-content"))) {
+    const position = positions.get(content.parentElement?.id ?? "");
+    if (position) stampBlockSourceAttributes(content, position.path, position.position);
+  }
+}
 
 /** Checks the actual typography output before mapping its visible characters. */
 function verifiedTextOffsets(source: string, rendered: string): TextOffsets | null {
@@ -341,12 +413,30 @@ function verifiedTextOffsets(source: string, rendered: string): TextOffsets | nu
     if (index !== source.length || spans.length !== text.length) continue;
     const hidden = new Uint8Array(text.length);
     const hide = (from: number, to: number): void => { hidden.fill(1, from, to); };
-    parser.parse(text).iterate({
+    const entities = new Map<number, { to: number; value: string }>();
+    textOffsetParser.parse(text).iterate({
       enter(node) {
-        if (node.name === "Image" || node.name === "InlineCode" || node.name === "FencedCode" || node.name === "CodeBlock") return false;
-        if (node.name === "EmphasisMark" || node.name === "HardBreak") hide(node.from, node.to);
+        if (node.name === "Image") {
+          hide(node.from, node.to);
+          return false;
+        }
+        if (markdownDelimiters.has(node.name)) hide(node.from, node.to);
         if (node.name === "Escape") hide(node.from, node.from + 1);
+        if (node.name === "Entity") {
+          const entity = text.slice(node.from, node.to);
+          entities.set(node.from, { to: node.to, value: entity === "&nbsp;" ? "\u00a0" : decodeXmlEntities(entity) });
+        }
         if (node.name === "Link") {
+          if (text.startsWith("[^", node.from) || text[node.from - 1] === "^") {
+            hide(text[node.from - 1] === "^" ? node.from - 1 : node.from, node.to);
+            return false;
+          }
+          if (text[node.from - 1] === "[" && text[node.to] === "]") {
+            const pipe = text.indexOf("|", node.from + 1);
+            hide(node.from - 1, pipe >= 0 && pipe < node.to ? pipe + 1 : node.from + 1);
+            hide(node.to - 1, node.to + 1);
+            return false;
+          }
           const marks = node.node.getChildren("LinkMark");
           if (marks.length >= 2 && text.slice(marks[1].from, marks[1].to) === "]") {
             hide(marks[0].from, marks[0].to);
@@ -355,36 +445,55 @@ function verifiedTextOffsets(source: string, rendered: string): TextOffsets | nu
         }
       },
     });
-    const positions: number[] = [];
-    for (let offset = 0; offset < text.length; offset++) if (!hidden[offset]) positions.push(offset);
+    const characters: Array<{ value: string; from: number; to: number }> = [];
+    for (let offset = 0; offset < text.length; offset++) {
+      if (hidden[offset]) continue;
+      const entity = entities.get(offset);
+      if (entity) {
+        characters.push({ value: entity.value, from: spans[offset].from, to: spans[entity.to - 1].to });
+        offset = entity.to - 1;
+      } else {
+        characters.push({ value: text[offset], ...spans[offset] });
+      }
+    }
     const offsets: TextOffsets = {
       source: Array<number | null>(source.length + 1).fill(null),
       rendered: Array<number | null>(rendered.length + 1).fill(null),
     };
     const map = (first: number, last: number, start: number, end: number): void => {
       for (let offset = first; offset < last; offset++) {
-        const span = spans[positions[offset]];
+        const span = characters[offset];
         for (let raw = span.from; raw < span.to; raw++) offsets.source[raw] = start;
       }
-      for (let offset = start; offset < end; offset++) offsets.rendered[offset] = spans[positions[first]].from;
+      for (let offset = start; offset < end; offset++) offsets.rendered[offset] = characters[first].from;
     };
     const whitespace = (char: string): boolean => char === " " || char === "\n" || char === "\r" || char === "\t";
     let from = 0;
     let to = 0;
-    while (from < positions.length && to < rendered.length) {
+    while (from < characters.length && to < rendered.length) {
       const first = from;
       const start = to;
-      if (whitespace(text[positions[from]]) && whitespace(rendered[to])) {
-        while (from < positions.length && whitespace(text[positions[from]])) from++;
-        while (to < rendered.length && whitespace(rendered[to])) to++;
-      } else {
-        if (text[positions[from]] !== rendered[to]) break;
+      const value = characters[from].value;
+      if (rendered.startsWith(value, to)) {
         from++;
+        to += value.length;
+      } else if (whitespace(value)) {
+        while (from < characters.length && whitespace(characters[from].value)) from++;
+        while (to < rendered.length && whitespace(rendered[to])) to++;
+      } else if (whitespace(rendered[to])) {
         to++;
+        continue;
+      } else {
+        break;
       }
       map(first, from, start, to);
     }
-    if (from !== positions.length || to !== rendered.length) continue;
+    while (from < characters.length && whitespace(characters[from].value)) {
+      map(from, from + 1, to, to);
+      from++;
+    }
+    while (to < rendered.length && whitespace(rendered[to])) to++;
+    if (from !== characters.length || to !== rendered.length) continue;
     offsets.source[source.length] = rendered.length;
     offsets.rendered[rendered.length] = source.length;
     return offsets;
@@ -412,17 +521,29 @@ function substitutedOffset(offset: number, replacements: readonly SourceTextRepl
   return offset + (reverse ? -shift : shift);
 }
 
-export function sourceOffsetToRenderedOffset(source: string, rendered: string, offset: number, replacements: readonly SourceTextReplacement[] = []): number | null {
+export function createSourceTextOffsets(source: string, rendered: string, replacements: readonly SourceTextReplacement[] = []) {
   const text = substitutedText(source, replacements);
-  const transformed = substitutedOffset(offset, replacements);
-  if (text === rendered) return transformed;
-  return verifiedTextOffsets(text, rendered)?.source[transformed] ?? null;
+  const identity = text === rendered;
+  const offsets = identity ? null : verifiedTextOffsets(text, rendered);
+  if (!identity && !offsets) return null;
+  return {
+    toRendered(offset: number): number | null {
+      const transformed = substitutedOffset(offset, replacements);
+      return identity ? transformed : offsets?.source[transformed] ?? null;
+    },
+    toSource(offset: number): number | null {
+      const transformed = identity ? offset : offsets?.rendered[offset];
+      return transformed == null ? null : substitutedOffset(transformed, replacements, true);
+    },
+  };
+}
+
+export function sourceOffsetToRenderedOffset(source: string, rendered: string, offset: number, replacements: readonly SourceTextReplacement[] = []): number | null {
+  return createSourceTextOffsets(source, rendered, replacements)?.toRendered(offset) ?? null;
 }
 
 export function renderedOffsetToSourceOffset(source: string, rendered: string, offset: number, replacements: readonly SourceTextReplacement[] = []): number | null {
-  const text = substitutedText(source, replacements);
-  const transformed = text === rendered ? offset : verifiedTextOffsets(text, rendered)?.rendered[offset];
-  return transformed === null || transformed === undefined ? null : substitutedOffset(transformed, replacements, true);
+  return createSourceTextOffsets(source, rendered, replacements)?.toSource(offset) ?? null;
 }
 
 export interface PreviewLayoutBlockTarget {

@@ -3110,6 +3110,28 @@ body.feuillets-concentration
   text-underline-offset: 3px;
 }
 
+.cm-editor:not(.cm-focused) .cm-feuillets-preview-word {
+  background-color: color-mix(in srgb, var(--interactive-accent) 16%, transparent);
+}
+
+.cm-editor:not(.cm-focused) .cm-feuillets-preview-selection {
+  background-color: color-mix(in srgb, var(--interactive-accent) 32%, transparent);
+}
+
+.cm-editor:not(.cm-focused) .cm-feuillets-preview-caret {
+  position: relative;
+}
+
+.cm-editor:not(.cm-focused) .cm-feuillets-preview-caret::before {
+  position: absolute;
+  inset-inline-start: 0;
+  width: 1px;
+  height: 1em;
+  background-color: var(--interactive-accent);
+  content: "";
+  pointer-events: none;
+}
+
 .feuillets-settings-header {
   margin-bottom: var(--size-4-2);
 }
