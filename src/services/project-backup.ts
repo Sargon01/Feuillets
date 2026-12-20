@@ -3,7 +3,7 @@ import type { App } from "obsidian";
 import JSZip from "jszip";
 import { ensureFolder } from "./project-files.js";
 import { feuilletsAuxiliaryPath, isStructuredManuscriptRoot } from "./folder-structure.js";
-import { normalizeOutlineSort, type OutlineSort } from "../utils/outline-columns.js";
+import { normalizeOutlineSort, readOutlineProperties, type OutlineProperties, type OutlineSort } from "../utils/outline-columns.js";
 import { normalizeDateDisplayFormat } from "../utils/document-date.js";
 import { normalizeSheetFilters, readSheetFilterState } from "./sheet-filters.js";
 import { normalizeContinuOrder } from "./scrivenings-view-state.js";
@@ -69,6 +69,7 @@ type BackupOutlineColumnOrder = {
   workspaces: Record<string, string[]>;
   sort?: { project: OutlineSort; workspaces: Record<string, OutlineSort> };
   dateFormat?: { project: DateDisplayFormat; workspaces: Record<string, DateDisplayFormat> };
+  properties?: { project: OutlineProperties; workspaces: Record<string, OutlineProperties> };
 };
 
 function isColumnOrder(value: unknown): value is string[] {
@@ -85,12 +86,14 @@ export async function readBackupOutlineColumnOrder(data: ArrayBuffer): Promise<B
     workspaces?: unknown;
     sort?: BackupOutlineColumnOrder["sort"];
     dateFormat?: BackupOutlineColumnOrder["dateFormat"];
+    properties?: BackupOutlineColumnOrder["properties"];
   } | null;
   if (payload?.version !== 1 || !isColumnOrder(payload.project)) return null;
   const { workspaces } = payload;
   if (!workspaces || typeof workspaces !== "object" || Array.isArray(workspaces)) return null;
   const sort = payload.sort;
   const dateFormat = payload.dateFormat;
+  const properties = payload.properties;
   return {
     project: payload.project,
     workspaces: Object.fromEntries(Object.entries(workspaces).filter(([, order]) => isColumnOrder(order))),
@@ -104,6 +107,11 @@ export async function readBackupOutlineColumnOrder(data: ArrayBuffer): Promise<B
         project: normalizeDateDisplayFormat(dateFormat.project),
         workspaces: Object.fromEntries(Object.entries(dateFormat.workspaces).map(([scope, value]) => [scope, normalizeDateDisplayFormat(value)])),
       } } : {}),
+    ...(properties?.workspaces && typeof properties.workspaces === "object" && !Array.isArray(properties.workspaces)
+      ? { properties: {
+        project: readOutlineProperties(properties.project),
+        workspaces: Object.fromEntries(Object.entries(properties.workspaces).map(([scope, value]) => [scope, readOutlineProperties(value)])),
+      } } : {}),
   };
 }
 
@@ -111,20 +119,27 @@ export function applyBackupOutlineColumnOrder(app: App, root: TFolder, meta: Pro
   meta.outlineColumnOrder = [...order.project];
   const workspaces = new Map(Object.entries(meta.folderWorkspaces ?? {}));
   for (const [scope, config] of workspaces) {
-    if (!config || (config.outlineColumnOrder === undefined && (!order.sort || config.outlineSort === undefined) && (!order.dateFormat || config.dateDisplayFormat === undefined))) continue;
+    if (!config || (config.outlineColumnOrder === undefined && (!order.sort || config.outlineSort === undefined)
+      && (!order.dateFormat || config.dateDisplayFormat === undefined) && (!order.properties || config.outlineProperties === undefined))) continue;
     delete config.outlineColumnOrder;
     if (order.sort) delete config.outlineSort;
     if (order.dateFormat) delete config.dateDisplayFormat;
+    if (order.properties) delete config.outlineProperties;
     if (isFolderWorkspaceConfigEmpty(config)) workspaces.delete(scope);
   }
   const localSorts = new Map(Object.entries(order.sort?.workspaces ?? {}));
   const localDateFormats = new Map(Object.entries(order.dateFormat?.workspaces ?? {}));
+  const localProperties = new Map(Object.entries(order.properties?.workspaces ?? {}));
+  if (order.properties) {
+    if (Object.keys(order.properties.project).length) meta.outlineProperties = order.properties.project;
+    else delete meta.outlineProperties;
+  }
   if (order.sort) meta.outlineSort = order.sort.project;
   if (order.dateFormat) {
     if (order.dateFormat.project === "long") delete meta.dateDisplayFormat;
     else meta.dateDisplayFormat = order.dateFormat.project;
   }
-  for (const scope of new Set([...Object.keys(order.workspaces), ...localSorts.keys(), ...localDateFormats.keys()])) {
+  for (const scope of new Set([...Object.keys(order.workspaces), ...localSorts.keys(), ...localDateFormats.keys(), ...localProperties.keys()])) {
     const path = workspaceScopeToFolderPath(root.path, scope);
     if (!path || !(app.vault.getAbstractFileByPath(path) instanceof TFolder)) continue;
     const config = workspaces.get(scope) ?? { version: 1 };
@@ -133,6 +148,8 @@ export function applyBackupOutlineColumnOrder(app: App, root: TFolder, meta: Pro
     if (sort !== undefined) config.outlineSort = sort;
     const dateFormat = localDateFormats.get(scope);
     if (dateFormat !== undefined) config.dateDisplayFormat = dateFormat;
+    const properties = localProperties.get(scope);
+    if (properties !== undefined) config.outlineProperties = properties;
     workspaces.set(scope, config);
   }
   if (workspaces.size) meta.folderWorkspaces = Object.fromEntries(workspaces);
@@ -305,7 +322,12 @@ export async function createProjectBackup(app: App, root: TFolder, settings: Bac
       workspaces: Object.fromEntries(Object.entries(meta?.folderWorkspaces ?? {}).flatMap(([scope, config]) =>
         config?.dateDisplayFormat === undefined ? [] : [[scope, normalizeDateDisplayFormat(config.dateDisplayFormat)]])),
     };
-    zip.file(OUTLINE_ENTRY, JSON.stringify({ version: 1, project, workspaces, sort, dateFormat }));
+    const properties = {
+      project: readOutlineProperties(meta?.outlineProperties),
+      workspaces: Object.fromEntries(Object.entries(meta?.folderWorkspaces ?? {}).flatMap(([scope, config]) =>
+        config?.outlineProperties === undefined ? [] : [[scope, readOutlineProperties(config.outlineProperties)]])),
+    };
+    zip.file(OUTLINE_ENTRY, JSON.stringify({ version: 1, project, workspaces, sort, dateFormat, properties }));
   }
   const data = await zip.generateAsync({ type: "arraybuffer" });
 

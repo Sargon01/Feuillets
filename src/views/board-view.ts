@@ -1,5 +1,5 @@
-import { Menu, Modal, Setting, TAbstractFile, TFile, TFolder, setIcon, setTooltip, Notice } from "obsidian";
-import { VIEW_BOARD, BOARD_MODES } from "../constants.js";
+import { Menu, Modal, Setting, TAbstractFile, TFile, TFolder, setIcon, setTooltip, Notice, type ViewStateResult } from "obsidian";
+import { VIEW_BOARD, BOARD_MODES, BOARD_OUTLINE_ICON } from "../constants.js";
 import type { ProjectPlanningField } from "../services/project-settings.js";
 import {
   workspaceCardContent,
@@ -41,7 +41,7 @@ import {
 } from "../services/project-taxonomy.js";
 import { activeSheetFilters, bindProjectSheetFilters, createSheetMetadataMatcher, normalizeSheetFilters, projectSheetStatusValue } from "../services/sheet-filters.js";
 import { addDateFilterMenu, addFilterCategory, addFilterValues, addSheetFilterActions, addSheetFilterMenu, filterValues, progressFilterValues } from "../ui/sheet-filter-menu.js";
-import { addDateDisplayFormatSubmenu } from "../ui/date-format-menu.js";
+import { addBoardOptionsSubmenu, addDateDisplayFormatSubmenu } from "../ui/date-format-menu.js";
 import { normalizeDateDisplayFormat } from "../utils/document-date.js";
 import {
   closeDocumentDatePopoversIn,
@@ -54,8 +54,11 @@ import { workspaceLabels, workspaceStatuses } from "../services/folder-workspace
 import { resolveWorkspaceResearchFolder } from "../services/workspace-research.js";
 import { buildBoardTimelineOptionsMenu, renderBoardTimeline } from "./board-timeline.js";
 import { resolveBoardFolderScope } from "./board-scope.js";
+import { rawFrontmatterOf, reservedFrontmatterKeys, writePhysicalFrontmatterField } from "../services/frontmatter.js";
+import { inferPropertyType, renderPropertyValue } from "../ui/property-value-editor.js";
+import { NewOutlinePropertyModal } from "./board-outline-headers.js";
 import { renderBoardOutline, type OutlineRenderContext } from "./board-outline.js";
-import { OUTLINE_DEFAULT_WIDTH, OUTLINE_MIN_WIDTH, normalizeOutlineSort, type OutlineSort } from "../utils/outline-columns.js";
+import { OUTLINE_DEFAULT_WIDTH, OUTLINE_MIN_WIDTH, isPropertyColumn, normalizeOutlineSort, readOutlineProperties, resolveOutlineColumnOrder, type OutlineProperties, type OutlineSort, type PropertyColumnKey } from "../utils/outline-columns.js";
 import { createFolderScope, createProjectScope } from "../services/compile-scope.js";
 import { openScopeInContinu } from "./scrivenings-view.js";
 
@@ -109,7 +112,7 @@ type AppWithCommands = {
 
 /** @param el */
 function isInputFocused(el: HTMLElement): boolean {
-  const active = document.activeElement;
+  const active = el.ownerDocument?.activeElement ?? document.activeElement;
   if (active && el.contains(active) && ["TEXTAREA", "INPUT"].includes(active.tagName)) return true;
   return hasOpenDocumentDatePopoverIn(el);
 }
@@ -190,6 +193,7 @@ type ModeOptionsCtx = {
   filterActive?: boolean;
   dateDisplayFormat?: DateDisplayFormat;
   origin?: MouseEvent;
+  outlineFiles?: readonly TFile[];
   timelineResearchFolders?: readonly TFolder[];
 };
 
@@ -254,10 +258,9 @@ export class BoardView extends BaseFeuilletsView {
    * par relecture des feuillets dans l'ordre narratif. Jamais retiré de
    * valeur ; une nouvelle valeur découverte est ajoutée à la fin. */
   private laneRegistry: Record<LaneAxis, string[]> = { label: [], character: [], thread: [], pov: [] };
-  /** Migration locale défensive : si un boardMode "lanes" avait été persisté
-   * par un lot précédent, on le normalise en "arcs" + sous-vue Couloirs une
-   * seule fois pour cette instance (jamais réécrit sur le disque). */
-  private _lanesMigrated = false;
+  private boardMode?: BoardModeKey;
+  private activeBoardMode?: BoardModeKey;
+  private cancelOutlineResize?: () => void;
   selectionModeActive?: boolean;
   wcMap?: Map<string, number>;
   _renderGen?: number;
@@ -273,7 +276,7 @@ export class BoardView extends BaseFeuilletsView {
    * affiché et `top` mémorise son scroll vertical. Il est restauré à chaque
    * rendu du même scope, notamment après les rerenders multiples/différés du
    * drag/drop ; un changement de scope remet `top` à zéro. */
-  private _outlineViewport: { key: string; top: number } = { key: "", top: 0 };
+  private _outlineViewport = { key: "", top: 0, left: 0 };
   /** Délai de détection simple/double-clic du titre du Plan : un clic ouvre
    * le feuillet après ce délai, un double-clic l'annule pour passer au
    * renommage inline. Variable d'instance pour que les tests puissent la
@@ -307,7 +310,25 @@ export class BoardView extends BaseFeuilletsView {
   }
 
   getDisplayText(): string {
-    return t("board.displayText");
+    const mode = this.activeBoardMode ?? this.boardMode;
+    return mode ? `${this.boardModeLabel(mode)} · ${t("board.displayText")}` : t("board.displayText");
+  }
+
+  getState(): Record<string, unknown> {
+    return this.boardMode ? { mode: this.boardMode } : {};
+  }
+
+  getDisplayedBoardMode(): BoardModeKey | undefined {
+    return this.activeBoardMode ?? this.boardMode;
+  }
+
+  async setState(state: unknown, result: ViewStateResult): Promise<void> {
+    await super.setState(state, result);
+    if (!state || typeof state !== "object" || !("mode" in state)) return;
+    const mode = BOARD_MODES.find(([key]) => key === state.mode)?.[0] as BoardModeKey | undefined;
+    if (!mode || mode === this.boardMode) return;
+    this.boardMode = mode;
+    await this.render(true);
   }
 
   /** Libellé affiché d'un mode du panneau Cartes (BOARD_MODES ne fournit
@@ -339,6 +360,12 @@ export class BoardView extends BaseFeuilletsView {
     await this.render();
   }
 
+  async onClose(): Promise<void> {
+    this.cancelOutlineResize?.();
+    this._renderGen = (this._renderGen || 0) + 1;
+    await super.onClose();
+  }
+
   updateActiveHighlight(): void {
     const active = this.app.workspace.getActiveFile();
     this.highlightActivePath(active ? active.path : null);
@@ -360,13 +387,9 @@ export class BoardView extends BaseFeuilletsView {
     return this._render(force);
   }
 
-  /** Changement de mode PUBLIC du Board : persiste la préférence (méta du
-   *  projet si méta projet, sinon global) et re-rend la vue. Tous les chemins
-   *  qui changent de mode — boutons internes du Board, clic droit de la carte
-   *  Binder, ouverture en arrière-plan (openBoardModeInBackground) — passent
-   *  par CETTE méthode : le mode imposé n'a jamais besoin d'un override de
-   *  session. */
+  /** Le dernier choix reste le défaut des nouveaux onglets sans mode explicite. */
   setBoardMode(mode: BoardModeKey): void {
+    this.boardMode = mode;
     const S = this.plugin.settings;
     const root = this.getProjectFolder ? this.getProjectFolder() : null;
     let meta: ProjectMeta | null = null;
@@ -377,6 +400,8 @@ export class BoardView extends BaseFeuilletsView {
     }
     if (meta) meta.boardMode = mode;
     S.boardMode = mode;
+    this.app.workspace?.requestSaveLayout?.();
+    this.plugin.refreshBinderViews?.();
     void this.plugin.saveSettings();
     void this.render(true);
   }
@@ -418,6 +443,7 @@ export class BoardView extends BaseFeuilletsView {
   async _render(force = false): Promise<void> {
     const container = this.contentEl;
     if (!force && isInputFocused(container)) return;
+    this.cancelOutlineResize?.();
     const gen = (this._renderGen = (this._renderGen || 0) + 1);
     closeDocumentDatePopoversIn(container);
     container.empty();
@@ -451,18 +477,16 @@ export class BoardView extends BaseFeuilletsView {
     const planningField = workspacePlanningField(this.app, S, workflowFolder);
     this.runtimePlanningField = planningField;
     const modeConfig = PROJECT_MODES[projectType] || PROJECT_MODES.fiction;
-    let mode: string = meta.boardMode || modeConfig.defaults.boardMode;
     this.currentCardContent = workspaceCardContent(this.app, S, workflowFolder, planningField);
-
-    /* LOT 5C §2.1 — migration locale défensive : un ancien boardMode "lanes"
-       persisté par un lot précédent n'existe plus comme mode (§2 impose 4
-       modes exactement). On le normalise ici, localement pour cette instance :
-       mode → "arcs", sous-vue → Couloirs. RIEN n'est réécrit sur le disque
-       (ni settings ni ProjectMeta) — la lecture suivante retombera pareil. */
-    if (mode === "lanes") {
-      mode = "arcs";
-      this.narrativeSubview = "lanes";
-      this._lanesMigrated = true;
+    if (!this.boardMode) {
+      const preferred = meta.boardMode || modeConfig.defaults.boardMode;
+      // Les anciennes dispositions peuvent encore hériter des modes Recherche et Couloirs.
+      if (preferred === "lanes") {
+        this.narrativeSubview = "lanes";
+        this.boardMode = "arcs";
+      } else {
+        this.boardMode = (BOARD_MODES.find(([key]) => key === preferred)?.[0] ?? "board") as BoardModeKey;
+      }
     }
 
     let initializedProjectPrefs = false;
@@ -507,7 +531,6 @@ export class BoardView extends BaseFeuilletsView {
     if (initializedProjectPrefs && typeof this.plugin.saveSettings === "function") void this.plugin.saveSettings();
     const wholeManuscript = meta.boardWholeManuscript !== undefined ? !!meta.boardWholeManuscript : !!S.boardWholeManuscript;
     const displayedFolder = wholeManuscript ? scope.manuscriptRoot : scope.currentFolder;
-    if (mode === "research") mode = "board";
 
     /* LOT 5C §2 — l'architecture impose EXACTEMENT 4 modes (board, outline,
        arcs, timeline) : Couloirs n'est PAS un mode mais une sous-vue de
@@ -516,11 +539,12 @@ export class BoardView extends BaseFeuilletsView {
     const allBoardModes = BOARD_MODES.map(([k]) => k);
     let visibleModes = allBoardModes.filter((k) => !scopedHiddenModes.includes(k));
     if (visibleModes.length === 0) visibleModes = allBoardModes;
-    if (!visibleModes.includes(mode)) {
-      const preferredModes = ["board", "outline"];
-      mode = preferredModes.find((candidate) => visibleModes.includes(candidate)) || visibleModes[0];
+    const activeMode = (visibleModes.includes(this.boardMode) ? this.boardMode
+      : ["board", "outline"].find((candidate) => visibleModes.includes(candidate)) ?? visibleModes[0]) as BoardModeKey;
+    if (activeMode !== this.activeBoardMode) {
+      this.activeBoardMode = activeMode;
+      (this.leaf as typeof this.leaf & { updateHeader?: () => void }).updateHeader?.();
     }
-    const activeMode = mode as BoardModeKey;
     const trameDisplayFolder = wholeManuscript ? scope.manuscriptRoot : scope.currentFolder;
     const timelineDisplayFolder = wholeManuscript ? scope.manuscriptRoot : scope.currentFolder;
     const timelineResearchFolders = activeMode === "timeline"
@@ -529,6 +553,7 @@ export class BoardView extends BaseFeuilletsView {
     if (activeMode !== "outline") {
       this._outlineViewport.key = "";
       this._outlineViewport.top = 0;
+      this._outlineViewport.left = 0;
     } else {
       const outlineScopeKey = [
         scope.manuscriptRoot.path,
@@ -538,6 +563,7 @@ export class BoardView extends BaseFeuilletsView {
       if (this._outlineViewport.key !== outlineScopeKey) {
         this._outlineViewport.key = outlineScopeKey;
         this._outlineViewport.top = 0;
+        this._outlineViewport.left = 0;
       }
     }
 
@@ -551,7 +577,7 @@ export class BoardView extends BaseFeuilletsView {
 
     const bar = container.createDiv({ cls: "feuillets-board-bar" }).createDiv({ cls: "feuillets-board-bar-right" });
     const filters = bindProjectSheetFilters(S, () => manuscriptRoot.path, "board", () => this.plugin.saveSettings());
-    const trame = mode === "arcs" && this.narrativeSubview === "trame";
+    const trame = activeMode === "arcs" && this.narrativeSubview === "trame";
     const presetsScope: SheetFilterScope = trame ? "arcs" : "board";
     const presets = trame ? bindProjectSheetFilters(S, () => manuscriptRoot.path, "arcs", () => this.plugin.saveSettings()) : filters;
     const applyPreset = async (criteria: SheetFilterCriteria) => {
@@ -673,13 +699,28 @@ export class BoardView extends BaseFeuilletsView {
     };
 
     const modeGroup = bar.createDiv({ cls: "feuillets-mode-group" });
-    const icons: Record<string, string> = { board: "layout-grid", outline: "list-tree", arcs: "git-branch", timeline: "milestone", read: "book-open-text" };
+    const icons: Record<string, string> = { board: "layout-grid", outline: BOARD_OUTLINE_ICON, arcs: "git-branch", timeline: "milestone", read: "book-open-text" };
     for (const [k] of BOARD_MODES) {
       if (!visibleModes.includes(k)) continue;
       const btn = this.iconBtn(modeGroup, icons[k], this.boardModeLabel(k), switchMode(k));
       if (activeMode === k) btn.addClass("feuillets-mode-active");
     }
 
+    const outlineFiles: TFile[] = [];
+    const modeOptions: ModeOptionsCtx & { outlineColumns: Record<string, boolean> } = {
+      S,
+      meta,
+      manuscriptRoot,
+      displayedFolder,
+      wholeManuscript,
+      outlineColumns: effectiveOutlineColumns,
+      planningField,
+      workspaceFolder: localWorkspaceActive ? focusedFolder : null,
+      filterActive,
+      outlineFiles,
+      dateDisplayFormat: this.currentDateDisplayFormat,
+      timelineResearchFolders,
+    };
     this.iconBtn(modeGroup, "sliders-horizontal", t("board.viewOptionsTooltip"), (e: MouseEvent) => {
       const menu = new Menu();
       menu.addItem((item) => item.setTitle(t("board.visibleModesHeader")).setDisabled(true));
@@ -701,7 +742,8 @@ export class BoardView extends BaseFeuilletsView {
               S.hiddenBoardModes = arr;
             }
             await this.plugin.saveSettings();
-            void this.render(true);
+            if (typeof this.plugin.renderAllViews === "function") this.plugin.renderAllViews();
+            else void this.render(true);
           })
         );
       }
@@ -714,20 +756,7 @@ export class BoardView extends BaseFeuilletsView {
         })
       );
       menu.addSeparator();
-      this.buildModeOptionsMenu(menu, activeMode, {
-        S,
-        meta,
-        manuscriptRoot,
-        displayedFolder,
-        wholeManuscript,
-        outlineColumns: effectiveOutlineColumns,
-        planningField,
-        workspaceFolder: localWorkspaceActive ? focusedFolder : null,
-        filterActive,
-        dateDisplayFormat: this.currentDateDisplayFormat,
-        origin: e,
-        timelineResearchFolders,
-      });
+      this.buildModeOptionsMenu(menu, activeMode, { ...modeOptions, origin: e });
       menu.showAtMouseEvent(e);
     });
 
@@ -945,11 +974,18 @@ export class BoardView extends BaseFeuilletsView {
       this.renderBoard(scrollArea, scope.manuscriptRoot, scope.currentFolder, numbering, bumpTotal);
     } else if (activeMode === "outline") {
       if (activeMode === "outline" && !wholeManuscript) this.renderBreadcrumbs(scrollArea, scope.manuscriptRoot, scope.currentFolder);
-      await this.renderOutline(scrollArea, displayedFolder, bumpTotal, gen, {
+      const outline = await this.renderOutline(scrollArea, displayedFolder, bumpTotal, gen, {
         project: scope.manuscriptRoot,
         workspace: focusedFolder,
+        addColumnOptions: (menu, origin) => this.addOutlineColumnOptions(menu, { ...modeOptions, origin }),
+        onFileRendered: (file) => outlineFiles.push(file),
       });
+      if (gen !== this._renderGen) return;
       scrollArea.scrollTop = this._outlineViewport.top;
+      if (outline) {
+        outline.scrollLeft = this._outlineViewport.left;
+        outline.addEventListener("scroll", () => { this._outlineViewport.left = outline.scrollLeft; });
+      }
     } else if (activeMode === "arcs") {
       /* §2/§4 : l'espace narratif (arcs) se subdivise en deux sous-vues —
          Trame (le Chemin de fer classique, gelé) et Couloirs (Scrivener).
@@ -992,7 +1028,7 @@ export class BoardView extends BaseFeuilletsView {
   }
 
   buildModeOptionsMenu(menu: Menu, activeMode: BoardModeKey, ctx: ModeOptionsCtx & { outlineColumns: Record<string, boolean> }): void {
-    const { S, meta, manuscriptRoot, displayedFolder, wholeManuscript, planningField, outlineColumns, workspaceFolder, filterActive, origin } = ctx;
+    const { S, meta, manuscriptRoot, displayedFolder, wholeManuscript, planningField, workspaceFolder, filterActive, origin } = ctx;
     const activeDateFormat = ctx.dateDisplayFormat ?? normalizeDateDisplayFormat(
       workspaceFolder && manuscriptRoot
         ? resolveFolderWorkspaceValue(meta, manuscriptRoot.path, workspaceFolder.path, "dateDisplayFormat", meta?.dateDisplayFormat).value
@@ -1083,11 +1119,19 @@ export class BoardView extends BaseFeuilletsView {
             }),
         );
       }
+      const local = workspaceFolder && manuscriptRoot && folderPathToWorkspaceScope(manuscriptRoot.path, workspaceFolder.path)
+        ? workspaceFolder : null;
       menu.addItem((item) =>
         item.setTitle(t("board.options.resetColumnWidths")).onClick(async () => {
-          S.outlineWidths = Object.assign({}, DEFAULT_SETTINGS.outlineWidths);
+          S.outlineWidths = { ...DEFAULT_SETTINGS.outlineWidths };
+          const properties = this.outlineProperties(meta, manuscriptRoot, local);
+          if (Object.values(properties).some((entry) => entry.width !== undefined)) {
+            for (const entry of Object.values(properties)) if (entry) delete entry.width;
+            const owner = local ? ensureExactFolderWorkspaceConfig(this.app, S, local) : meta;
+            if (owner) owner.outlineProperties = properties;
+          }
           await this.plugin.saveSettings();
-          void this.render();
+          this.refreshOutlinePreferences();
         })
       );
       /* Présentation uniquement (§3-6 du micro-chantier tri naturel/wrap) :
@@ -1102,40 +1146,7 @@ export class BoardView extends BaseFeuilletsView {
       );
       addDateDisplayFormatSubmenu(menu, activeDateFormat, setDateDisplayFormat, origin);
       menu.addSeparator();
-      menu.addItem((item) => item.setTitle(t("board.options.visibleColumnsHeader")).setDisabled(true));
-      /* Les defaults narratifs viennent du preset ; le menu expose toutes
-         les colonnes disponibles, et outlineColumns décide de leur état. */
-      const semanticColumn: [string, string] = planningField === "synopsis"
-        ? ["synopsis", t("board.col.synopsis")]
-        : ["summary", t("binder.preview.summary")];
-      const outlineColumnDefs: [string, string][] = [
-        semanticColumn,
-        ["pov", t("board.col.pov")],
-        ["characters", t("board.col.characters")],
-        ["thread", t("board.col.thread")],
-        ["label", t("board.col.label")],
-        ["status", t("board.col.status")],
-        ["tags", t("board.col.tags")],
-        ["date", t("board.col.date")],
-        ["words", t("board.col.words")],
-        ["goal", t("board.col.goal")],
-      ];
-      for (const [colKey, label] of outlineColumnDefs) {
-        menu.addItem((item) =>
-          item.setTitle(label).setChecked(!!outlineColumns[colKey]).onClick(async () => {
-            const nextOutlineColumns = { ...outlineColumns, [colKey]: !outlineColumns[colKey] };
-            if (workspaceFolder) {
-              const config = ensureExactFolderWorkspaceConfig(this.app, S, workspaceFolder);
-              if (config) config.outlineCols = nextOutlineColumns;
-            } else {
-              meta.outlineCols = nextOutlineColumns;
-              S.outlineCols = { ...nextOutlineColumns };
-            }
-            await this.plugin.saveSettings();
-            void this.render();
-          })
-        );
-      }
+      this.addOutlineColumnOptions(menu, ctx);
     } else if (activeMode === "arcs") {
       /* §2 LOT 5 — « Informations affichées » du Chemin de fer (Synopsis,
          pov, Personnages, Fil) : options de la sous-vue Trame UNIQUEMENT.
@@ -2517,7 +2528,12 @@ export class BoardView extends BaseFeuilletsView {
       this.outlineSortDirection = null;
     }
     persist?.(normalizeOutlineSort({ column: this.outlineSortColumn, direction: this.outlineSortDirection }));
-    void this.render(true);
+    const focused = this.contentEl.ownerDocument?.activeElement?.getAttribute("data-column") === colId;
+    const rendered = this.render(true);
+    if (focused) void rendered.then(() => {
+      this.contentEl.querySelector<HTMLElement>(`.feuillets-col-head-cell[data-column="${CSS.escape(colId)}"]`)
+        ?.focus({ preventScroll: true });
+    });
   }
 
   /* Cible d'un clic droit située dans un champ textuel éditable (input,
@@ -2537,13 +2553,130 @@ export class BoardView extends BaseFeuilletsView {
     return false;
   }
 
+  private addOutlineColumnOptions(menu: Menu, ctx: ModeOptionsCtx & { outlineColumns: Record<string, boolean> }): void {
+    const { S, meta, manuscriptRoot, displayedFolder, workspaceFolder, planningField, outlineColumns, origin } = ctx;
+    const local = workspaceFolder && manuscriptRoot && folderPathToWorkspaceScope(manuscriptRoot.path, workspaceFolder.path)
+      ? workspaceFolder : null;
+    const storedProperties = this.outlineProperties(meta, manuscriptRoot, local);
+    const saveProperty = async (id: PropertyColumnKey, edit: (entry: OutlineProperties[PropertyColumnKey] | undefined) => OutlineProperties[PropertyColumnKey]): Promise<void> => {
+      const owner = local ? ensureExactFolderWorkspaceConfig(this.app, S, local) : meta;
+      if (!owner) return;
+      const current = this.outlineProperties(meta, manuscriptRoot, local);
+      owner.outlineProperties = { ...current, [id]: edit(current[id]) };
+      await this.plugin.saveSettings();
+      this.refreshOutlinePreferences();
+    };
+    menu.addItem((item) => item.setTitle(t("board.options.visibleColumnsHeader")).setIsLabel(true));
+    /* Les defaults narratifs viennent du preset ; le menu expose toutes
+       les colonnes disponibles, et outlineColumns décide de leur état. */
+    const semanticColumn: [string, string] = planningField === "synopsis"
+      ? ["synopsis", t("board.col.synopsis")]
+      : ["summary", t("binder.preview.summary")];
+    const outlineColumnDefs: [string, string][] = [
+      semanticColumn,
+      ["pov", t("board.col.pov")],
+      ["characters", t("board.col.characters")],
+      ["thread", t("board.col.thread")],
+      ["label", t("board.col.label")],
+      ["status", t("board.col.status")],
+      ["tags", t("board.col.tags")],
+      ["date", t("board.col.date")],
+      ["words", t("board.col.words")],
+      ["goal", t("board.col.goal")],
+    ];
+    for (const [colKey, label] of outlineColumnDefs) {
+      menu.addItem((item) =>
+        item.setTitle(label).setChecked(!!outlineColumns[colKey]).onClick(async () => {
+          const projectColumns = meta.outlineCols ?? S.outlineCols;
+          const current = local && manuscriptRoot
+            ? resolveFolderWorkspaceValue(meta, manuscriptRoot.path, local.path, "outlineCols", projectColumns).value
+            : projectColumns;
+          const nextOutlineColumns = { ...outlineColumns, ...current, [colKey]: !outlineColumns[colKey] };
+          if (workspaceFolder) {
+            const config = ensureExactFolderWorkspaceConfig(this.app, S, workspaceFolder);
+            if (config) config.outlineCols = nextOutlineColumns;
+          } else {
+            meta.outlineCols = nextOutlineColumns;
+            S.outlineCols = { ...nextOutlineColumns };
+          }
+          await this.plugin.saveSettings();
+          this.refreshOutlinePreferences();
+        })
+      );
+    }
+    if (!displayedFolder) return;
+    const reserved = reservedFrontmatterKeys(meta.propertyMap);
+    const properties = new Map(Object.keys(storedProperties).filter(isPropertyColumn)
+      .filter((id) => !reserved.has(id.slice(9).toLowerCase())).map((id) => [id, storedProperties[id]] as const));
+    const discovered = new Map<PropertyColumnKey, unknown>();
+    for (const file of ctx.outlineFiles ?? []) {
+      for (const [key, value] of Object.entries(rawFrontmatterOf(this.app, file))) {
+        if (!key.trim() || reserved.has(key.toLowerCase())) continue;
+        const id: PropertyColumnKey = `property:${key}`;
+        const previous = discovered.get(id);
+        if (previous == null || previous === "" || (typeof previous === "object" && !Array.isArray(previous))) {
+          discovered.set(id, value);
+        }
+      }
+    }
+    for (const [id, value] of discovered) {
+      if (!properties.has(id)) properties.set(id, { type: inferPropertyType(value), visible: false });
+    }
+    menu.addSeparator();
+    addBoardOptionsSubmenu(menu, t("board.outline.customProperties"), "list-tree", (choices) => {
+      for (const [id, entry] of [...properties].sort(([a], [b]) => a.localeCompare(b, getLocale()))) {
+        choices.addItem((item) => item.setTitle(id.slice(9)).setChecked(entry.visible).onClick(() =>
+          saveProperty(id, (current) => ({ ...(current ?? entry), visible: !entry.visible }))));
+      }
+      if (properties.size) choices.addSeparator();
+      choices.addItem((item) => item.setTitle(t("board.outline.newProperty")).setIcon("plus").onClick(() => {
+        for (const id of properties.keys()) reserved.add(id.slice(9).toLowerCase());
+        new NewOutlinePropertyModal(this.app, reserved, (id, type) =>
+          saveProperty(id, (current) => {
+            const name = id.slice(9).toLowerCase();
+            if (current || reservedFrontmatterKeys(meta.propertyMap).has(name) ||
+              Object.keys(this.outlineProperties(meta, manuscriptRoot, local)).some((key) => key.slice(9).toLowerCase() === name)) {
+              throw new Error("Property already exists");
+            }
+            return { type, visible: true };
+          })).open();
+      }));
+    }, origin);
+  }
+
+  private outlineProperties(meta: ProjectMeta | undefined, project: TFolder | null | undefined, workspace: TFolder | null): OutlineProperties {
+    const properties = project && workspace
+      ? resolveFolderWorkspaceValue(meta, project.path, workspace.path, "outlineProperties", meta?.outlineProperties).value
+      : meta?.outlineProperties;
+    return readOutlineProperties(properties);
+  }
+
+  private refreshOutlinePreferences(): void {
+    void this.render(true);
+    this.refreshOtherOutlines();
+  }
+
+  private refreshOtherOutlines(): void {
+    for (const leaf of this.app.workspace?.getLeavesOfType?.(VIEW_BOARD) ?? []) {
+      const view = leaf.view;
+      if (!(view instanceof BoardView) || view === this || view.getDisplayedBoardMode() !== "outline") continue;
+      if (this.plugin.leafVisible(leaf) && !isInputFocused(view.contentEl)) void view.render();
+      else (view as BoardView & { _stale?: boolean })._stale = true;
+    }
+  }
+
   async renderOutline(
     container: HTMLElement,
     root: TFolder,
     bumpTotal: (n?: number) => void,
     gen: number,
-    preferences?: { project: TFolder; workspace: TFolder | null },
-  ): Promise<void> {
+    preferences?: {
+      project: TFolder;
+      workspace: TFolder | null;
+      addColumnOptions?: OutlineRenderContext["addColumnOptions"];
+      onFileRendered?: OutlineRenderContext["onFileRendered"];
+    },
+  ): Promise<HTMLElement> {
     const settings = this.plugin.settings;
     const project = preferences?.project;
     const workspace = preferences?.workspace;
@@ -2572,13 +2705,43 @@ export class BoardView extends BaseFeuilletsView {
         ? ensureExactFolderWorkspaceConfig(this.app, settings, local)
         : settings.projectMeta[project.path] ??= {};
     };
-    const outlineColumns = this.outlineColumns || settings.outlineCols;
+    const outlineColumns = { ...(this.outlineColumns || settings.outlineCols) };
+    const customProperties = this.outlineProperties(meta, project, local);
+    const reserved = reservedFrontmatterKeys(meta?.propertyMap);
+    const outlineWidths = { ...settings.outlineWidths };
+    for (const [id, entry] of Object.entries(customProperties)) {
+      if (reserved.has(id.slice(9).toLowerCase())) continue;
+      outlineColumns[id] = entry.visible;
+      outlineWidths[id] = entry.width ?? (entry.type === "datetime" ? 220 : entry.type === "date" ? 155 : OUTLINE_DEFAULT_WIDTH);
+    }
     const sortColumn = this.outlineSortColumn;
     const sortVisible = sortColumn === "title" || (sortColumn !== null && !!outlineColumns[sortColumn]);
     const ctx: OutlineRenderContext = {
-      settings,
+      settings: { outlineWidths, collapsed: settings.collapsed, outlineWrapLongText: !!settings.outlineWrapLongText },
       outlineColumns,
       outlineColumnOrder,
+      addColumnOptions: preferences?.addColumnOptions,
+      onFileRendered: preferences?.onFileRendered,
+      rawFm: (file) => rawFrontmatterOf(this.app, file),
+      makePropertyEditor: (cell, file, id, key, value) => {
+        const fallback = customProperties[id]?.type ?? "text";
+        const type = value == null || value === "" || (fallback === "text" && typeof value === "string")
+          ? fallback : inferPropertyType(value);
+        renderPropertyValue(cell, key, value, type, async (edit) => {
+          if (reservedFrontmatterKeys(meta?.propertyMap).has(key.toLowerCase())) throw new Error("Reserved property");
+          const saved = await writePhysicalFrontmatterField(this.app, file, key, edit);
+          if (this._renderGen === gen && this.outlineSortColumn === id) {
+            const active = cell.ownerDocument.activeElement;
+            const activeProperty = active?.closest<HTMLElement>("[data-property]")?.dataset.property;
+            const activePath = active?.closest<HTMLElement>(".feuillets-row-scene")?.dataset.path;
+            await this.render(true);
+            if (activeProperty && activePath) container.querySelector<HTMLElement>(
+              `[data-path="${CSS.escape(activePath)}"] [data-property="${CSS.escape(activeProperty)}"] input`,
+            )?.focus({ preventScroll: true });
+          }
+          return saved;
+        }, true);
+      },
       dateDisplayFormat,
       saveDateDisplayFormat: async (format) => {
         if (project) {
@@ -2594,12 +2757,18 @@ export class BoardView extends BaseFeuilletsView {
         await this.plugin.saveSettings();
         void this.render(true);
       },
-      saveColumnOrder: (order) => {
+      saveColumnOrder: (edit) => {
         const target = targetPreferences();
         if (!target) return;
+        const current = project && local
+          ? resolveFolderWorkspaceValue(meta, project.path, local.path, "outlineColumnOrder", meta?.outlineColumnOrder).value
+          : meta?.outlineColumnOrder;
+        const ids = Object.keys(this.outlineProperties(meta, project, local)).filter(isPropertyColumn);
+        const order = edit(resolveOutlineColumnOrder(current, ids));
+        if (!order) return;
         target.outlineColumnOrder = order;
         void this.plugin.saveSettings();
-        void this.render(true);
+        this.refreshOutlinePreferences();
       },
       outlineSortColumn: sortVisible ? sortColumn : null,
       outlineSortDirection: sortVisible ? this.outlineSortDirection : null,
@@ -2622,8 +2791,22 @@ export class BoardView extends BaseFeuilletsView {
         if (!target) return;
         target.outlineSort = sort;
         void this.plugin.saveSettings();
+        this.refreshOtherOutlines();
       }),
-      attachColumnResize: (resizer, column, updateGrid) => this.attachColumnResize(resizer, column, updateGrid),
+      attachColumnResize: (resizer, column, updateGrid) => this.attachColumnResize(resizer, column, outlineWidths, updateGrid, (width) => {
+        if (!isPropertyColumn(column)) {
+          settings.outlineWidths[column] = width;
+          this.refreshOtherOutlines();
+          return;
+        }
+        const target = targetPreferences();
+        const current = this.outlineProperties(meta, project, local);
+        const entry = current[column];
+        if (target && entry) {
+          target.outlineProperties = { ...current, [column]: { ...entry, width } };
+          this.refreshOtherOutlines();
+        }
+      }),
       isMultiSelected: (file) => !!this.plugin._binderMultiSelect?.has(file.path),
       isEditableContextTarget: (event) => this.isEditableContextTarget(event),
       showFileContextMenu: (event, file, parent, index, siblings) => this.showFileContextMenu(event, file, parent, index, siblings),
@@ -2639,48 +2822,60 @@ export class BoardView extends BaseFeuilletsView {
       makeStatusSelect: (parent, file) => this.makeStatusSelect(parent, file),
       makeGoalInput: (parent, file) => this.makeGoalInput(parent, file),
     };
-    await renderBoardOutline(container, root, ctx, bumpTotal);
+    return renderBoardOutline(container, root, ctx, bumpTotal);
   }
 
   private attachColumnResize(
     resizer: HTMLElement,
     colId: string,
+    widths: Record<string, number>,
     updateGrid: (widths: Record<string, number>) => void,
-  ): void {
-    resizer.addEventListener("mousedown", (e) => {
-      if (e.button !== 0) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const widths = this.plugin.settings.outlineWidths;
-      const startX = e.clientX;
+    persistWidth: (width: number) => void,
+  ): (delta: number) => void {
+    const saveWidth = (width: number): void => {
+      widths[colId] = width;
+      updateGrid(widths);
+      persistWidth(width);
+      void this.plugin.saveSettings();
+    };
+    resizer.addEventListener("pointerdown", (event) => {
+      if (!event.isPrimary || event.button !== 0) return;
+      event.preventDefault();
+      this.cancelOutlineResize?.();
       const startWidth = Math.max(OUTLINE_MIN_WIDTH, widths[colId] || OUTLINE_DEFAULT_WIDTH);
       let liveWidth = startWidth;
-
-      /* is-resizing plutôt que compter sur :hover pendant le glissement :
-         un mouvement rapide de souris quitte facilement la poignée de
-         7px de large, et user-select:none évite de sélectionner le texte
-         des lignes en dessous pendant qu'on tire. */
+      resizer.setPointerCapture(event.pointerId);
       resizer.addClass("is-resizing");
-      document.body.addClass("feuillets-col-resizing");
+      this.contentEl.addClass("feuillets-col-resizing");
 
-      const onMouseMove = (moveEvent: MouseEvent) => {
-        liveWidth = Math.max(OUTLINE_MIN_WIDTH, startWidth + (moveEvent.clientX - startX));
+      const move = (current: PointerEvent): void => {
+        if (current.pointerId !== event.pointerId) return;
+        liveWidth = Math.max(OUTLINE_MIN_WIDTH, startWidth + current.clientX - event.clientX);
         updateGrid({ ...widths, [colId]: liveWidth });
       };
-      const onMouseUpAsync = async () => {
+      const cleanup = (): void => {
+        resizer.removeEventListener("pointermove", move);
+        resizer.removeEventListener("pointerup", finish);
+        resizer.removeEventListener("lostpointercapture", finish);
+        resizer.removeEventListener("pointercancel", finish);
+        if (resizer.hasPointerCapture(event.pointerId)) resizer.releasePointerCapture(event.pointerId);
         resizer.removeClass("is-resizing");
-        document.body.removeClass("feuillets-col-resizing");
-        widths[colId] = liveWidth;
-        await this.plugin.saveSettings();
+        this.contentEl.removeClass("feuillets-col-resizing");
+        this.cancelOutlineResize = undefined;
       };
-      const onMouseUp = () => {
-        document.removeEventListener("mousemove", onMouseMove);
-        document.removeEventListener("mouseup", onMouseUp);
-        void onMouseUpAsync();
+      const finish = (current: PointerEvent): void => {
+        if (current.pointerId !== event.pointerId) return;
+        cleanup();
+        if (current.type === "pointerup") saveWidth(liveWidth);
+        else updateGrid(widths);
       };
-      document.addEventListener("mousemove", onMouseMove);
-      document.addEventListener("mouseup", onMouseUp);
+      this.cancelOutlineResize = () => { cleanup(); updateGrid(widths); };
+      resizer.addEventListener("pointermove", move);
+      resizer.addEventListener("pointerup", finish);
+      resizer.addEventListener("lostpointercapture", finish);
+      resizer.addEventListener("pointercancel", finish);
     });
+    return (delta) => saveWidth(Math.max(OUTLINE_MIN_WIDTH, (widths[colId] || OUTLINE_DEFAULT_WIDTH) + delta));
   }
 
 }

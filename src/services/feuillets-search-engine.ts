@@ -1,9 +1,10 @@
 /** Search and replace entry points using the shared text matching rules. */
-import { ChangeSet, Text } from "@codemirror/state";
+import { Text } from "@codemirror/state";
 import { buildSearchRegExp, findSearchMatches, planTextReplacements, replaceInText, type SearchReplaceOptions, type TextReplacement } from "./manuscript-search-replace.js";
-import type { Editor, TFile } from "obsidian";
+import type { TFile } from "obsidian";
+import { applyTextEditorChanges, type TextChangeEditor } from "./text-editor-changes.js";
 
-export type SearchEditor = Pick<Editor, "getValue" | "listSelections" | "posToOffset" | "offsetToPos" | "transaction">;
+export type SearchEditor = TextChangeEditor;
 export type SearchOptions = {
   scope?: string;
   ignoreCase?: boolean;
@@ -117,28 +118,8 @@ export class FeuilletsSearchEngine {
 
   /** Apply a reviewed plan with the same selection mapping as local replacement. */
   static applyEditorChanges(editor: SearchEditor, content: string, changes: readonly TextReplacement[]) {
-    if (editor.getValue() !== content) throw new Error("Editor changed since the replacement was planned");
-    if (!changes.length) return { totalReplacements: 0, filesCount: 0 };
-    const changeSet = ChangeSet.of(changes.map(({ from, to, text }) => ({ from, to, insert: text })), content.length);
-    const updated = changeSet.apply(Text.of(content.split("\n")));
-    const position = (offset: number) => {
-      const line = updated.lineAt(offset);
-      return { line: line.number - 1, ch: offset - line.from };
-    };
-    const selections = editor.listSelections().map(({ anchor, head }) => {
-      const from = editor.posToOffset(anchor);
-      const to = editor.posToOffset(head);
-      // Preserve direction and keep the original text selected when its length changes.
-      const anchorAssoc = from === to ? 1 : from < to ? -1 : 1;
-      const headAssoc = from === to ? 1 : from < to ? 1 : -1;
-      return { from: position(changeSet.mapPos(from, anchorAssoc)), to: position(changeSet.mapPos(to, headAssoc)) };
-    });
-    editor.transaction({
-      changes: changes.map(({ from, to, text }) => ({ from: editor.offsetToPos(from), to: editor.offsetToPos(to), text })),
-      selections,
-    }, "feuillets-replace-all");
-    if (editor.getValue() !== updated.toString()) throw new Error("Editor rejected the replacement transaction");
-    return { totalReplacements: changes.length, filesCount: 1 };
+    applyTextEditorChanges(editor, content, changes, "feuillets-replace-all");
+    return { totalReplacements: changes.length, filesCount: changes.length ? 1 : 0 };
   }
 
   /** Retain the existing explicit vault scope entry point for other callers. */

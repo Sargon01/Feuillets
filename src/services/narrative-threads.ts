@@ -1,7 +1,7 @@
 import { TFile } from "obsidian";
 import type { App, TFolder } from "obsidian";
 import { getProjectFolder, flattenFiles, isFrontMatter, roleOfFile } from "./folder-structure.js";
-import { fmOf, writeLogicalFrontmatterField } from "./frontmatter.js";
+import { fmOf, updateLogicalFrontmatterField } from "./frontmatter.js";
 import { filsOf } from "../utils/arc-fields.js";
 
 type NarrativeThreadsPlugin = NarrativeThreadsPluginState & {
@@ -42,16 +42,14 @@ export function getLastProjectFile(app: App, settings: FeuilletsSettings): TFile
   return scenes.length > 0 ? scenes[scenes.length - 1] : null;
 }
 
-/** §20 du chantier « mapping YAML » : `thread` est un champ mappable — la
- * liste des fils lit/écrit désormais la propriété CONFIGURÉE du projet
- * (ou repli historique), via le writer logique centralisé. `fil` (ancienne
- * clé française) reste purgée sur ce fichier à chaque écriture, comme
- * avant ce chantier — writeLogicalFrontmatterField ne touche, lui, que la
- * clé cible résolue pour `thread`. */
-async function setFilList(app: App, settings: FeuilletsSettings, file: TFile, fils: string[]): Promise<void> {
-  await writeLogicalFrontmatterField(app, settings, file, "thread", fils);
-  await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-    delete fm.fil;
+/** Apply the placeholder delta to the current logical list, including a historical key. */
+async function setFilList(app: App, settings: FeuilletsSettings, file: TFile, value: string, add: boolean): Promise<void> {
+  await updateLogicalFrontmatterField(app, settings, file, "thread", (current) => {
+    const values: readonly unknown[] = Array.isArray(current) ? current : filsOf({ thread: current });
+    const matches = (entry: unknown): boolean => typeof entry === "string" && entry.trim() === value;
+    if (add) return values.some(matches) ? current : [...values, value];
+    const next = values.filter((entry) => !matches(entry));
+    return next.length === values.length ? current : next.length ? next : undefined;
   });
 }
 
@@ -132,9 +130,13 @@ async function handleFilChangedLocked(app: App, settings: FeuilletsSettings, plu
       if (state.origins[value] === file.path) continue; // réédition du feuillet d'origine : pas une nouvelle apparition
       const placeholderFile = app.vault.getAbstractFileByPath(placeholderPath);
       if (placeholderFile instanceof TFile) {
-        const next = filsOf(fmOf(app, placeholderFile, settings)).filter((v) => v !== value);
         suppress(placeholderFile.path);
-        await setFilList(app, settings, placeholderFile, next);
+        try {
+          await setFilList(app, settings, placeholderFile, value, false);
+        } catch (error) {
+          plugin._filSuppressed?.delete(placeholderFile.path);
+          throw error;
+        }
       }
       delete state.placeholders[value];
       delete state.origins[value];
@@ -152,7 +154,12 @@ async function handleFilChangedLocked(app: App, settings: FeuilletsSettings, plu
     if (lastFils.includes(value)) continue;
 
     suppress(lastFile.path);
-    await setFilList(app, settings, lastFile, [...lastFils, value]);
+    try {
+      await setFilList(app, settings, lastFile, value, true);
+    } catch (error) {
+      plugin._filSuppressed?.delete(lastFile.path);
+      throw error;
+    }
     state.placeholders[value] = lastFile.path;
     state.origins[value] = file.path;
     await plugin.saveSettings();

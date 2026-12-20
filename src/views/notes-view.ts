@@ -1,8 +1,9 @@
-import { closeDocumentDatePopoversIn, createDocumentDateEditor } from "../ui/document-date-editor.js";
+import { renderPropertyRow, reportPropertyWrite } from "../ui/property-value-editor.js";
+import { closeDocumentDatePopoversIn } from "../ui/document-date-editor.js";
 import { mountRewriteHistoryEntries, rewriteHistorySummary } from "../ui/rewrite-history-section.js";
 import { isRewriteHistoryPath } from "../services/rewrite-history-store.js";
 import type { RewriteHistory } from "../services/rewrite-history.js";
-import { shortTitleFor } from "../services/frontmatter.js";
+import { editFrontmatter, inspectFileProperties, shortTitleFor, writePhysicalFrontmatterField } from "../services/frontmatter.js";
 import { MarkdownView, Menu, TFile, TFolder, normalizePath, setIcon, type App, type Editor, type WorkspaceLeaf } from "obsidian";
 
 import { VIEW_NOTES } from "../constants.js";
@@ -42,7 +43,6 @@ import { addWorkNote, deleteWorkNote, loadWorkNotes } from "../services/work-not
 const CONTEXT_WINDOW_DEBOUNCE_MS = 300;
 
 
-type NotesPropertyType = "text" | "list" | "number" | "checkbox" | "date" | "datetime";
 type EntityKind = "personnage" | "lieu" | "evenement" | "codex";
 type NotesSectionKey = "synopsis" | "summary" | "notes";
 type NotesFrontmatter = Record<string, unknown> & {
@@ -132,17 +132,6 @@ function getNotesSectionIcon(key: NotesSectionKey): string {
   return SECTION_ICONS[key] || "info";
 }
 
-/** Icônes par type de propriété, même esprit que le panneau natif
- * Propriétés d'Obsidian — repris de l'ancien onglet Propriétés
- * (properties-view.js), fusionné ici (voir renderFilePropertiesSection). */
-const TYPE_ICONS: Record<NotesPropertyType, string> = {
-  text: "text",
-  list: "list",
-  number: "hash",
-  checkbox: "check-square",
-  date: "calendar",
-  datetime: "calendar-clock",
-};
 
 /* Priorités des sources de contexte réellement produites par
  * contextSourcesFor() — utilisées uniquement pour dédupliquer un chemin de
@@ -156,16 +145,6 @@ const CONTEXT_SOURCE_PRIORITY: Record<"feuillet" | "chapter" | "project-research
   "project-research": 20,
 };
 
-function inferPropertyType(value: unknown): NotesPropertyType {
-  if (typeof value === "boolean") return "checkbox";
-  if (Array.isArray(value)) return "list";
-  if (typeof value === "number") return "number";
-  if (typeof value === "string") {
-    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return "datetime";
-    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return "date";
-  }
-  return "text";
-}
 
 /** Retire, en tête d'un extrait « Documents associés » (Lot 5), la
  * répétition du TITRE de la fiche quand il correspond au premier titre
@@ -1489,7 +1468,7 @@ export class NotesView extends BaseFeuilletsView {
       }
     );
 
-    const fm: NotesFrontmatter = this.fm(file);
+    const fm: NotesFrontmatter = inspectFileProperties(this.app, this.plugin.settings, file);
     const isFront = this.plugin.isFrontMatter(file);
     if (isFront) this.renderFrontPageTypeRow(section, file, fm);
 
@@ -1509,9 +1488,7 @@ export class NotesView extends BaseFeuilletsView {
       void (async () => {
         const key = input.value.trim();
         if (!key) return;
-        await this.app.fileManager.processFrontMatter(file, (data: Record<string, unknown>) => {
-          if (!(key in data)) data[key] = "";
-        });
+        await writePhysicalFrontmatterField(this.app, file, key, (current) => current === undefined ? "" : current);
         await this.render(true);
         const added = section.querySelector(
           `.feuillets-properties-row[data-key="${CSS.escape(key)}"] .feuillets-properties-value`
@@ -1547,125 +1524,20 @@ export class NotesView extends BaseFeuilletsView {
     const current = typeof fm.type === "string" ? fm.type.trim().toLowerCase() : "";
     select.value = FRONT_PAGE_TYPES.includes(current) ? current : "";
     select.addEventListener("change", () => {
+      const value = select.value;
       void (async () => {
-        await this.app.fileManager.processFrontMatter(file, (data: Record<string, unknown>) => {
-          if (select.value) data.type = select.value;
+        await editFrontmatter(this.app, file, (data) => {
+          if (value) data.type = value;
           else delete data.type;
         });
         await this.render(true);
-      })();
+      })().catch((error: unknown) => reportPropertyWrite(error, "type"));
     });
   }
 
   renderPropertyRow(list: HTMLElement, file: TFile, key: string, value: unknown): void {
-    const type = inferPropertyType(value);
-    const row = list.createDiv({ cls: "feuillets-properties-row" });
-    row.setAttr("data-key", key);
-    const iconEl = row.createSpan({ cls: "feuillets-cell-icon" });
-    setIcon(iconEl, TYPE_ICONS[key === "date" ? "date" : type] || "text");
-    row.createSpan({ cls: "feuillets-properties-key" }).setText(key);
-
-    if (key === "date") {
-      createDocumentDateEditor(row, value, (raw) => this.setFm(file, "date", raw), {
-        cls: "feuillets-properties-value",
-        placeholder: "—",
-        onAfterValidate: () => { void this.render(); },
-      });
-    } else if (type === "checkbox" && typeof value === "boolean") {
-      const cb = row.createEl("input", { type: "checkbox" });
-      cb.checked = value;
-      cb.addEventListener("change", () => {
-        void this.app.fileManager.processFrontMatter(file, (data: Record<string, unknown>) => {
-          data[key] = cb.checked;
-        });
-      });
-    } else if (type === "list" && Array.isArray(value)) {
-      this.renderListEditor(row, file, key, value);
-    } else if ((type === "date" || type === "datetime") && typeof value === "string") {
-      const input = row.createEl("input", {
-        type: type === "date" ? "date" : "datetime-local",
-        cls: "feuillets-properties-value",
-      });
-      input.value = value;
-      input.addEventListener("change", () => {
-        void this.app.fileManager.processFrontMatter(file, (data: Record<string, unknown>) => {
-          if (!input.value) delete data[key];
-          else data[key] = input.value;
-        });
-      });
-    } else {
-      const input = row.createEl("input", { type: "text", cls: "feuillets-properties-value" });
-      input.value = value === undefined || value === null ? "" : toValue(value);
-      const save = async () => {
-        const raw = input.value;
-        await this.app.fileManager.processFrontMatter(file, (data: Record<string, unknown>) => {
-          if (raw.trim() === "") {
-            delete data[key];
-            return;
-          }
-          if (type === "number") {
-            const num = Number(raw);
-            data[key] = Number.isNaN(num) ? raw : num;
-          } else {
-            data[key] = raw;
-          }
-        });
-      };
-      input.addEventListener("blur", () => { void save(); });
-      input.addEventListener("keydown", (e: KeyboardEvent) => {
-        if (e.key === "Enter") input.blur();
-      });
-    }
-
-    const delBtn = row.createSpan({ cls: "feuillets-properties-delete" });
-    setIcon(delBtn, "x");
-    delBtn.setAttr("aria-label", t("notes.properties.deleteAria", { key }));
-    delBtn.addEventListener("click", () => {
-      void (async () => {
-        await this.app.fileManager.processFrontMatter(file, (data: Record<string, unknown>) => {
-          delete data[key];
-        });
-        await this.render(true);
-      })();
-    });
-  }
-
-  /** Éditeur à jetons (façon liste de tags) pour une propriété liste —
-   * même vocabulaire visuel que l'éditeur de tags natif du plugin. */
-  renderListEditor(row: HTMLElement, file: TFile, key: string, values: unknown[]): void {
-    const wrap = row.createDiv({ cls: "feuillets-tags feuillets-properties-list-editor" });
-    values.forEach((v, idx) => {
-      const chip = wrap.createSpan({ cls: "feuillets-tag-chip" });
-      chip.setText(toValue(v));
-      chip.setAttr("title", t("notes.properties.removeValueTooltip"));
-      chip.addEventListener("click", () => {
-        void (async () => {
-          const next = values.filter((_, i) => i !== idx);
-          await this.app.fileManager.processFrontMatter(file, (data: Record<string, unknown>) => {
-            if (next.length === 0) delete data[key];
-            else data[key] = next;
-          });
-        })();
-      });
-    });
-    const input = wrap.createEl("input", {
-      cls: "feuillets-tags-input",
-      type: "text",
-      attr: { placeholder: values.length ? "+" : t("notes.properties.newValuePlaceholder") },
-    });
-    input.addEventListener("keydown", (e: KeyboardEvent) => {
-      if (e.key !== "Enter") return;
-      void (async () => {
-        const raw = input.value.trim();
-        if (!raw) return;
-        const added = raw.split(",").map((s) => s.trim()).filter(Boolean);
-        await this.app.fileManager.processFrontMatter(file, (data: Record<string, unknown>) => {
-          data[key] = [...values, ...added];
-        });
-        input.value = "";
-        input.blur();
-      })();
-    });
+    renderPropertyRow(list, this.app, this.plugin.settings, file, key, value,
+      () => { void this.render(true); });
   }
 
   /** Fil d'Ariane vers les notes de dossier (Partie/Chapitre) au-dessus du
@@ -2186,7 +2058,9 @@ export class NotesView extends BaseFeuilletsView {
       event.preventDefault();
       const menu = new Menu();
       menu.addItem((item) => item.setTitle(t("notes.menu.open")).setIcon("pencil").onClick(() => void this.plugin.openWorkNoteEditor(file, id, text, () => void this.render(), legacy, row)));
-      menu.addItem((item) => item.setTitle(t("annotation.popover.delete")).setIcon("trash-2").onClick(() => void this.deleteWorkNote(file, id, legacy)));
+      menu.addItem((item) => item.setTitle(t("annotation.popover.delete")).setIcon("trash-2").onClick(() => {
+        void this.deleteWorkNote(file, id, legacy).catch((error: unknown) => reportPropertyWrite(error, "notes"));
+      }));
       menu.showAtMouseEvent(event);
     });
   }
@@ -2200,7 +2074,7 @@ export class NotesView extends BaseFeuilletsView {
   }
 
   private async deleteWorkNote(file: TFile, id: string | null, legacy: boolean): Promise<void> {
-    if (legacy) await this.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => { delete frontmatter.notes; });
+    if (legacy) await editFrontmatter(this.app, file, (frontmatter) => { delete frontmatter.notes; });
     else if (id) await deleteWorkNote(this.app, this.plugin.settings, id);
     await this.render();
   }
@@ -2379,10 +2253,15 @@ export class NotesView extends BaseFeuilletsView {
         if (ta.parentNode) {
           const newVal = ta.value.trim();
           if (newVal !== (fm[key] || "")) {
-            await this.app.fileManager.processFrontMatter(file, (x: Record<string, unknown>) => {
-              if (newVal) x[key] = newVal;
-              else delete x[key];
-            });
+            try {
+              await editFrontmatter(this.app, file, (x) => {
+                if (newVal) x[key] = newVal;
+                else delete x[key];
+              });
+            } catch (error) {
+              reportPropertyWrite(error, key);
+              return;
+            }
             textEl.setText(newVal || placeholder);
             if (newVal) textEl.removeClass("is-empty");
             else textEl.addClass("is-empty");

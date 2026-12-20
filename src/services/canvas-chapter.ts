@@ -9,7 +9,7 @@ import {
   freshCanvasNodeId,
 } from "./canvas-bridge.js";
 import { getOrderedChildren, flattenFiles, getProjectFolder } from "./folder-structure.js";
-import { fmOf } from "./frontmatter.js";
+import { editFrontmatter, fmOf } from "./frontmatter.js";
 import type { MinimalRuntimeCanvas } from "./canvas-runtime.js";
 import { replaceTextNodeWithFileNode } from "./canvas-runtime.js";
 
@@ -225,7 +225,7 @@ async function writeSiblingOrder(app: App, settings: FeuilletsSettings, parent: 
     if (child instanceof TFile) {
       const current = parseInt(String(fmOf(app, child).order), 10);
       if (current !== i + 1) {
-        await app.fileManager.processFrontMatter(child, (fm: SceneFrontmatter) => {
+        await editFrontmatter(app, child, (fm) => {
           fm.order = i + 1;
         });
       }

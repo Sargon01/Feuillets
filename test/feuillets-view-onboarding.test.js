@@ -208,7 +208,7 @@ test("Binder : Recherche et Filtres sont des actions indépendantes, sans icône
     .map((button) => button.icon);
   assert.ok(searchButton, "l'action Recherche utilise l'icône search");
   assert.ok(filterButton, "l'action Filtres utilise l'icône list-filter sans filtre actif");
-  assert.deepEqual(quickActionIcons, ["notebook", "layout-grid", "columns-2", "rows-3", "folder-cog", "search", "list-filter"]);
+  assert.deepEqual(quickActionIcons, ["notebook", "layout-grid", "list-tree", "columns-2", "rows-3", "folder-cog", "search", "list-filter"]);
   assert.equal(buttons.find((button) => button.icon === "download"), undefined, "l'icône Export rapide reste retirée");
   assert.ok(buttons.find(button => button.icon === "folder-cog").classes.has("feuillets-binder-editorial-toggle"));
 

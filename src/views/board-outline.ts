@@ -1,11 +1,12 @@
-import { TFile, TFolder } from "obsidian";
+import { TFile, TFolder, type Menu } from "obsidian";
 import { compareDocumentDates, readDocumentDate } from "../utils/document-date.js";
-import { t } from "../i18n/index.js";
+import { getLocale, t } from "../i18n/index.js";
 import { toValue } from "../utils/scene-fields.js";
 import { filsOf, povOf } from "../utils/arc-fields.js";
 
-import { outlineColumnsTemplate, visibleOutlineColumns, type OutlineColumn, type OutlineColumnKey } from "../utils/outline-columns.js";
+import { isPropertyColumn, outlineColumnsTemplate, visibleOutlineColumns, type OutlineColumn, type OutlineColumnKey, type PropertyColumnKey } from "../utils/outline-columns.js";
 import { renderOutlineHeaders } from "./board-outline-headers.js";
+import { propertyValueState } from "../ui/property-value-editor.js";
 
 type OutlineNode = TFile | TFolder;
 type OutlineFileEntry = {
@@ -20,7 +21,8 @@ export type OutlineRenderContext = {
   settings: Pick<FeuilletsSettings, "outlineWidths" | "collapsed"> & { outlineWrapLongText?: boolean };
   outlineColumns: Record<string, boolean>;
   outlineColumnOrder?: string[];
-  saveColumnOrder: (order: OutlineColumnKey[]) => void;
+  addColumnOptions?: (menu: Menu, origin?: MouseEvent) => void;
+  saveColumnOrder: (edit: (current: unknown) => OutlineColumnKey[] | null) => void;
   dateDisplayFormat?: DateDisplayFormat;
   saveDateDisplayFormat?: (format: DateDisplayFormat) => void | Promise<void>;
   outlineSortColumn: string | null;
@@ -33,6 +35,9 @@ export type OutlineRenderContext = {
   isFrontMatter: (node: OutlineNode) => boolean;
   passesFilter: (file: TFile) => boolean;
   fm: (file: TFile) => SceneFrontmatter;
+  rawFm: (file: TFile) => Record<string, unknown>;
+  onFileRendered?: (file: TFile) => void;
+  makePropertyEditor: (cell: HTMLElement, file: TFile, id: PropertyColumnKey, key: string, value: unknown) => void;
   shortTitleFor: (file: TFile) => string;
   labelOf: (file: TFile) => string;
   tagsOf: (file: TFile) => string[];
@@ -40,7 +45,7 @@ export type OutlineRenderContext = {
   rerender: () => void;
   onFocusFolder: (folder: TFolder) => void | Promise<void>;
   cycleSort: (column: string) => void;
-  attachColumnResize: (resizer: HTMLElement, column: OutlineColumnKey, updateGrid: (widths: Record<string, number>) => void) => void;
+  attachColumnResize: (resizer: HTMLElement, column: OutlineColumnKey, updateGrid: (widths: Record<string, number>) => void) => ((delta: number) => void) | void;
   isMultiSelected: (file: TFile) => boolean;
   isEditableContextTarget: (event: MouseEvent) => boolean;
   showFileContextMenu: (event: MouseEvent, file: TFile, parent: TFolder, index: number, siblings: OutlineNode[]) => void;
@@ -64,7 +69,21 @@ function charactersOf(fm: Record<string, unknown>): string[] {
   return [];
 }
 
-function sortValue(ctx: OutlineRenderContext, file: TFile, column: string): string | number {
+type OutlineValue = string | number | null | undefined;
+
+function sortValue(ctx: OutlineRenderContext, file: TFile, column: string): OutlineValue {
+  if (isPropertyColumn(column)) {
+    const value = ctx.rawFm(file)[column.slice(9)];
+    const state = propertyValueState(value);
+    if (state !== "value") return state === "missing" ? undefined : null;
+    if (typeof value === "boolean") return Number(value);
+    if (typeof value === "number") return value;
+    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) {
+      const time = Date.parse(value);
+      if (Number.isFinite(time)) return time;
+    }
+    return toValue(value);
+  }
   const frontmatter = ctx.fm(file);
   switch (column) {
     case "title": return ctx.shortTitleFor(file);
@@ -87,17 +106,14 @@ function sortValue(ctx: OutlineRenderContext, file: TFile, column: string): stri
   }
 }
 
-function compareValues(ctx: OutlineRenderContext, a: TFile, b: TFile, column: string, direction: "asc" | "desc"): number {
-  const va = sortValue(ctx, a, column);
-  const vb = sortValue(ctx, b, column);
-  const aEmpty = va === "" || va === null || va === undefined;
-  const bEmpty = vb === "" || vb === null || vb === undefined;
-  if (aEmpty && bEmpty) return 0;
-  if (aEmpty) return 1;
-  if (bEmpty) return -1;
+function compareValues(va: OutlineValue, vb: OutlineValue, column: string, direction: "asc" | "desc", collator: Intl.Collator): number {
+  const rank = (v: OutlineValue): number => v === undefined ? 2 : v === null || v === "" ? 1 : 0;
+  const byPresence = rank(va) - rank(vb);
+  if (byPresence || rank(va)) return byPresence;
   if (typeof va === "number" && typeof vb === "number") return direction === "asc" ? va - vb : vb - va;
-  const collator = new Intl.Collator("fr");
-  const result = collator.compare(String(va), String(vb));
+  const result = isPropertyColumn(column) && typeof va !== typeof vb
+    ? (typeof va === "number" ? -1 : 1)
+    : collator.compare(String(va), String(vb));
   return direction === "asc" ? result : -result;
 }
 
@@ -122,15 +138,23 @@ function renderCells(
   row: HTMLElement,
   columns: OutlineColumn[],
   handlers: Partial<Record<OutlineColumnKey, (cell: HTMLElement) => void>>,
+  custom?: (cell: HTMLElement, id: PropertyColumnKey, key: string) => void,
 ): void {
-  for (const { id } of columns) {
-    const cell = row.createDiv({ cls: `feuillets-cell feuillets-cell-${id}` });
-    handlers[id]?.(cell);
+  for (const { id, label } of columns) {
+    if (isPropertyColumn(id)) {
+      const cell = row.createDiv({ cls: "feuillets-cell feuillets-cell-property", attr: { "data-property": label } });
+      custom?.(cell, id, label);
+    } else {
+      const cell = row.createDiv({ cls: `feuillets-cell feuillets-cell-${id}` });
+      handlers[id]?.(cell);
+    }
   }
 }
 
 function renderFileRow(ctx: OutlineRenderContext, table: HTMLElement, entry: OutlineFileEntry, depth: number, columns: OutlineColumn[], bumpTotal: (value?: number) => void): void {
   const { file, parentFolder, binderIndex, siblings } = entry;
+  ctx.onFileRendered?.(file);
+  let properties: Record<string, unknown> | undefined;
   const row = table.createDiv({ cls: "feuillets-row feuillets-row-scene" });
   row.setAttr("data-path", file.path);
   if (ctx.isMultiSelected(file)) row.addClass("feuillets-multiselected");
@@ -171,6 +195,9 @@ function renderFileRow(ctx: OutlineRenderContext, table: HTMLElement, entry: Out
     date: (cell) => ctx.makeClickToEditFmArea(cell, file, "date", "—", 1),
     words: (cell) => cell.setText(String(words)),
     goal: (cell) => ctx.makeGoalInput(cell, file),
+  }, (cell, id, key) => {
+    properties ??= ctx.rawFm(file);
+    ctx.makePropertyEditor(cell, file, id, key, properties[key]);
   });
 }
 
@@ -231,7 +258,7 @@ async function renderLevel(ctx: OutlineRenderContext, table: HTMLElement, folder
   }
 }
 
-export async function renderBoardOutline(container: HTMLElement, scopeFolder: TFolder, ctx: OutlineRenderContext, bumpTotal: (value?: number) => void): Promise<void> {
+export async function renderBoardOutline(container: HTMLElement, scopeFolder: TFolder, ctx: OutlineRenderContext, bumpTotal: (value?: number) => void): Promise<HTMLElement> {
   const outline = container.createDiv({ cls: `feuillets-outline${ctx.settings.outlineWrapLongText ? " feuillets-outline-wrap" : ""}` });
   const columns = visibleOutlineColumns(ctx.outlineColumns, ctx.outlineColumnOrder);
   const updateGrid = (widths: Record<string, number>): void => {
@@ -239,10 +266,10 @@ export async function renderBoardOutline(container: HTMLElement, scopeFolder: TF
   };
   updateGrid(ctx.settings.outlineWidths);
   renderOutlineHeaders(outline, columns, {
-    order: ctx.outlineColumnOrder,
     sortColumn: ctx.outlineSortColumn,
     sortDirection: ctx.outlineSortDirection,
     sort: ctx.cycleSort,
+    addColumnOptions: ctx.addColumnOptions,
     resize: (resizer, column) => ctx.attachColumnResize(resizer, column, updateGrid),
     saveOrder: ctx.saveColumnOrder,
     dateDisplayFormat: ctx.dateDisplayFormat,
@@ -255,19 +282,22 @@ export async function renderBoardOutline(container: HTMLElement, scopeFolder: TF
     const dates = sortColumn === "date"
       ? new Map(entries.map(({ file }) => [file, readDocumentDate(ctx.fm(file).date)]))
       : null;
+    const collator = new Intl.Collator(isPropertyColumn(sortColumn) ? getLocale() : "fr");
+    const values = dates ? null : new Map(entries.map(({ file }) => [file, sortValue(ctx, file, sortColumn)]));
     const sorted = entries.sort((a, b) => {
       const left = dates?.get(a.file);
       const right = dates?.get(b.file);
       const result = left && right
         ? compareDocumentDates(left, right, sortDirection)
-        : compareValues(ctx, a.file, b.file, sortColumn, sortDirection);
+        : compareValues(values?.get(a.file), values?.get(b.file), sortColumn, sortDirection, collator);
       return result || a.binderFlatIndex - b.binderFlatIndex;
     });
     for (const entry of sorted) {
-      if (!ctx.isCurrentGeneration(ctx.generation)) return;
+      if (!ctx.isCurrentGeneration(ctx.generation)) return outline;
       renderFileRow(ctx, outline, entry, 0, columns, bumpTotal);
     }
-    return;
+  } else {
+    await renderLevel(ctx, outline, scopeFolder, 0, columns, bumpTotal);
   }
-  await renderLevel(ctx, outline, scopeFolder, 0, columns, bumpTotal);
+  return outline;
 }

@@ -43,16 +43,22 @@ export function addDateDisplayFormatSubmenu(
 ): void {
   const active = normalizeDateDisplayFormat(current);
   const title = `${t("documentDate.format.menu")} · ${t(`documentDate.format.${active}`)}`;
+  addBoardOptionsSubmenu(menu, title, "calendar", (choices) => addDateDisplayFormatItems(choices, active, apply), origin);
+}
+
+export function addBoardOptionsSubmenu(
+  menu: Menu, title: string, icon: string, populate: (choices: Menu) => void, origin?: MouseEvent,
+): void {
   menu.addItem((item) => {
-    item.setTitle(title).setIcon("calendar");
+    item.setTitle(title).setIcon(icon);
     const submenu = item as MenuItem & { setSubmenu?: () => Menu };
     if (!Platform.isMobile && typeof submenu.setSubmenu === "function") {
-      addDateDisplayFormatItems(submenu.setSubmenu(), active, apply);
+      populate(submenu.setSubmenu());
       return;
     }
     item.onClick((event) => {
       const choices = new Menu();
-      addDateDisplayFormatItems(choices, active, apply);
+      populate(choices);
       const mouseEvent = typeof MouseEvent === "function" && event instanceof MouseEvent ? event : origin;
       if (mouseEvent && typeof choices.showAtMouseEvent === "function") choices.showAtMouseEvent(mouseEvent);
       else choices.showAtPosition?.({ x: 24, y: 24 });

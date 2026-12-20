@@ -1,4 +1,5 @@
-import type { App, TFile, TFolder } from "obsidian";
+import { parseYaml, stringifyYaml, type App, type TFile, type TFolder } from "obsidian";
+import { writeMarkdown } from "./markdown-write.js";
 import { labelStoredValue } from "./project-taxonomy.js";
 
 /** Lecture du frontmatter des feuillets. Vérifié par `tsc` (voir types.d.ts) :
@@ -87,17 +88,16 @@ interface PendingFrontmatterEntry {
   patches: Map<string, { value: unknown; isEmpty: boolean }>;
 }
 
-const pendingFrontmatterByApp = new WeakMap<App, Map<string, PendingFrontmatterEntry>>();
-const writeQueueByApp = new WeakMap<App, Map<string, Promise<void>>>();
+const pendingFrontmatterByApp = new WeakMap<App, WeakMap<TFile, PendingFrontmatterEntry>>();
 
 function pendingEntryFor(app: App, file: TFile): PendingFrontmatterEntry | undefined {
-  const byPath = pendingFrontmatterByApp.get(app);
-  if (!byPath) return undefined;
-  const entry = byPath.get(file.path);
+  const byFile = pendingFrontmatterByApp.get(app);
+  if (!byFile) return undefined;
+  const entry = byFile.get(file);
   if (!entry) return undefined;
   const currentCache = app.metadataCache.getFileCache(file);
   if (currentCache !== entry.cacheRef) {
-    byPath.delete(file.path);
+    byFile.delete(file);
     return undefined;
   }
   return entry;
@@ -110,22 +110,23 @@ function recordPendingFrontmatterPatch(
   value: unknown,
   isEmpty: boolean,
 ): void {
+  if (!app.metadataCache?.getFileCache) return;
   const currentCache = app.metadataCache.getFileCache(file);
   const currentFm = (currentCache?.frontmatter ?? {}) as Record<string, unknown>;
   const alreadySynced = isEmpty
     ? !(targetKey in currentFm)
     : currentFm[targetKey] === value;
 
-  let byPath = pendingFrontmatterByApp.get(app);
-  if (!byPath) {
-    byPath = new Map();
-    pendingFrontmatterByApp.set(app, byPath);
+  let byFile = pendingFrontmatterByApp.get(app);
+  if (!byFile) {
+    byFile = new WeakMap();
+    pendingFrontmatterByApp.set(app, byFile);
   }
-  const existing = byPath.get(file.path);
+  const existing = byFile.get(file);
   if (alreadySynced) {
     if (existing && existing.cacheRef === currentCache) {
       existing.patches.delete(targetKey);
-      if (existing.patches.size === 0) byPath.delete(file.path);
+      if (existing.patches.size === 0) byFile.delete(file);
     }
     return;
   }
@@ -133,7 +134,7 @@ function recordPendingFrontmatterPatch(
     ? existing
     : { cacheRef: currentCache, patches: new Map() };
   entry.patches.set(targetKey, { value, isEmpty });
-  byPath.set(file.path, entry);
+  byFile.set(file, entry);
 }
 
 function applyPendingFrontmatter(
@@ -151,21 +152,6 @@ function applyPendingFrontmatter(
   return base;
 }
 
-function serializeFrontmatterWrite(app: App, path: string, task: () => Promise<void>): Promise<void> {
-  let queues = writeQueueByApp.get(app);
-  if (!queues) {
-    queues = new Map();
-    writeQueueByApp.set(app, queues);
-  }
-  const previous = queues.get(path) ?? Promise.resolve();
-  const next = previous.catch(() => undefined).then(task);
-  const tracked = next.finally(() => {
-    if (queues?.get(path) === tracked) queues.delete(path);
-  });
-  queues.set(path, tracked);
-  return next;
-}
-
 /** Expose just-written YAML while the vault indexes the file. */
 export function rememberWrittenFrontmatter(app: App, file: TFile, frontmatter: Record<string, unknown>): void {
   for (const [key, value] of Object.entries(frontmatter)) recordPendingFrontmatterPatch(app, file, key, value, false);
@@ -174,17 +160,133 @@ export function rememberWrittenFrontmatter(app: App, file: TFile, frontmatter: R
 /** Keep a just-written frontmatter replacement visible until Obsidian
  * indexes the file again. Readers use the same pending patches as edits
  * to individual properties. */
-export function replaceFrontmatter(app: App, file: TFile, replacement: Record<string, unknown>): Promise<void> {
-  return serializeFrontmatterWrite(app, file.path, async () => {
-    let removed: string[] = [];
-    await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-      removed = Object.keys(fm).filter((key) => !Object.prototype.hasOwnProperty.call(replacement, key));
-      for (const key of removed) delete fm[key];
-      Object.assign(fm, replacement);
-    });
-    for (const key of removed) recordPendingFrontmatterPatch(app, file, key, undefined, true);
-    rememberWrittenFrontmatter(app, file, replacement);
+export function replaceFrontmatter(
+  app: App, file: TFile, replacement: Record<string, unknown>, expected: Record<string, unknown>,
+  legacyKeys: readonly string[] = [],
+): Promise<void> {
+  return editFrontmatter(app, file, (fm) => {
+    for (const key of legacyKeys) delete fm[key];
+    for (const key of Object.keys(replacement)) {
+      if (sameFrontmatterValue(expected[key], replacement[key])) continue;
+      const next = replaceFrontmatterValue(fm[key], expected[key], replacement[key]);
+      if (next === undefined) delete fm[key];
+      else fm[key] = next;
+    }
   });
+}
+
+export function sameFrontmatterValue(a: unknown, b: unknown, seen = new WeakMap<object, object>()): boolean {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  if (a instanceof Date || b instanceof Date) return a instanceof Date && b instanceof Date && Object.is(a.getTime(), b.getTime());
+  if (seen.has(a)) return seen.get(a) === b;
+  seen.set(a, b);
+  if (Array.isArray(a) && Array.isArray(b) && a.length !== b.length) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  return [...new Set([...Object.keys(left), ...Object.keys(right)])]
+    .every((key) => sameFrontmatterValue(left[key], right[key], seen));
+}
+
+export class FrontmatterConflictError extends Error {
+  constructor() { super("Property changed in another editor"); }
+}
+
+export function replaceFrontmatterValue(current: unknown, expected: unknown, next: unknown): unknown {
+  if (!sameFrontmatterValue(current, expected) && !sameFrontmatterValue(current, next)) {
+    throw new FrontmatterConflictError();
+  }
+  return next;
+}
+
+type Frontmatter = Record<string, unknown>;
+const unchangedFrontmatter = new Error("Unchanged frontmatter");
+
+function yamlMapping(yaml: string): Frontmatter {
+  const value: unknown = parseYaml(yaml);
+  if (value == null) return {};
+  if (typeof value !== "object" || Array.isArray(value) || value instanceof Date) throw new Error("Expected YAML mapping");
+  return value as Frontmatter;
+}
+
+/** Keep the byte ranges of unrelated YAML properties and comments. Only
+ * accept a patch that parses back to the intended mapping, including aliases. */
+function patchYaml(yaml: string, fm: Frontmatter, patches: ReadonlyMap<string, unknown>, eol: string): string {
+  const keys = [...yaml.matchAll(/^(?!-[ \t])(?:"(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^ \t#:[\]{},'">%|!&*?][^\r\n]*?):(?=[ \t\r\n]|$)/gm)]
+    .map((match) => ({ key: Object.keys(yamlMapping(match[0] + " null"))[0], from: match.index ?? 0 }));
+  const linesFor = (key: string, value: unknown): string => {
+    const serialized = stringifyYaml({ [key]: value });
+    return (serialized.endsWith("\n") ? serialized : serialized + "\n").replace(/\n/g, eol);
+  };
+  let output = "";
+  let offset = 0;
+  const replaced = new Set<string>();
+  for (const [index, { key, from }] of keys.entries()) {
+    if (!patches.has(key)) continue;
+    const until = keys[index + 1]?.from ?? yaml.length;
+    const old = yaml.slice(from, until);
+    // Standalone comments and blank lines following a property belong to the document.
+    const trailing = old.match(/(?:^[ \t]*\r?\n|^#[^\r\n]*(?:\r?\n|$))+$(?![\s\S])/gm)?.[0] ?? "";
+    const value = patches.get(key);
+    output += yaml.slice(offset, from) + (value === undefined ? "" : linesFor(key, value)) + trailing;
+    offset = until;
+    replaced.add(key);
+  }
+  output += yaml.slice(offset);
+  for (const [key, value] of patches) {
+    if (!replaced.has(key) && value !== undefined) output += linesFor(key, value);
+  }
+  if (!sameFrontmatterValue(fm, yamlMapping(output))) throw new Error("YAML values did not survive the targeted patch");
+  return output;
+}
+
+function editFrontmatterText(content: string, edit: (fm: Frontmatter) => ReadonlyMap<string, unknown>): string {
+  const { frontmatter, body } = splitFrontmatter(content);
+  const opening = frontmatter.match(/^\uFEFF?---[ \t]*\r?\n/)?.[0];
+  const closing = frontmatter.match(/^---[ \t]*(?:\r?\n)?$/gm)?.pop();
+  if (!frontmatter && /^\uFEFF?---[ \t]*\r?\n/.test(body)) throw new Error("Incomplete YAML frontmatter");
+  const yaml = opening && closing ? frontmatter.slice(opening.length, frontmatter.length - closing.length) : "";
+  const fm = yamlMapping(yaml);
+  const patches = edit(fm);
+  if (!patches.size) return content;
+  const eol = content.includes("\r\n") ? "\r\n" : "\n";
+  const updated = patchYaml(yaml, fm, patches, eol);
+  const bom = content.startsWith("\uFEFF") ? "\uFEFF" : "";
+  return (opening ?? bom + "---" + eol) + updated + (closing ?? "---" + eol) + (opening ? body : body.slice(bom.length));
+}
+
+/** The pending overlay is for display during metadata indexing only. */
+export async function editFrontmatter(app: App, file: TFile, edit: (fm: Frontmatter) => void): Promise<void> {
+  const patches = new Map<string, unknown>();
+  const apply = (fm: Frontmatter): ReadonlyMap<string, unknown> => {
+    const before = { ...fm };
+    edit(fm);
+    for (const key of new Set([...Object.keys(before), ...Object.keys(fm)])) {
+      if (!sameFrontmatterValue(before[key], fm[key])) patches.set(key, fm[key]);
+    }
+    return patches;
+  };
+  await writeMarkdown(app, file, (content) => editFrontmatterText(content, apply), {
+    // In Live Preview the YAML is one atomic editor range. Keep the edit
+    // inside that range and preserve selections with the logical changes.
+    editorRange: (before, after) => ({
+      from: 0,
+      to: splitFrontmatter(before).frontmatter.length || (before.startsWith("\uFEFF") ? 1 : 0),
+      text: splitFrontmatter(after).frontmatter,
+    }),
+    editClosed: async (checkClosed) => {
+      try {
+        await app.fileManager.processFrontMatter(file, (fm: Frontmatter) => {
+          checkClosed();
+          // Abort before native serialization can reformat unchanged YAML.
+          if (!apply(fm).size) throw unchangedFrontmatter;
+        });
+      } catch (error) {
+        if (error !== unchangedFrontmatter) throw error;
+      }
+    },
+  });
+  for (const [key, value] of patches) recordPendingFrontmatterPatch(app, file, key, value, value === undefined);
 }
 
 /** Frontmatter RAW d'un feuillet : exactement ce qui est physiquement dans
@@ -228,6 +330,16 @@ function fileInActiveProjectScope(settings: FeuilletsSettings | null | undefined
 export const MAPPABLE_FIELDS: MappableFrontmatterField[] = [
   "synopsis", "summary", "status", "pov", "label", "goal", "thread", "characters", "date",
 ];
+
+export function reservedFrontmatterKeys(mapping: ProjectMeta["propertyMap"]): Set<string> {
+  return new Set([
+    ...MAPPABLE_FIELDS, ...Object.keys(LEGACY_FIELD_ALIASES), ...Object.values(LEGACY_FIELD_ALIASES).flat(),
+    ...Object.values(mapping ?? {}).filter((key) => typeof key === "string"),
+    "position", "type", "tags", "aliases", "cssclasses", "cssclass", "alias", "labels", "notes",
+    "words", "progress", "filename", "arc", "arcs", "annee", "year", "cite_count", "anachronisme", "sans_lettre",
+    "__proto__", "constructor", "prototype",
+  ].map((key) => key.toLowerCase()));
+}
 
 /** Garde de type : `key` est-elle l'une des 9 clés logiques mappables ? Sert
  * à router BaseFeuilletsView.setFm() (§18) vers writeLogicalFrontmatterField
@@ -287,7 +399,7 @@ function resolveMappableField(
   propertyMap: Partial<Record<MappableFrontmatterField, string>> | undefined,
 ): unknown {
   const mapped = propertyMap && propertyMap[field];
-  if (mapped && raw[mapped] !== undefined) return raw[mapped];
+  if (typeof mapped === "string" && mapped && raw[mapped] !== undefined) return raw[mapped];
   const key = findExistingLogicalKey(raw, field);
   return key !== undefined ? raw[key] : undefined;
 }
@@ -322,7 +434,7 @@ export function fmOf(app: App, file: TFile | null | undefined, settings?: Feuill
 }
 
 /** Écriture LOGIQUE d'UN champ mappable (§17) : jamais un accès disque
- * direct, toujours `app.fileManager.processFrontMatter`. Détermine la clé
+ * direct depuis la vue. Détermine la clé
  * YAML RÉELLE à écrire, dans l'ordre exact du micro-lot anti-doublons :
  * A) mapping configuré → cette clé, quelle qu'elle soit ; B) sinon, clé
  * canonique déjà présente exactement → inchangée ; C) sinon, variante de
@@ -338,23 +450,53 @@ export async function writeLogicalFrontmatterField(
   file: TFile,
   field: MappableFrontmatterField,
   value: unknown,
+  ...expected: [unknown?]
 ): Promise<void> {
-  await serializeFrontmatterWrite(app, file.path, async () => {
-    const raw = rawFrontmatterOf(app, file);
-    const inScope = fileInActiveProjectScope(settings, file);
-    const mapped = inScope ? activeMetaFor(settings)?.propertyMap?.[field] : undefined;
+  const empty = value === "" || value == null || (Array.isArray(value) && value.length === 0);
+  const next = empty ? undefined : value;
+  await updateLogicalFrontmatterField(app, settings, file, field, (current) =>
+    expected.length ? replaceFrontmatterValue(current, expected[0], next) : next);
+}
 
-    const targetKey = mapped || findExistingLogicalKey(raw, field) || field;
+export type FrontmatterEdit = (current: unknown) => unknown;
 
-    const isEmpty =
-      value === "" || value === null || value === undefined ||
-      (Array.isArray(value) && value.length === 0);
-    await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-      if (isEmpty) delete fm[targetKey];
-      else fm[targetKey] = value;
-    });
-    recordPendingFrontmatterPatch(app, file, targetKey, value, isEmpty);
+export function updateLogicalFrontmatterField(
+  app: App, settings: FeuilletsSettings | null | undefined, file: TFile,
+  field: MappableFrontmatterField, edit: FrontmatterEdit,
+): Promise<unknown> {
+  return applyFrontmatterEdit(app, file, (fm) => {
+    const mapping = fileInActiveProjectScope(settings, file) ? activeMetaFor(settings)?.propertyMap : undefined;
+    const mapped = mapping?.[field];
+    const key = (typeof mapped === "string" && mapped) || findExistingLogicalKey(fm, field) || field;
+    return [key, edit(resolveMappableField(fm, field, mapping))];
   });
+}
+
+export function writePhysicalFrontmatterField(app: App, file: TFile, key: string, edit: FrontmatterEdit): Promise<unknown> {
+  return applyFrontmatterEdit(app, file, (fm) => [key, edit(Object.prototype.hasOwnProperty.call(fm, key) ? fm[key] : undefined)]);
+}
+
+/** Les propriétés génériques montrent les clés physiques. Le champ Date
+ * conserve l'éditeur de date logique et les mappings de projet existants. */
+export function inspectFileProperties(app: App, settings: FeuilletsSettings | undefined, file: TFile): Record<string, unknown> {
+  const fm = rawFrontmatterOf(app, file);
+  const mapping = fileInActiveProjectScope(settings, file) ? activeMetaFor(settings)?.propertyMap : undefined;
+  const date = resolveMappableField(fm, "date", mapping);
+  if (date !== undefined) fm.date = date;
+  return fm;
+}
+
+async function applyFrontmatterEdit(
+  app: App, file: TFile, update: (fm: Record<string, unknown>) => [string, unknown],
+): Promise<unknown> {
+  let value: unknown;
+  await editFrontmatter(app, file, (fm) => {
+    const [key, next] = update(fm);
+    value = next;
+    if (next === undefined) delete fm[key];
+    else fm[key] = next;
+  });
+  return value;
 }
 
 /** N'alloue une copie que si au moins un alias hérité s'applique réellement
@@ -423,8 +565,10 @@ export function compiledSubtitleFor(app: App, file: TFile): string | null {
 /** Tags normalisés (sans `#`, sans vides). Accepte une liste YAML comme une
  * chaîne séparée par virgules/espaces. */
 export function tagsOf(app: App, file: TFile): string[] {
-  const fm = fmOf(app, file);
-  let tags = fm.tags;
+  return frontmatterTags(fmOf(app, file).tags);
+}
+
+export function frontmatterTags(tags: unknown): string[] {
   if (typeof tags === "string") tags = tags.split(/[,\s]+/);
   if (!Array.isArray(tags)) return [];
   return tags

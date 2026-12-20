@@ -1443,6 +1443,7 @@
   width: 7px;
   height: 100%;
   cursor: col-resize;
+  touch-action: none;
   border-right: 2px solid transparent;
 }
 
@@ -1463,9 +1464,78 @@
 }
 
 .feuillets-sort-indicator {
-  margin-left: 4px;
-  font-size: 0.85em;
+  margin-inline-start: var(--size-4-1);
   color: var(--interactive-accent);
+}
+
+.feuillets-sort-indicator svg {
+  width: var(--size-4-3);
+  height: var(--size-4-3);
+  vertical-align: middle;
+}
+
+.feuillets-outline-property-modal {
+  max-width: 92vw;
+}
+
+.feuillets-outline-property-modal .feuillets-modal-buttons {
+  gap: var(--size-4-2);
+}
+
+.feuillets-outline-property-modal .setting-item-control {
+  min-width: 0;
+}
+
+.feuillets-outline-property-modal :is(input, select) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.feuillets-cell-property .feuillets-properties-value:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 0;
+  height: var(--size-4-6);
+  padding: 0 var(--size-4-1);
+  font-size: var(--font-ui-small);
+}
+
+.feuillets-cell-property .feuillets-tags-input {
+  min-width: 0;
+}
+
+.feuillets-properties-list-editor .feuillets-tag-chip,
+.feuillets-properties-row .feuillets-property-object,
+.feuillets-cell-property .feuillets-property-object {
+  display: block;
+  height: auto;
+  min-width: 0;
+  max-width: 100%;
+  box-shadow: none;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+}
+
+.feuillets-properties-list-editor span.feuillets-tag-chip {
+  cursor: inherit;
+  text-decoration: none;
+}
+
+.feuillets-cell-property .feuillets-property-state {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  font-size: var(--font-ui-smaller);
+}
+
+.feuillets-cell-property .feuillets-property-state:empty {
+  display: none;
+}
+
+.feuillets-col-sortable:focus-visible,
+.feuillets-cell-property :is(input, button):focus-visible,
+.feuillets-properties-row :is(input, button):focus-visible {
+  outline: 2px solid var(--background-modifier-border-focus);
+  outline-offset: -2px;
 }
 
 /* L'éditeur inline .feuillets-inline-rename n'a PLUS d'apparence de box :
@@ -7004,6 +7074,7 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  container: feuillets-file-properties / inline-size;
 }
 
 /* Dernier lot UX avant 2.5, §10 : grammaire compacte COMMUNE — réduction
@@ -7117,6 +7188,19 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
   opacity: 0.6;
 }
 
+@container feuillets-file-properties (max-width: 290px) {
+  .feuillets-properties-row.feuillets-property-date {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .feuillets-property-date > .feuillets-properties-value {
+    grid-area: 2 / 2 / 3 / -1;
+    width: 100%;
+    min-width: 0;
+  }
+}
+
 .feuillets-properties-delete {
   display: flex;
   align-items: center;
@@ -7126,8 +7210,15 @@ body.feuillets-dim-tab-actions .feuillets-tab-btn:not(.is-active):hover {
   opacity: 0;
 }
 
-.feuillets-properties-row:hover .feuillets-properties-delete {
+.feuillets-properties-row:hover .feuillets-properties-delete,
+.feuillets-properties-delete:focus-visible {
   opacity: 1;
+}
+
+@media (hover: none) {
+  .feuillets-properties-row .feuillets-properties-delete {
+    opacity: 1;
+  }
 }
 
 .feuillets-properties-delete:hover {

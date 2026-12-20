@@ -1,4 +1,5 @@
 import { BaseFeuilletsView } from "./base-feuillets-view.js";
+import { reportPropertyWrite } from "../ui/property-value-editor.js";
 import { renderLinguisticAnalysisSection } from "./linguistic-analysis-section.js";
 import type { TextAnalysisProvider } from "../api/text-analysis.js";
 import { analyzeProse } from "../utils/literary-analysis.js";
@@ -7,6 +8,7 @@ import { renderCollapsibleHead, openFileActivating } from "../utils/dom.js";
 import { getChapters, flattenFiles, isFrontMatter, resourcesFolderPath } from "../services/folder-structure.js";
 import { findRepetitions } from "../utils/repetitions.js";
 import { ensureFolder } from "../services/project-files.js";
+import { editFrontmatter } from "../services/frontmatter.js";
 import { t, getLocale } from "../i18n/index.js";
 import { VIEW_SCRIVENINGS } from "../constants.js";
 import type { CompileScope } from "../services/compile-scope.js";
@@ -640,14 +642,13 @@ export class AnalysisView extends BaseFeuilletsView {
           void (async () => {
             const v = Math.max(0, Math.min(RYTHME_MAX, Math.round(Number(input.value) || 0)));
             input.value = String(v);
-            await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+            await editFrontmatter(this.app, file, (fm) => {
               const pace = (typeof fm.pace === "object" && fm.pace ? fm.pace : typeof fm.rythme === "object" && fm.rythme ? fm.rythme : {}) as Record<string, unknown>;
-              pace[d.key] = v;
-              fm.pace = pace;
+              fm.pace = { ...pace, [d.key]: v };
               delete fm.rythme;
             });
             void this.render();
-          })();
+          })().catch((error: unknown) => reportPropertyWrite(error, "pace"));
         });
       }
     });

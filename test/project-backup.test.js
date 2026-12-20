@@ -128,13 +128,17 @@ test("ZIP restores root and relative workspace column orders under a different p
   const local = new TFolder("Nouveau projet/Partie");
   const { vault, fileManager } = createFakeVault([source, target, local]);
   const app = { vault, fileManager };
+  const custom = "property:Échéance";
+  const properties = { [custom]: { type: "date", visible: true, width: 172 } };
+  const localProperties = { [custom]: { type: "date", visible: false } };
   const archivePath = await createProjectBackup(app, source, {
     projectMeta: {
       Source: {
-        outlineColumnOrder: ["date", "title", "future"],
-        outlineSort: { column: "date", direction: "desc" },
+        outlineColumnOrder: ["date", "title", custom],
+        outlineSort: { column: custom, direction: "desc" },
+        outlineProperties: properties,
         folderWorkspaces: {
-          Partie: { version: 1, outlineColumnOrder: [], outlineSort: null },
+          Partie: { version: 1, outlineColumnOrder: [], outlineSort: null, outlineProperties: localProperties },
           Absente: { version: 1, outlineColumnOrder: ["title"] },
         },
       },
@@ -152,9 +156,10 @@ test("ZIP restores root and relative workspace column orders under a different p
     },
   };
   applyBackupOutlineColumnOrder(app, target, meta, order);
-  assert.deepEqual(meta.outlineColumnOrder, ["date", "title", "future"]);
-  assert.deepEqual(meta.outlineSort, { column: "date", direction: "desc" });
-  assert.deepEqual(meta.folderWorkspaces, { Partie: { version: 1, wordGoal: 4500, outlineColumnOrder: [], outlineSort: null } });
+  assert.deepEqual(meta.outlineColumnOrder, ["date", "title", custom]);
+  assert.deepEqual(meta.outlineSort, { column: custom, direction: "desc" });
+  assert.deepEqual(meta.folderWorkspaces, { Partie: { version: 1, wordGoal: 4500, outlineColumnOrder: [], outlineSort: null, outlineProperties: localProperties } });
+  assert.deepEqual(meta.outlineProperties, properties);
   assert.equal(meta.sheetFilters, sheetFilters);
 });
 

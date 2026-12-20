@@ -7,7 +7,9 @@ import {
 import { sheetProgressState } from "../services/sheet-filters.js";
 import { VIEW_SCRIVENINGS } from "../constants.js";
 import { workspaceTolerance, workspaceWordGoalDefault } from "../services/folder-workspaces.js";
-import { writeLogicalFrontmatterField, isMappableField } from "../services/frontmatter.js";
+import { editFrontmatter, isMappableField, rawFrontmatterOf, replaceFrontmatterValue, splitFrontmatter,
+  writeLogicalFrontmatterField, writePhysicalFrontmatterField } from "../services/frontmatter.js";
+import { MarkdownWriteError, writeMarkdown } from "../services/markdown-write.js";
 import { foldAccents } from "../utils/core.js";
 import { refreshSearchIndex } from "../utils/search-index.js";
 import { AppearancesModal, FolderGoalModal, TagsModal, SaveResearchFilterModal, ManageSavedFiltersModal } from "../ui/entity-modals.js";
@@ -739,19 +741,24 @@ export abstract class BaseFeuilletsView extends ItemView {
         await this.app.fileManager.renameFile(file, nextPath);
       }
       if (titleChanged || binderTitleChanged) {
-        await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-          if (titleChanged) {
-            delete fm.title;
-            delete fm.titre;
-            if (values.title.trim()) fm.title = values.title.trim();
-          }
-          if (binderTitleChanged) {
-            delete fm.short_title;
-            delete fm.titre_binder;
-            delete fm.titre_court;
-            if (values.binderTitle.trim()) fm.short_title = values.binderTitle.trim();
-          }
-        });
+        try {
+          await editFrontmatter(this.app, file, (fm) => {
+            if (titleChanged) {
+              delete fm.title;
+              delete fm.titre;
+              if (values.title.trim()) fm.title = values.title.trim();
+            }
+            if (binderTitleChanged) {
+              delete fm.short_title;
+              delete fm.titre_binder;
+              delete fm.titre_court;
+              if (values.binderTitle.trim()) fm.short_title = values.binderTitle.trim();
+            }
+          });
+        } catch (error) {
+          console.error(`Feuillets: ${file.path}`, error);
+          new Notice(t("notes.properties.saveFailed", { key: titleChanged ? "title" : "short_title" }));
+        }
       }
       if (fileRenamed || titleChanged || binderTitleChanged) {
         this.plugin.renderAllViews(true);
@@ -909,20 +916,15 @@ export abstract class BaseFeuilletsView extends ItemView {
     ta.value = String((fm[key] as string | number | boolean | null | undefined) || "");
     ta.addEventListener("blur", () => {
       const v = ta.value.trim();
-      if (v !== String((fm[key] as string | number | boolean | null | undefined) || "")) void this.setFm(file, key, v);
+      if (v === String((fm[key] as string | number | boolean | null | undefined) || "")) return;
+      void this.setFm(file, key, v, fm[key]).catch(() => new Notice(t("notes.properties.saveFailed", { key })));
     });
     return ta;
   }
 
-  splitFrontmatter(content: string): { frontmatter: string | null; body: string } {
-    const match = content.match(/^---\n([\s\S]*?)\n---\n?/);
-    if (!match) return { frontmatter: null, body: content };
-    return { frontmatter: match[1], body: content.slice(match[0].length) };
-  }
-
   async makeBodyEditor(parent: HTMLElement, file: TFile): Promise<void> {
     const raw = await this.app.vault.read(file);
-    const parts = this.splitFrontmatter(raw);
+    const parts = splitFrontmatter(raw);
     const bodyText = parts.body.trim();
 
     const editorWrapper = parent.createDiv({ cls: "feuillets-body-editor-wrapper" });
@@ -952,18 +954,26 @@ export abstract class BaseFeuilletsView extends ItemView {
       ta.style.removeProperty("height");
       ta.style.height = Math.max(180, ta.scrollHeight) + "px";
 
+      let saving = false;
       const saveAndExit = async () => {
-        if (ta.parentNode) {
-          const newVal = ta.value;
-          if (newVal !== parts.body) {
-            const newContent = parts.frontmatter
-              ? `---\n${parts.frontmatter}\n---\n\n${newVal}`
-              : newVal;
-            await this.app.vault.modify(file, newContent);
-          }
+        if (!ta.parentNode || saving) return;
+        saving = true;
+        const newVal = ta.value;
+        try {
+          if (newVal !== parts.body) await writeMarkdown(this.app, file, (current) => {
+            const { frontmatter, body } = splitFrontmatter(current);
+            if (body === newVal) return current;
+            if (body !== parts.body) throw new MarkdownWriteError("changed", file.path, newVal);
+            return frontmatter + newVal;
+          });
+          if (ta.value !== newVal) return;
           ta.remove();
           textEl.show();
           void this.render();
+        } catch {
+          new Notice(t("shared.markdownWrite.conflict", { name: file.basename }));
+        } finally {
+          saving = false;
         }
       };
 
@@ -1059,18 +1069,14 @@ export abstract class BaseFeuilletsView extends ItemView {
         .split(/[,\s]+/)
         .map((s) => s.replace(/^#/, "").trim())
         .filter(Boolean);
-      const merged = [...new Set([...tags, ...added])];
-      void (async () => {
-        await this.setFm(file, "tags", merged);
-        input.value = "";
-        input.blur();
-      })();
+      void this.editTags(file, added, []).then(() => {
+        if (input.value.trim() === raw) input.value = "";
+      }, () => new Notice(t("notes.properties.saveFailed", { key: "tags" })));
     });
     wrap.querySelectorAll(".feuillets-tag-chip").forEach((chip, idx) => {
       chip.setAttr("title", t("shared.tags.removeTooltip"));
       chip.addEventListener("click", () => {
-        const next = tags.filter((_, j) => j !== idx);
-        void this.setFm(file, "tags", next);
+        void this.editTags(file, [], [tags[idx]]).catch(() => new Notice(t("notes.properties.saveFailed", { key: "tags" })));
       });
     });
     return wrap;
@@ -4620,22 +4626,30 @@ export abstract class BaseFeuilletsView extends ItemView {
    * dupliquée) — voir services/frontmatter.ts writeLogicalFrontmatterField.
    * Toute autre clé (tags, colonnes calculées…) continue d'écrire la clé
    * RAW exacte, exactement comme avant ce chantier. */
-  async setFm(file: TFile, key: string, value: unknown): Promise<void> {
-    if (isMappableField(key)) {
-      await writeLogicalFrontmatterField(this.app, this.plugin.settings, file, key, value);
-      return;
-    }
-    await this.app.fileManager.processFrontMatter(file, (fm: SceneFrontmatter) => {
-      if (
-        value === "" ||
-        value === null ||
-        value === undefined ||
-        (Array.isArray(value) && value.length === 0)
-      ) {
-        delete fm[key];
-      } else {
-        fm[key] = value;
+  async setFm(file: TFile, key: string, value: unknown, ...expected: [unknown?]): Promise<void> {
+    const baseline = expected.length ? expected[0]
+      : isMappableField(key) ? this.fm(file)[key] : rawFrontmatterOf(this.app, file)[key];
+    const empty = value === "" || value == null || (Array.isArray(value) && value.length === 0);
+    if (isMappableField(key)) await writeLogicalFrontmatterField(this.app, this.plugin.settings, file, key, value, baseline);
+    else await writePhysicalFrontmatterField(this.app, file, key, (current) =>
+      replaceFrontmatterValue(current, baseline, empty ? undefined : value));
+  }
+
+  protected async editTags(file: TFile, added: readonly string[], removed: readonly string[]): Promise<void> {
+    await editFrontmatter(this.app, file, (fm) => {
+      const current = fm.tags;
+      if (current != null && typeof current !== "string" && !Array.isArray(current)) {
+        throw new MarkdownWriteError("changed", file.path);
       }
+      const values = Array.isArray(current) ? current : typeof current === "string" ? current.split(/[,\s]+/).filter(Boolean) : [];
+      const match = (value: unknown, tag: string) => typeof value === "string" && value.replace(/^#/, "").trim() === tag;
+      const next = values.filter((value) => !removed.some((tag) => match(value, tag)));
+      for (const tag of added) {
+        if (!next.some((value) => match(value, tag))) next.push(tag);
+      }
+      if (next.length === values.length && next.every((value, i) => value === values[i])) return;
+      if (next.length) fm.tags = next;
+      else delete fm.tags;
     });
   }
 
@@ -4786,8 +4800,7 @@ export abstract class BaseFeuilletsView extends ItemView {
         const clean = String(values.tag || "").trim().replace(/^#/, "");
         if (!clean) return;
         for (const f of files) {
-          const existing = this.plugin.tagsOf(f);
-          if (!existing.includes(clean)) await this.setFm(f, "tags", [...existing, clean]);
+          await this.editTags(f, [clean], []);
         }
         new Notice(t("shared.bulk.tagApplied", { tag: clean, count: String(files.length), s: files.length > 1 ? "s" : "" }));
         if (onDone) onDone();

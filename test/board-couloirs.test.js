@@ -823,7 +823,7 @@ test("LOT5C-VISUEL — registre de lignes stable : un re-rendu ne le réinitiali
 });
 
 test("LOT5C-VISUEL — Trame inchangée : sous-vue trame route vers renderCheminDeFer, jamais renderCouloirs", async () => {
-  const { view, settings, root } = buildNarrativeHarness({ boardMode: "arcs" });
+  const { view } = buildNarrativeHarness({ boardMode: "arcs" });
   let cdf = 0;
   let couloirs = 0;
   view.renderCheminDeFer = () => { cdf += 1; };
@@ -836,11 +836,9 @@ test("LOT5C-VISUEL — Trame inchangée : sous-vue trame route vers renderChemin
   await view.render(true);
   assert.equal(couloirs, 1, "renderCouloirs appelé après bascule de sous-vue");
   assert.equal(cdf, 1, "renderCheminDeFer pas réappelé pendant Couloirs");
-  settings.projectMeta[root.path].boardMode = "outline";
-  await view.render(true);
+  await view.setState({ mode: "outline" }, { history: false });
   assert.equal(cdf, 1, "mode outline : pas de rendu Trame (hors arcs)");
-  settings.projectMeta[root.path].boardMode = "arcs";
-  await view.render(true);
+  await view.setState({ mode: "arcs" }, { history: false });
   assert.equal(couloirs, 2, "retour arcs : la sous-vue de session (lanes) est re-rendue");
   view.narrativeSubview = "trame";
   await view.render(true);

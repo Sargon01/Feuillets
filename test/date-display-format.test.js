@@ -218,6 +218,7 @@ test("menus d'options Tableau, Plan et Chronologie exposent Format des dates et 
     settings,
     saveSettings: async () => { saves += 1; },
     tagsOf: () => [],
+    flattenFiles: () => [],
   });
   view.render = async () => { renders += 1; };
 
@@ -254,6 +255,7 @@ test("menu contextuel de l'en-tête Date du Plan expose les 3 formats (jamais su
   setLocale("fr");
   const outline = new FakeEl();
   const applied = [];
+  const sorted = [];
   const columns = [
     { id: "title", label: "Titre", defaultWidth: 200, minWidth: 100 },
     { id: "date", label: "Date", defaultWidth: 120, minWidth: 80 },
@@ -262,7 +264,8 @@ test("menu contextuel de l'en-tête Date du Plan expose les 3 formats (jamais su
     order: [],
     sortColumn: null,
     sortDirection: null,
-    sort: () => {},
+    sort: (id) => sorted.push(id),
+    addColumnOptions: (menu) => menu.addItem((item) => item.setTitle("Colonnes affichées")),
     resize: () => {},
     saveOrder: () => {},
     dateDisplayFormat: "short",
@@ -280,6 +283,10 @@ test("menu contextuel de l'en-tête Date du Plan expose les 3 formats (jamais su
   // Colonne Date : header + 3 formats avec état coché
   dateHead.trigger("contextmenu", { clientX: 50, clientY: 10 });
   const dateMenu = Menu.lastShown;
+  assert.ok(dateMenu.items.some((i) => i.title === "Colonnes affichées"));
+  assert.deepEqual(sorted, []);
+  dateHead.trigger("click", { target: dateHead });
+  assert.deepEqual(sorted, ["date"]);
   assert.ok(dateMenu.items.some((i) => i.title === t("documentDate.format.menu") && i.disabled));
   const shortItem = dateMenu.items.find((i) => !i.separator && i.title.startsWith("Court ("));
   const isoItem = dateMenu.items.find((i) => !i.separator && i.title.startsWith("ISO ("));

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { TFile, TFolder, Menu } from "obsidian";
 import { BoardView, NewLaneModal, parseCsvList, listsEqual } from "../src/views/board-view.js";
+import { NewOutlinePropertyModal } from "../src/views/board-outline-headers.js";
 import { DEFAULT_SETTINGS } from "../src/default-settings.js";
 import { fr } from "../src/i18n/fr.js";
 import { en } from "../src/i18n/en.js";
@@ -2906,7 +2907,7 @@ test("LOT5C — migration défensive : boardMode 'lanes' persisté → arcs + so
   await view.render(true);
   assert.equal(couloirsCalled, 1, "renderCouloirs appelé (mode normalisé en arcs)");
   assert.equal(view.narrativeSubview, "lanes", "sous-vue Couloirs sélectionnée localement");
-  assert.equal(view._lanesMigrated, true, "drapeau de migration posé");
+  assert.deepEqual(view.getState(), { mode: "arcs" });
   assert.equal(settings.projectMeta[root.path].boardMode, "lanes", "boardMode persisté JAMAIS réécrit sur le disque");
   assert.equal(settings.boardMode, DEFAULT_SETTINGS.boardMode, "réglage global boardMode inchangé");
   assert.equal(settings.lanesAxis, undefined, "aucun réglage lanesAxis créé par la migration");
@@ -2919,16 +2920,17 @@ test("LOT5C — narrativeSubview survit à render(true) et aux allers-retours de
   await view.render(true);
   assert.equal(view.narrativeSubview, "lanes", "préservé après render(true)");
   assert.equal(view.laneAxis, "thread", "axe préservé après render(true)");
-  /* Aller-retour de mode : l'état de session ne se réinitialise pas. */
+  /* Une autre instance peut changer le dernier mode mémorisé. */
   settings.projectMeta[root.path].boardMode = "outline";
   await view.render(true);
+  assert.deepEqual(view.getState(), { mode: "arcs" });
+  await view.setState({ mode: "outline" }, { history: false });
   assert.equal(view.narrativeSubview, "lanes", "préservé après un aller-retour vers un autre mode");
-  /* Retour arcs → Couloirs retrouvé. */
-  settings.projectMeta[root.path].boardMode = "arcs";
   let couloirsCalled = 0;
   view.renderCouloirs = () => { couloirsCalled += 1; };
-  await view.render(true);
+  await view.setState({ mode: "arcs" }, { history: false });
   assert.equal(couloirsCalled, 1, "retour arcs → renderCouloirs (sous-vue préservée)");
+  assert.equal(settings.projectMeta[root.path].boardMode, "outline", "restaurer un onglet ne réécrit pas le défaut");
 });
 
 test("LOT5C — barre narrative en mode arcs : sélecteur compact de sous-vue, exactement Trame/Couloirs, sans Axe ni '+'", async () => {
@@ -4013,11 +4015,11 @@ function headCellByLabel(container, label) {
 function sortIndicatorFor(container, label) {
   const cell = headCellByLabel(container, label);
   const ind = cell ? findFirst(cell, (el) => el.classes.has("feuillets-sort-indicator")) : null;
-  return ind?.text ?? "";
+  return ind?.icon ?? "";
 }
 
 function sortIndicators(container) {
-  return findAll(container, (el) => el.classes.has("feuillets-sort-indicator")).map((i) => i.text);
+  return findAll(container, (el) => el.classes.has("feuillets-sort-indicator")).map((i) => i.icon ?? "");
 }
 
 test("Plan — tri : état initial = ordre Binder, aucune flèche, drag actif", async () => {
@@ -4053,7 +4055,7 @@ test("Plan — tri : 1er clic Titre = ascendant A→Z, flèche ↑, drag désact
   dragCalls.length = 0;
   await view.renderOutline(container2, root, () => {}, 1);
   assert.deepEqual(outlineSceneTitles(container2), ["Alpha", "Beta"], "A→Z");
-  assert.equal(sortIndicatorFor(container2, "Feuillet"), "↑", "flèche ascendante");
+  assert.equal(sortIndicatorFor(container2, "Feuillet"), "arrow-up", "flèche ascendante");
   assert.equal(dragCalls.length, 0, "drag désactivé pendant le tri");
 });
 
@@ -4074,7 +4076,7 @@ test("Plan — tri : 2e clic Titre = descendant Z→A, flèche ↓", async () =>
   dragCalls.length = 0;
   await view.renderOutline(container2, root, () => {}, 1);
   assert.deepEqual(outlineSceneTitles(container2), ["Beta", "Alpha"], "Z→A");
-  assert.equal(sortIndicatorFor(container2, "Feuillet"), "↓", "flèche descendante");
+  assert.equal(sortIndicatorFor(container2, "Feuillet"), "arrow-down", "flèche descendante");
   assert.equal(dragCalls.length, 0, "drag toujours désactivé");
 });
 
@@ -4120,7 +4122,7 @@ test("Plan — tri : cliquer une autre colonne abandonne la précédente (Date a
   const container2 = new FakeElement();
   await view.renderOutline(container2, root, () => {}, 1);
   assert.equal(sortIndicatorFor(container2, "Feuillet"), "", "Titre plus actif");
-  assert.equal(sortIndicatorFor(container2, "Date"), "↑");
+  assert.equal(sortIndicatorFor(container2, "Date"), "arrow-up");
   assert.deepEqual(outlineSceneTitles(container2), ["B", "A"], "date 1999 avant 2020");
 });
 
@@ -5096,4 +5098,124 @@ test("Le tri Date du Plan est restauré et suspendu si sa colonne est masquée",
   assert.equal(meta[root.path].outlineSort.direction, "desc");
   await headCellByLabel(await render(), "Date").trigger("click");
   assert.equal(meta[root.path].outlineSort, null);
+});
+
+test("Plan — le sous-menu YAML inventorie le dossier affiché et conserve ses colonnes vides", async () => {
+  const { view, plugin } = buildOptionsHarness();
+  const root = new TFolder("Projet");
+  const chapter = new TFolder("Projet/Chapitre");
+  const inside = new TFile("Projet/Chapitre/Descendant/Feuillet.md");
+  const outside = new TFile("Projet/Autre.md");
+  const files = new Map([[root, [inside, outside]], [chapter, [inside]]]);
+  view.app.metadataCache = {
+    getFileCache: (file) => ({ frontmatter: file === inside ? { Priorité: 3 } : { Ailleurs: true } }),
+  };
+  const meta = {
+    outlineProperties: { "property:Projet vide": { type: "text", visible: true } },
+    folderWorkspaces: {
+      Chapitre: { version: 1, outlineProperties: { "property:Local vide": { type: "list", visible: true } } },
+    },
+  };
+  const before = structuredClone(meta);
+  for (const [displayedFolder, workspaceFolder, expected] of [
+    [root, null, ["Ailleurs", "Priorité", "Projet vide"]],
+    [chapter, null, ["Priorité", "Projet vide"]],
+    [chapter, chapter, ["Local vide", "Priorité"]],
+  ]) {
+    const menu = new Menu();
+    view.buildModeOptionsMenu(menu, "outline", {
+      S: plugin.settings, meta, manuscriptRoot: root, displayedFolder, workspaceFolder,
+      wholeManuscript: displayedFolder === root, planningField: "summary", outlineColumns: {},
+      outlineFiles: files.get(displayedFolder),
+    });
+    const group = menu.items.at(-1);
+    assert.equal(group.title, "Propriétés personnalisées");
+    assert.ok(menu.items.some((item) => item.title === "Mots"));
+    assert.ok(!menu.items.some((item) => item.title === "Nouvelle propriété…"));
+    assert.deepEqual(group.submenu.items.filter((item) => item.checked !== undefined).map((item) => item.title), expected);
+    assert.equal(group.submenu.items.at(-1).title, "Nouvelle propriété…");
+  }
+  assert.deepEqual(meta, before);
+});
+
+test("Deux Plans préservent les visibilités et les largeurs écrites depuis leurs menus", async () => {
+  const { view, plugin } = buildOptionsHarness();
+  const { view: other } = buildOptionsHarness();
+  view.render = other.render = async () => {};
+  view.plugin.saveSettings = other.plugin.saveSettings = async () => {};
+  const root = new TFolder("Projet");
+  const first = "property:Classe";
+  const second = "property:Valeur";
+  const meta = { outlineProperties: {
+    [first]: { type: "text", visible: true },
+    [second]: { type: "number", visible: true },
+  }};
+  const ctx = { S: plugin.settings, meta, manuscriptRoot: root, displayedFolder: root,
+    workspaceFolder: null, wholeManuscript: true, planningField: "summary", outlineColumns: {} };
+  const options = (board) => {
+    const menu = new Menu();
+    board.buildModeOptionsMenu(menu, "outline", ctx);
+    return menu.items.at(-1).submenu.items;
+  };
+  const a = options(view), b = options(other);
+  await a.find(item => item.title === "Classe").callback();
+  meta.outlineProperties[second].width = 160;
+  await b.find(item => item.title === "Valeur").callback();
+  assert.deepEqual(meta.outlineProperties, {
+    [first]: { type: "text", visible: false },
+    [second]: { type: "number", visible: false, width: 160 },
+  });
+});
+
+test("Un rendu force l’annulation du redimensionnement avant le retrait de la poignée", async () => {
+  const { view } = buildOptionsHarness();
+  view.app.vault = { getAbstractFileByPath: () => null };
+  view.getProjectFolder = () => null;
+  const handle = new FakeElement();
+  handle.ownerDocument = { body: new FakeElement() };
+  handle.setPointerCapture = () => {};
+  handle.hasPointerCapture = () => true;
+  let released = 0;
+  handle.releasePointerCapture = () => { released++; };
+  handle.removeEventListener = (name) => handle.events.delete(name);
+  let saved = 0;
+  view.attachColumnResize(handle, "title", { title: 140 }, () => {}, () => { saved++; });
+  await handle.trigger("pointerdown", { isPrimary: true, button: 0, pointerId: 1, clientX: 40 });
+  assert.ok(view.contentEl.classes.has("feuillets-col-resizing"));
+  await handle.trigger("pointermove", { pointerId: 1, clientX: 65 });
+  await view.render(true);
+  assert.equal(view.contentEl.classes.has("feuillets-col-resizing"), false);
+  assert.equal(handle.events.has("pointerup"), false);
+  assert.equal(released, 1);
+  assert.equal(saved, 0);
+});
+
+test("La soumission implicite de la modale crée la propriété au lieu de l’annuler", async () => {
+  const saved = [];
+  const modal = new NewOutlinePropertyModal({}, new Set(), async (...values) => { saved.push(values); });
+  modal.setTitle = () => {};
+  modal.open();
+  const form = modal.contentEl.querySelector("form");
+  const [cancel, submit] = form.querySelectorAll("button");
+  assert.equal(cancel.type, "button");
+  assert.equal(submit.type, "submit");
+  form.querySelector("input").value = "Audit clavier";
+  form.dispatchEvent({ type: "submit", preventDefault() {} });
+  assert.deepEqual(saved, [["property:Audit clavier", "text"]]);
+});
+
+test("Le mode explicite gagne après onOpen et les relectures tardives du défaut", async () => {
+  const modes = [["timeline", "board"], ["board", "arcs"], ["arcs", "outline"], ["outline", "timeline"]];
+  for (const [boardMode, explicit] of modes) {
+    const { view, settings, root } = buildNarrativeHarness({ boardMode });
+    const meta = settings.projectMeta[root.path];
+    meta.hiddenBoardModes = [];
+    await view.onOpen();
+    assert.equal(view.getDisplayedBoardMode(), boardMode);
+    await view.setState({ mode: explicit }, { history: false });
+    await view.render(true);
+    assert.equal(view.getDisplayedBoardMode(), explicit);
+    assert.deepEqual(view.getState(), { mode: explicit });
+    assert.equal(meta.boardMode, boardMode);
+  }
 });

@@ -3453,11 +3453,19 @@ test("page de titre interactive — promptText annulation (null) et chaîne vide
     const file = new TFile("Roman/Front/Titre.md", ":::titre: Titre original");
     file.path = "Roman/Front/Titre.md";
     let saves = 0;
+    let frontmatterTitle;
     const app = {
       vault: {
         getAbstractFileByPath: (path) => path === file.path ? file : null,
         cachedRead: async () => file.content,
         modify: async (_file, content) => { file.content = content; },
+      },
+      fileManager: {
+        processFrontMatter: async (_file, edit) => {
+          const data = {};
+          edit(data);
+          frontmatterTitle = data.title;
+        },
       },
     };
     const settings = { previewMode: "manuscript", exportTemplate: "classique", manuscriptTitle: "Titre original" };
@@ -3485,6 +3493,7 @@ test("page de titre interactive — promptText annulation (null) et chaîne vide
     };
     await view.editTitleRole(file.path, "titre");
     assert.equal(file.content, ":::titre: ");
+    assert.equal(frontmatterTitle, "");
     assert.equal(settings.manuscriptTitle, "");
     assert.equal(saves, 1);
   } finally {

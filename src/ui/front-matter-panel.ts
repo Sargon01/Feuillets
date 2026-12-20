@@ -1,6 +1,7 @@
 import { FuzzySuggestModal, TFile, TFolder, setIcon, setTooltip, type App, type WorkspaceLeaf } from "obsidian";
 import { FRONT_FOLDER_NAME, getOrderedChildren } from "../services/folder-structure.js";
-import { fmOf } from "../services/frontmatter.js";
+import { editFrontmatter, fmOf } from "../services/frontmatter.js";
+import { reportPropertyWrite } from "./property-value-editor.js";
 import { t } from "../i18n/index.js";
 import { fullPageCoverFor, isCoverImageFile, resolveCoverImage, setFullPageCover } from "../services/full-page-cover.js";
 import type { CentralPreviewRefresher } from "../services/ouvrage-composition.js";
@@ -168,7 +169,13 @@ export class FrontMatterPanel {
       const includeInput = control.createEl("input", { type: "checkbox" });
       includeInput.checked = fmOf(this.app, file).compile !== false;
       includeInput.setAttribute("aria-label", t("frontMatter.includePage", { title }));
-      includeInput.addEventListener("change", () => void this.setIncluded(file, includeInput.checked));
+      includeInput.addEventListener("change", () => {
+        const included = includeInput.checked;
+        void this.setIncluded(file, included).catch((error: unknown) => {
+          if (includeInput.checked === included) includeInput.checked = !included;
+          reportPropertyWrite(error, "compile");
+        });
+      });
       const open = this.iconButton(control, "pencil", t("frontMatter.openFile", { title }));
       open.addEventListener("click", () => void this.openFile(file));
     }
@@ -230,7 +237,7 @@ export class FrontMatterPanel {
    * `compile()` et « Éléments inclus » : rien d'autre dans le fichier ne
    * change. */
   private async setIncluded(file: TFile, included: boolean): Promise<void> {
-    await this.app.fileManager?.processFrontMatter?.(file, (data: Record<string, unknown>) => {
+    await editFrontmatter(this.app, file, (data) => {
       data.compile = included;
     });
     await this.callbacks.onPresentationChanged?.();

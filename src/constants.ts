@@ -67,6 +67,8 @@ export function getStatusColor(app: App | null | undefined, settings: FeuilletsS
   return found ? found.color : null;
 }
 
+export const BOARD_OUTLINE_ICON = "list-tree";
+
 /** Modes du panneau Cartes, dans l'ordre d'affichage — clé + libellé par
  * défaut (le mode "arcs" a un libellé recalculé dynamiquement ailleurs
  * selon le mode du projet, celui-ci n'est qu'un repli). */

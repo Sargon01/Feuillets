@@ -101,16 +101,15 @@ test("TagsModal normalise et déduplique les tags avant la sauvegarde", async ()
   };
   const plugin = { settings: {}, titleFor: () => "Scène", tagsOf: () => [] };
   const modal = createModal(TagsModal, [app, plugin, file]);
-  let closed = false;
-  modal.close = () => { closed = true; };
+  const closed = new Promise((resolve) => { modal.close = resolve; });
 
   modal.onOpen();
   const input = findElements(modal.contentEl, (element) => element.tag === "input")[0];
   input.value = "#roman, enquete roman #enquete";
   await findElements(modal.contentEl, (element) => element.tag === "button")[0].trigger("click");
+  await closed;
 
   assert.deepEqual(savedFrontmatter.tags, ["roman", "enquete"]);
-  assert.equal(closed, true);
 });
 
 test("TagsModal supprime les tags quand la saisie est vide", async () => {

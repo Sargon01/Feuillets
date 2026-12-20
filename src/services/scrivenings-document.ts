@@ -252,6 +252,6 @@ export type ScriveningsWriteResult =
  */
 export function resolveScriveningsWrite(currentContent: string, knownBody: string, newBody: string): ScriveningsWriteResult {
   const { frontmatter, body } = splitFrontmatter(currentContent ?? "");
-  if (body !== knownBody) return { conflict: true, content: null };
+  if (body !== knownBody && body !== newBody) return { conflict: true, content: null };
   return { conflict: false, content: frontmatter + newBody };
 }

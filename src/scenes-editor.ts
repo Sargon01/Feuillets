@@ -11,6 +11,8 @@ import {
   type App,
 } from "obsidian";
 
+import { editFrontmatter } from "./services/frontmatter.js";
+import { readMarkdownSource } from "./services/markdown-write.js";
 import { addOpenWithPreviewItem } from "./views/preview-view.js";
 import { duplicateLayoutForFile, loadLayoutStore, saveLayoutStore, splitLayoutForFiles, mergeLayoutForFiles } from "./services/layout-store.js";
 import { t } from "./i18n/index.js";
@@ -751,11 +753,11 @@ export function initScenesEditor(plugin: ScenesEditorPlugin): void {
         }
         /* Vault.copy() exige Obsidian 1.8.7 ; minAppVersion reste 1.7.2 —
            lecture + création reproduit la même copie de contenu texte. */
-        const contentToCopy = await plugin.app.vault.read(file);
+        const contentToCopy = await readMarkdownSource(plugin.app, file);
         await plugin.app.vault.create(path, contentToCopy);
         const copied = plugin.app.vault.getAbstractFileByPath(path);
         if (!(copied instanceof TFile)) { new Notice(t("scenesEditor.notice.copyMissing")); return; }
-        await plugin.app.fileManager.processFrontMatter(copied, (fm2: Record<string, unknown>) => {
+        await editFrontmatter(plugin.app, copied, (fm2) => {
           fm2.title = values.titre || defaultTitle;
           fm2.short_title = values.titre_binder || "";
           fm2.order = ensureNumber(values.ordre, currentOrder + 1);
@@ -847,11 +849,11 @@ export function initScenesEditor(plugin: ScenesEditorPlugin): void {
       }
       /* Vault.copy() exige Obsidian 1.8.7 ; minAppVersion reste 1.7.2 —
          lecture + création reproduit la même copie de contenu texte. */
-      const contentToCopy = await plugin.app.vault.read(file);
+      const contentToCopy = await readMarkdownSource(plugin.app, file);
       await plugin.app.vault.create(path, contentToCopy);
       const copied = plugin.app.vault.getAbstractFileByPath(path);
       if (!(copied instanceof TFile)) continue;
-      await plugin.app.fileManager.processFrontMatter(copied, (fm2: Record<string, unknown>) => {
+      await editFrontmatter(plugin.app, copied, (fm2) => {
         fm2.title = defaultTitle;
         fm2.order = ensureNumber(currentOrder + 1);
         fm2.synopsis = "";
@@ -1109,7 +1111,7 @@ export function initScenesEditor(plugin: ScenesEditorPlugin): void {
         const raw = await plugin.app.vault.read(source);
         const sourceBody = splitBody(raw);
         const sourceFm: Record<string, unknown> = Object.assign({}, plugin.fmOf(source));
-        await plugin.app.fileManager.processFrontMatter(target, (fm: Record<string, unknown>) =>
+        await editFrontmatter(plugin.app, target, (fm) =>
           plugin.buildMergeYaml(
             fm,
             sourceFm,

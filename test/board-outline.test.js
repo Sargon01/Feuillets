@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { TFile, TFolder } from "obsidian";
-import { reorderOutlineColumns, visibleOutlineColumns } from "../src/utils/outline-columns.js";
+import { Menu, TFile, TFolder } from "obsidian";
+import { normalizeOutlineSort, reorderOutlineColumns, visibleOutlineColumns } from "../src/utils/outline-columns.js";
+import { reservedFrontmatterKeys } from "../src/services/frontmatter.js";
 import { renderBoardOutline } from "../src/views/board-outline.js";
 
 globalThis.window ??= {
   setTimeout: (...args) => setTimeout(...args),
   clearTimeout: (handle) => clearTimeout(handle),
+  cancelAnimationFrame: () => {},
 };
 
 class FakeElement {
@@ -94,6 +96,20 @@ test("Board outline — scope local exclut les frères", async () => {
   const partB = folder("Projet/Manuscrit/Partie B", [file("Projet/Manuscrit/Partie B/B1.md")]);
   const root = folder("Projet/Manuscrit", [partA, partB]);
   assert.deepEqual(names(await render(root, partA)), ["A1", "A2"]);
+});
+
+test("L’inventaire du Plan reçoit uniquement les feuillets rendus dans le dossier, hors filtres et replis", async () => {
+  const excluded = file("Projet/Partie/Exclu.md");
+  excluded.filtered = true;
+  const closed = folder("Projet/Partie/Fermé", [file("Projet/Partie/Fermé/Masqué.md")]);
+  const shown = file("Projet/Partie/Visible.md");
+  const scope = folder("Projet/Partie", [excluded, closed, shown]);
+  const root = folder("Projet", [scope, file("Projet/Ailleurs.md")]);
+  const ctx = makeContext(root, { collapsed: { [closed.path]: true } });
+  const files = [];
+  ctx.onFileRendered = (entry) => files.push(entry);
+  await renderBoardOutline(new FakeElement(), scope, ctx, () => {});
+  assert.deepEqual(files, [shown]);
 });
 
 test("Board outline — scope imbriqué exclut les parents et frères", async () => {
@@ -247,7 +263,75 @@ test("Moved title and metadata align with every row and keep their width and han
   const sorted = new FakeElement();
   await renderBoardOutline(sorted, root, ctx, () => {});
   assert.deepEqual(names(sorted), ["Early", "Late"]);
-  assert.equal(sorted.children[0].children[0].children[1].children[1].text, "↑");
+  assert.equal(sorted.children[0].children[0].children[1].children[1].icon, "arrow-up");
   assert.equal(sorted.children[0].children[1].children[3].children[0].text, "Early");
   assert.equal(draggedFiles.length, 3);
+});
+
+test("custom outline columns use physical keys, sort typed values and retain hidden slots", async () => {
+  const count = "property:Nombre de pistes";
+  const hidden = "property:Remarque";
+  const two = file("Plan/Two.md");
+  const ten = file("Plan/Ten.md");
+  const missing = file("Plan/Missing.md");
+  const empty = file("Plan/Empty.md");
+  const hiddenByFilter = file("Plan/Hidden.md");
+  hiddenByFilter.filtered = true;
+  const root = folder("Plan", [ten, missing, hiddenByFilter, two, empty]);
+  const context = makeContext(root);
+  const values = new Map([[two, 2], [ten, 10], [empty, ""], [hiddenByFilter, 0]]);
+  const displayed = [];
+  const edited = [];
+  context.rawFm = (note) => ({ "Nombre de pistes": values.get(note) });
+  context.onFileRendered = (note) => displayed.push(note.basename);
+  context.makePropertyEditor = (_cell, note, id, key, value) => edited.push([note.basename, id, key, value]);
+  context.outlineColumns = { [count]: true, [hidden]: false };
+  context.outlineColumnOrder = ["title", hidden, count];
+  context.outlineSortColumn = count;
+  context.outlineSortDirection = "asc";
+  const container = new FakeElement();
+  await renderBoardOutline(container, root, context, () => {});
+  assert.deepEqual(names(container), ["Two", "Ten", "Empty", "Missing"]);
+  assert.deepEqual(displayed, ["Two", "Ten", "Empty", "Missing"]);
+  assert.deepEqual(edited, [
+    ["Two", count, "Nombre de pistes", 2],
+    ["Ten", count, "Nombre de pistes", 10],
+    ["Empty", count, "Nombre de pistes", ""],
+    ["Missing", count, "Nombre de pistes", undefined],
+  ]);
+  assert.deepEqual(normalizeOutlineSort({ column: count, direction: "desc" }), { column: count, direction: "desc" });
+  const visible = visibleOutlineColumns(context.outlineColumns, context.outlineColumnOrder);
+  assert.deepEqual(visible.map(({ id }) => id), ["title", count]);
+  assert.deepEqual(reorderOutlineColumns(context.outlineColumnOrder, visible, count, 0).slice(0, 3), [count, hidden, "title"]);
+});
+
+test("mapped physical keys, reserved fields and legacy aliases remain unavailable as custom columns", () => {
+  const keys = reservedFrontmatterKeys({ status: "Writing state" });
+  for (const key of ["writing state", "statut", "title", "titre_binder", "compiler", "position", "tags"]) {
+    assert.ok(keys.has(key), key);
+  }
+  assert.ok(!keys.has("nombre de pistes"));
+  assert.ok(reservedFrontmatterKeys({ status: 56, date: null, synopsis: "Contenu" }).has("contenu"));
+});
+
+test("L’appui long tactile donne accès au menu et ne déclenche pas le tri", async () => {
+  const ctx = makeContext(folder("Projet"));
+  const container = new FakeElement();
+  const sorted = [];
+  ctx.cycleSort = (column) => sorted.push(column);
+  await renderBoardOutline(container, folder("Projet"), ctx, () => {});
+  const head = container.children[0].children[0];
+  head.isConnected = true;
+  const title = head.children[1];
+  const previous = window.setTimeout;
+  let longPress;
+  window.setTimeout = (callback) => { longPress = callback; return 0; };
+  try {
+    await title.trigger("pointerdown", { isPrimary: true, button: 0, pointerType: "touch", pointerId: 1 });
+    longPress();
+    assert.ok(Menu.lastShown.items.some((item) => item.title.includes("Déplacer")));
+    await head.trigger("pointerup", { pointerId: 1 });
+    await title.trigger("click");
+    assert.deepEqual(sorted, []);
+  } finally { window.setTimeout = previous; }
 });

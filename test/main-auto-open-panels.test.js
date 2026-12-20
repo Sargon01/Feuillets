@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Notice, TFolder } from "obsidian";
 import FeuilletsPlugin from "../src/main.js";
-import { VIEW_SIDEBAR_FEUILLETS } from "../src/constants.js";
+import { VIEW_BOARD, VIEW_SIDEBAR_FEUILLETS } from "../src/constants.js";
 import { t } from "../src/i18n/index.js";
 import { ManageProjectsModal } from "../src/ui/project-modals.js";
 
-function createPlugin(autoOpenInspector, restoredInspector = false) {
+function createPlugin(autoOpenInspector, restoredInspector = false, boardLeaves = []) {
   let onLayoutReady;
   const inspectorLeaves = restoredInspector ? [{ detach() {} }] : [];
   const created = [];
@@ -14,7 +14,7 @@ function createPlugin(autoOpenInspector, restoredInspector = false) {
     onLayoutReady(callback) { onLayoutReady = callback; },
     on() { return {}; },
     getLeavesOfType(type) {
-      return type === VIEW_SIDEBAR_FEUILLETS ? inspectorLeaves : [];
+      return type === VIEW_SIDEBAR_FEUILLETS ? inspectorLeaves : type === VIEW_BOARD ? boardLeaves : [];
     },
     getRightLeaf() {
       return {
@@ -52,6 +52,12 @@ test("registerAutoOpenPanels conserve un Inspecteur restauré si autoOpenInspect
   await onLayoutReady();
 
   assert.deepEqual(created, []);
+});
+
+test("registerAutoOpenPanels conserve les onglets Tableau restaurés", async () => {
+  const leaves = ["board", "outline"].map(() => ({ detach() { assert.fail("Un onglet Tableau a été écarté"); } }));
+  const { onLayoutReady } = createPlugin(false, false, leaves);
+  await onLayoutReady();
 });
 
 test("activateSidebarView refuse d'ouvrir un onglet Inspecteur masqué", async () => {

@@ -4,7 +4,7 @@ import { openFileActivating } from "../utils/dom.js";
 import { buildTagTree, collectFiles, sortTagNodes } from "../utils/tag-tree.js";
 import { ConfirmModal } from "./basic-modals.js";
 import { t, getLocale } from "../i18n/index.js";
-import { rawFrontmatterOf } from "../services/frontmatter.js";
+import { editFrontmatter, frontmatterTags, rawFrontmatterOf } from "../services/frontmatter.js";
 
 const STRUCTURAL_TAGS = new Set([
   "personnage", "lieu", "evenement", "codex", "source", "bibliographie", "glossaire",
@@ -41,6 +41,22 @@ function activeProjectFile(app: App, root: TFolder): TFile | null {
     return file;
   }
   return null;
+}
+
+async function editProjectProperty(
+  app: App, files: readonly TFile[], key: string, edit: (data: Record<string, unknown>) => void,
+): Promise<number> {
+  const failed: string[] = [];
+  for (const file of files) {
+    try {
+      await editFrontmatter(app, file, edit);
+    } catch (error) {
+      failed.push(file.path);
+      console.error(`Feuillets: ${file.path}`, error);
+    }
+  }
+  if (failed.length) new Notice([t("notes.properties.saveFailed", { key }), ...failed].join("\n"));
+  return files.length - failed.length;
 }
 
 /** Propriétés utilisées dans tout le projet (clé + valeurs distinctes,
@@ -124,7 +140,7 @@ export class ProjectPropertiesModal extends Modal {
       if (canAdd) {
         addBtn.addEventListener("click", (e) => {
           e.stopPropagation();
-          void this.app.fileManager.processFrontMatter(activeFile, (data: Record<string, unknown>) => {
+          void editProjectProperty(this.app, [activeFile], key, (data) => {
             if (!(key in data)) data[key] = "";
           });
         });
@@ -141,14 +157,9 @@ export class ProjectPropertiesModal extends Modal {
           t("properties.project.deleteConfirmBtn"),
           async () => {
             const paths = new Set([...valMap.values()].flatMap((s) => [...s]));
-            for (const p of paths) {
-              const f = fileIndex.get(p);
-              if (!f) continue;
-              await this.app.fileManager.processFrontMatter(f, (data: Record<string, unknown>) => {
-                delete data[key];
-              });
-            }
-            new Notice(t("properties.project.deletedNotice", { key, count: String(paths.size), s: paths.size > 1 ? "s" : "" }));
+            const targets = [...paths].map((path) => fileIndex.get(path)).filter((file) => file !== undefined);
+            const count = await editProjectProperty(this.app, targets, key, (data) => { delete data[key]; });
+            if (count) new Notice(t("properties.project.deletedNotice", { key, count: String(count), s: count > 1 ? "s" : "" }));
             this.render();
           }
         ).open();
@@ -278,9 +289,9 @@ export class ProjectTagsModal extends Modal {
       if (canAdd) {
         addBtn.addEventListener("click", (e) => {
           e.stopPropagation();
-          const merged = [...activeTags, node.fullPath];
-          void this.app.fileManager.processFrontMatter(activeFile, (data: Record<string, unknown>) => {
-            data.tags = merged;
+          void editProjectProperty(this.app, [activeFile], "tags", (data) => {
+            const current = frontmatterTags(data.tags);
+            if (!current.includes(key)) data.tags = [...current, key];
           });
         });
       }
@@ -297,16 +308,13 @@ export class ProjectTagsModal extends Modal {
           t("properties.project.deleteConfirmBody", { count: String(count), s: count > 1 ? "s" : "" }),
           t("properties.project.deleteConfirmBtn"),
           async () => {
-            for (const p of node.files) {
-              const f = fileIndex.get(p);
-              if (!f) continue;
-              const current = this.plugin.tagsOf(f);
-              const next = current.filter((tg) => tg !== node.fullPath);
-              await this.app.fileManager.processFrontMatter(f, (data: Record<string, unknown>) => {
-                data.tags = next;
-              });
-            }
-            new Notice(t("properties.tags.deletedNotice", { tag: node.fullPath, count: String(count), s: count > 1 ? "s" : "" }));
+            const targets = [...node.files].map((path) => fileIndex.get(path)).filter((file) => file !== undefined);
+            const updated = await editProjectProperty(this.app, targets, "tags", (data) => {
+              const current = frontmatterTags(data.tags);
+              const next = current.filter((tag) => tag !== key);
+              if (next.length !== current.length) data.tags = next;
+            });
+            if (updated) new Notice(t("properties.tags.deletedNotice", { tag: key, count: String(updated), s: updated > 1 ? "s" : "" }));
             this.render();
           }
         ).open();

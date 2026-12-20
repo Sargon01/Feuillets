@@ -1,3 +1,5 @@
+import { inspectFileProperties, rawFrontmatterOf, writePhysicalFrontmatterField } from "../services/frontmatter.js";
+import { renderPropertyRow } from "../ui/property-value-editor.js";
 import { TFile, TFolder, Notice, setIcon, type WorkspaceLeaf } from "obsidian";
 
 import { VIEW_PROPERTIES } from "../constants.js";
@@ -5,16 +7,14 @@ import { BaseFeuilletsView } from "./base-feuillets-view.js";
 import { foldAccents } from "../utils/core.js";
 import { openFileActivating } from "../utils/dom.js";
 import { buildTagTree, collectFiles, sortTagNodes } from "../utils/tag-tree.js";
-import { closeDocumentDatePopoversIn, createDocumentDateEditor } from "../ui/document-date-editor.js";
+import { closeDocumentDatePopoversIn } from "../ui/document-date-editor.js";
 import { ConfirmModal } from "../ui/basic-modals.js";
 import { t, getLocale } from "../i18n/index.js";
-import { toValue } from "../utils/scene-fields.js";
 
 const STRUCTURAL_TAGS = new Set([
   "personnage", "lieu", "evenement", "codex", "source", "bibliographie", "glossaire",
 ]);
 
-type PropertyType = "text" | "list" | "number" | "checkbox" | "date" | "datetime";
 type TagNode = ReturnType<typeof sortTagNodes>[number];
 
 type PropertiesViewPlugin = ConstructorParameters<typeof BaseFeuilletsView>[1] & {
@@ -25,28 +25,7 @@ type PropertiesViewPlugin = ConstructorParameters<typeof BaseFeuilletsView>[1] &
   tagsOf(file: TFile): string[];
 };
 
-/** Icônes par type de propriété, même esprit que le panneau natif
- * Propriétés d'Obsidian (texte/liste/nombre/case à cocher/date/date+heure),
- * inféré depuis la forme de la valeur (YAML ne stocke pas le type). */
-const TYPE_ICONS: Record<PropertyType, string> = {
-  text: "text",
-  list: "list",
-  number: "hash",
-  checkbox: "check-square",
-  date: "calendar",
-  datetime: "calendar-clock",
-};
 
-function inferPropertyType(value: unknown): PropertyType {
-  if (typeof value === "boolean") return "checkbox";
-  if (Array.isArray(value)) return "list";
-  if (typeof value === "number") return "number";
-  if (typeof value === "string") {
-    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return "datetime";
-    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return "date";
-  }
-  return "text";
-}
 
 function nodeMatchesSearch(node: TagNode, term: string): boolean {
   if (!term) return true;
@@ -170,7 +149,7 @@ export class PropertiesView extends BaseFeuilletsView {
       return;
     }
 
-    const fm = this.fm(activeFile);
+    const fm = inspectFileProperties(this.app, this.plugin.settings, activeFile);
     const list = section.createDiv({ cls: "feuillets-properties-list" });
     for (const key of Object.keys(fm)) {
       this.renderPropertyRow(list, activeFile, key, fm[key]);
@@ -186,9 +165,7 @@ export class PropertiesView extends BaseFeuilletsView {
       void (async () => {
         const key = input.value.trim();
         if (!key) return;
-        await this.app.fileManager.processFrontMatter(activeFile, (data: Record<string, unknown>) => {
-          if (!(key in data)) data[key] = "";
-        });
+        await writePhysicalFrontmatterField(this.app, activeFile, key, (current) => current === undefined ? "" : current);
         await this.render();
         const added = section.querySelector(
           `.feuillets-properties-row[data-key="${CSS.escape(key)}"] .feuillets-properties-value`
@@ -199,116 +176,8 @@ export class PropertiesView extends BaseFeuilletsView {
   }
 
   renderPropertyRow(list: HTMLElement, file: TFile, key: string, value: unknown): void {
-    const type = inferPropertyType(value);
-    const row = list.createDiv({ cls: "feuillets-properties-row" });
-    row.setAttr("data-key", key);
-    const iconEl = row.createSpan({ cls: "feuillets-cell-icon" });
-    setIcon(iconEl, TYPE_ICONS[key === "date" ? "date" : type] || "text");
-    row.createSpan({ cls: "feuillets-properties-key" }).setText(key);
-
-    if (key === "date") {
-      createDocumentDateEditor(row, value, (raw) => this.setFm(file, "date", raw), {
-        cls: "feuillets-properties-value",
-        placeholder: "—",
-        onAfterValidate: () => { void this.render(); },
-      });
-    } else if (type === "checkbox") {
-      const cb = row.createEl("input", { type: "checkbox" });
-      cb.checked = !!value;
-      cb.addEventListener("change", () => {
-        void this.app.fileManager.processFrontMatter(file, (data: Record<string, unknown>) => {
-          data[key] = cb.checked;
-        });
-      });
-    } else if (type === "list") {
-      this.renderListEditor(row, file, key, value as unknown[]);
-    } else if (type === "date" || type === "datetime") {
-      const input = row.createEl("input", {
-        type: type === "date" ? "date" : "datetime-local",
-        cls: "feuillets-properties-value",
-      });
-      input.value = value as string;
-      input.addEventListener("change", () => {
-        void this.app.fileManager.processFrontMatter(file, (data: Record<string, unknown>) => {
-          if (!input.value) delete data[key];
-          else data[key] = input.value;
-        });
-      });
-    } else {
-      const input = row.createEl("input", { type: "text", cls: "feuillets-properties-value" });
-      input.value = value === undefined || value === null ? "" : toValue(value);
-      const save = async () => {
-        const raw = input.value;
-        await this.app.fileManager.processFrontMatter(file, (data: Record<string, unknown>) => {
-          if (raw.trim() === "") {
-            delete data[key];
-            return;
-          }
-          if (type === "number") {
-            const num = Number(raw);
-            data[key] = Number.isNaN(num) ? raw : num;
-          } else {
-            data[key] = raw;
-          }
-        });
-      };
-      input.addEventListener("blur", () => { void save(); });
-      input.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") input.blur();
-      });
-    }
-
-    const delBtn = row.createSpan({ cls: "feuillets-properties-delete" });
-    setIcon(delBtn, "x");
-    delBtn.setAttr("aria-label", t("notes.properties.deleteAria", { key }));
-    delBtn.addEventListener("click", () => {
-      void (async () => {
-        await this.app.fileManager.processFrontMatter(file, (data: Record<string, unknown>) => {
-          delete data[key];
-        });
-        await this.render();
-      })();
-    });
-  }
-
-  /** Éditeur à jetons (façon liste de tags) pour une propriété liste —
-   * même vocabulaire visuel que l'éditeur de tags natif du plugin
-   * (.feuillets-tags/-tag-chip/-tags-input), généralisé à n'importe
-   * quelle clé plutôt que réservé à "tags". */
-  renderListEditor(row: HTMLElement, file: TFile, key: string, values: unknown[]): void {
-    const wrap = row.createDiv({ cls: "feuillets-tags feuillets-properties-list-editor" });
-    values.forEach((v, idx) => {
-      const chip = wrap.createSpan({ cls: "feuillets-tag-chip" });
-      chip.setText(toValue(v));
-      chip.setAttr("title", t("notes.properties.removeValueTooltip"));
-      chip.addEventListener("click", () => {
-        void (async () => {
-          const next = values.filter((_, i) => i !== idx);
-          await this.app.fileManager.processFrontMatter(file, (data: Record<string, unknown>) => {
-            if (next.length === 0) delete data[key];
-            else data[key] = next;
-          });
-        })();
-      });
-    });
-    const input = wrap.createEl("input", {
-      cls: "feuillets-tags-input",
-      type: "text",
-      attr: { placeholder: values.length ? "+" : t("notes.properties.newValuePlaceholder") },
-    });
-    input.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter") return;
-      void (async () => {
-        const raw = input.value.trim();
-        if (!raw) return;
-        const added = raw.split(",").map((s) => s.trim()).filter(Boolean);
-        await this.app.fileManager.processFrontMatter(file, (data: Record<string, unknown>) => {
-          data[key] = [...values, ...added];
-        });
-        input.value = "";
-        input.blur();
-      })();
-    });
+    renderPropertyRow(list, this.app, this.plugin.settings, file, key, value,
+      () => { void this.render(); });
   }
 
   renderProjectPropertiesSection(wrapper: HTMLElement, root: TFolder, activeFile: TFile | null): void {
@@ -326,7 +195,7 @@ export class PropertiesView extends BaseFeuilletsView {
     const fileIndex = new Map(files.map((f) => [f.path, f]));
     const propMap = new Map<string, Map<string, Set<string>>>();
     for (const f of files) {
-      const fm = this.fm(f);
+      const fm = rawFrontmatterOf(this.app, f);
       for (const [key, value] of Object.entries(fm)) {
         if (key === "tags") continue;
         if (!propMap.has(key)) propMap.set(key, new Map());
@@ -349,12 +218,13 @@ export class PropertiesView extends BaseFeuilletsView {
       return;
     }
 
+    const activeProperties = activeFile ? rawFrontmatterOf(this.app, activeFile) : null;
     const list = section.createDiv({ cls: "feuillets-tags-tree" });
     for (const key of keys) {
       const valMap = propMap.get(key)!;
       const totalFiles = new Set([...valMap.values()].flatMap((s) => [...s])).size;
       const isExpanded = this.expandedProps.has(key);
-      const activeHasKey = activeFile ? key in this.fm(activeFile) : true;
+      const activeHasKey = !activeProperties || Object.prototype.hasOwnProperty.call(activeProperties, key);
 
       const canAdd = !!activeFile && !activeHasKey;
       const row = list.createDiv({ cls: "feuillets-tags-row" });
@@ -373,9 +243,7 @@ export class PropertiesView extends BaseFeuilletsView {
       if (canAdd) {
         addBtn.addEventListener("click", (e) => {
           e.stopPropagation();
-          void this.app.fileManager.processFrontMatter(activeFile, (data: Record<string, unknown>) => {
-            if (!(key in data)) data[key] = "";
-          });
+          void writePhysicalFrontmatterField(this.app, activeFile, key, (current) => current === undefined ? "" : current);
         });
       }
       /* Gestion de la propriété à l'échelle du projet : la retirer de
@@ -397,9 +265,7 @@ export class PropertiesView extends BaseFeuilletsView {
             for (const p of paths) {
               const f = fileIndex.get(p);
               if (!f) continue;
-              await this.app.fileManager.processFrontMatter(f, (data: Record<string, unknown>) => {
-                delete data[key];
-              });
+              await writePhysicalFrontmatterField(this.app, f, key, () => undefined);
             }
             new Notice(t("properties.project.deletedNotice", { key, count: String(paths.size), s: paths.size > 1 ? "s" : "" }));
           }
@@ -511,7 +377,8 @@ export class PropertiesView extends BaseFeuilletsView {
       if (canAdd) {
         addBtn.addEventListener("click", (e) => {
           e.stopPropagation();
-          void this.setFm(activeFile, "tags", [...activeTags, node.fullPath]);
+          void this.editTags(activeFile, [node.fullPath], [])
+            .catch(() => new Notice(t("notes.properties.saveFailed", { key: "tags" })));
         });
       }
       /* Retire ce tag de TOUS les feuillets qui le portent (pas ceux des
@@ -533,8 +400,7 @@ export class PropertiesView extends BaseFeuilletsView {
             for (const p of node.files) {
               const f = fileIndex.get(p);
               if (!f) continue;
-              const current = this.plugin.tagsOf(f);
-              await this.setFm(f, "tags", current.filter((tg) => tg !== node.fullPath));
+              await this.editTags(f, [], [node.fullPath]);
             }
             new Notice(t("properties.tags.deletedNotice", { tag: node.fullPath, count: String(count), s: count > 1 ? "s" : "" }));
           }

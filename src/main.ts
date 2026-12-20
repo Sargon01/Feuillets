@@ -118,7 +118,7 @@ import { SidebarFeuilletsView, type EditionPage } from "./views/sidebar-feuillet
 import { FeuilletsSettingTab } from "./settings/feuillets-setting-tab.js";
 import { initScenesEditor, type ScenesEditorPlugin } from "./scenes-editor.js";
 import { folderNoteFor, getOrCreateFolderNote } from "./services/folder-notes.js";
-import { fmOf, rawFrontmatterOf, titleFor, shortTitleFor, compiledTitleFor, tagsOf, labelsOf, folderGoal } from "./services/frontmatter.js";
+import { editFrontmatter, fmOf, rawFrontmatterOf, titleFor, shortTitleFor, compiledTitleFor, tagsOf, labelsOf, folderGoal } from "./services/frontmatter.js";
 import { canonicalLabelValue } from "./services/project-taxonomy.js";
 import { isRelativeSheetDate } from "./services/sheet-date-filter.js";
 import { localCalendarDate } from "./utils/document-date.js";
@@ -1825,7 +1825,7 @@ class FeuilletsPlugin extends Plugin {
         const leaves = this.app.workspace.getLeavesOfType(type);
         for (const leaf of leaves) leaf.detach();
       }
-      for (const type of [VIEW_SIDEBAR, VIEW_BOARD, VIEW_SIDEBAR_FEUILLETS]) {
+      for (const type of [VIEW_SIDEBAR, VIEW_SIDEBAR_FEUILLETS]) {
         const leaves = this.app.workspace.getLeavesOfType(type);
         for (let i = 1; i < leaves.length; i++) leaves[i].detach();
       }
@@ -3277,7 +3277,15 @@ class FeuilletsPlugin extends Plugin {
     const anchor = sidebarAnchor ?? DEFAULT_ANNOTATION_ANCHOR;
     new AnnotationPopover({ parentEl: document.body, anchor, text: initialText, color: "yellow", showColors: false, showStyles: false,
       onSave: async (text) => {
-        if (legacy) await this.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => { frontmatter.notes = text; });
+        if (legacy) {
+          try {
+            await editFrontmatter(this.app, file, (frontmatter) => { frontmatter.notes = text; });
+          } catch (error) {
+            console.error(`Feuillets: ${file.path}`, error);
+            new Notice(`${t("notes.properties.saveFailed", { key: "notes" })}\n${text}`, 0);
+            return;
+          }
+        }
         else if (id) await updateWorkNote(this.app, this.settings, id, text);
         else { const relative = toManuscriptRelativePath(this.app, this.settings, file); if (relative !== null) await addWorkNote(this.app, this.settings, relative, text); }
         onChange();
@@ -5335,7 +5343,7 @@ class FeuilletsPlugin extends Plugin {
      yet have indexed registry occurrences. A silent failure here still
      surfaces eventually, but only on those historical paths. */
   markSourceCited(sourceFile: TFile): void {
-    this.app.fileManager.processFrontMatter(sourceFile, (fm: SceneFrontmatter) => {
+    void editFrontmatter(this.app, sourceFile, (fm: SceneFrontmatter) => {
       fm.cite_count = (fm.cite_count || 0) + 1;
     }).catch((e: unknown) => {
       console.error(`Feuillets: compteur de citations non mis à jour (${sourceFile.path})`, e);
@@ -5908,18 +5916,21 @@ class FeuilletsPlugin extends Plugin {
   }
 
   async writeOrder(parent: TFolder, orderedChildren: ProjectNode[]): Promise<void> {
-    this.settings.orders[parent.path] = orderedChildren.map((c) => c.name);
     for (let i = 0; i < orderedChildren.length; i++) {
       const child = orderedChildren[i];
-      if (child instanceof TFile) {
-        const current = parseInt(String(this.fmOf(child).order), 10);
-        if (current !== i + 1) {
-          await this.app.fileManager.processFrontMatter(child, (fm: SceneFrontmatter) => { fm.order = i + 1; });
+      if (child instanceof TFile && parseInt(String(this.fmOf(child).order), 10) !== i + 1) {
+        try {
+          await editFrontmatter(this.app, child, (fm) => { fm.order = i + 1; });
+        } catch (error) {
+          new Notice(`${t("notes.properties.saveFailed", { key: "order" })}\n${child.path}`);
+          throw error;
         }
-      } else {
-        this.settings.folderPositions[child.path] = i + 1;
       }
     }
+    this.settings.orders[parent.path] = orderedChildren.map((child) => child.name);
+    orderedChildren.forEach((child, index) => {
+      if (child instanceof TFolder) this.settings.folderPositions[child.path] = index + 1;
+    });
     await this.saveSettings();
   }
 
@@ -6061,6 +6072,7 @@ class FeuilletsPlugin extends Plugin {
     const pattern = new RegExp(`^${escapeRegExp(prefix)}\\s*\\d+$`, "i");
     let n = 0;
     let changed = 0;
+    const failed: string[] = [];
     const concernsFile = (f: TFile): boolean => {
       const fm = this.fmOf(f);
       const title = typeof fm.title === "string" ? fm.title.trim() : "";
@@ -6102,8 +6114,13 @@ class FeuilletsPlugin extends Plugin {
           if (concernsFile(child)) {
             const target = `${prefix} ${n}`;
             if (this.titleFor(child) !== target) {
-              await this.app.fileManager.processFrontMatter(child, (fm: SceneFrontmatter) => { fm.title = target; });
-              changed++;
+              try {
+                await editFrontmatter(this.app, child, (fm) => { fm.title = target; });
+                changed++;
+              } catch (error) {
+                failed.push(child.path);
+                console.error(`Feuillets: ${child.path}`, error);
+              }
             }
           }
         }
@@ -6111,6 +6128,7 @@ class FeuilletsPlugin extends Plugin {
     };
     await walk(root);
     if (changed > 0) await this.saveSettings();
+    if (failed.length) new Notice([t("notes.properties.saveFailed", { key: "title" }), ...failed].join("\n"));
     return changed;
   }
 
@@ -6661,12 +6679,12 @@ class FeuilletsPlugin extends Plugin {
       setShortTitle: async (path, title) => {
         const file = this.app.vault.getAbstractFileByPath(normalizePath(path));
         if (!(file instanceof TFile)) throw new Error(`Sheet not found: ${path}`);
-        await this.app.fileManager.processFrontMatter(file, (fm: SceneFrontmatter) => { fm.short_title = title; });
+        await editFrontmatter(this.app, file, (fm) => { fm.short_title = title; });
       },
       restoreShortTitle: async (path, previousTitle) => {
         const file = this.app.vault.getAbstractFileByPath(normalizePath(path));
         if (!(file instanceof TFile)) throw new Error(`Sheet not found: ${path}`);
-        await this.app.fileManager.processFrontMatter(file, (fm: SceneFrontmatter) => {
+        await editFrontmatter(this.app, file, (fm) => {
           if (previousTitle === undefined) delete fm.short_title;
           else fm.short_title = previousTitle;
         });
@@ -7283,43 +7301,44 @@ class FeuilletsPlugin extends Plugin {
     new FileStatsModal(this.app, this, file).open();
   }
 
-  async activateBoard() {
-    const existing = this.app.workspace.getLeavesOfType(VIEW_BOARD);
-    if (existing.length > 0) {
-      void this.app.workspace.revealLeaf(existing[0]);
-      return;
-    }
-    const leaf = this.app.workspace.getLeaf(true);
-    await leaf.setViewState({ type: VIEW_BOARD, active: true });
-    void this.app.workspace.revealLeaf(leaf);
+  openingBoardTabs = new Map<BoardModeKey | undefined, Promise<WorkspaceLeaf>>();
+
+  findBoardTab(mode?: BoardModeKey): WorkspaceLeaf | undefined {
+    const tabs = this.app.workspace.getLeavesOfType(VIEW_BOARD);
+    if (mode === undefined) return tabs[0];
+    const requested = (leaf: WorkspaceLeaf): unknown => leaf.getViewState().state?.mode;
+    const displayed = (leaf: WorkspaceLeaf): unknown =>
+      leaf.view instanceof BoardView ? leaf.view.getDisplayedBoardMode() ?? requested(leaf) : requested(leaf);
+    return tabs.find((leaf) => requested(leaf) === mode && displayed(leaf) === mode)
+      ?? tabs.find((leaf) => displayed(leaf) === mode);
   }
 
-  /** Garde structurelle typée du Board (jamais `any`/`instanceof` imposé) pour
-   *  les chemins d'ouverture/mode dynamiques. */
-  isBoardModeView(view: unknown): view is BoardView & { setBoardMode(mode: BoardModeKey): void } {
-    return typeof view === "object" && view !== null && typeof (view as BoardView).setBoardMode === "function";
+  createBoardTab(mode?: BoardModeKey): Promise<WorkspaceLeaf> {
+    const pending = this.openingBoardTabs.get(mode);
+    if (pending) return pending;
+    const open = Promise.resolve().then(async () => {
+      const leaf = this.app.workspace.getLeaf("tab");
+      await leaf.setViewState({ type: VIEW_BOARD, active: true, ...(mode ? { state: { mode } } : {}) });
+      return leaf;
+    }).finally(() => this.openingBoardTabs.delete(mode));
+    this.openingBoardTabs.set(mode, open);
+    return open;
   }
 
-  /** Ouvre le Board EN ARRIÈRE-PLAN dans un mode précis (clic droit de la
-   *  carte Binder, actions permanentes) : la leaf existante est réutilisée
-   *  SANS revealLeaf ; sinon une leaf centrale en onglet est créée puis la
-   *  leaf d'écriture d'origine (même mécanique rootSplit que le reste de
-   *  Feuillets) est restaurée à la fin. Ne touche jamais à une leaf de
-   *  Sidebar et jamais à la vue Preview. */
+  async activateBoard(mode?: BoardModeKey): Promise<void> {
+    const leaf = this.findBoardTab(mode)
+      ?? this.app.workspace.getLeavesOfType(VIEW_BOARD).find((tab) => tab.getViewState().state?.mode === mode)
+      ?? await this.createBoardTab(mode);
+    await this.app.workspace.revealLeaf(leaf);
+  }
+
+  /** Le menu du Classeur ouvre un mode en conservant l'onglet de travail au premier plan. */
   async openBoardModeInBackground(mode: BoardModeKey): Promise<void> {
+    if (this.findBoardTab(mode) || this.app.workspace.getLeavesOfType(VIEW_BOARD).some((tab) => tab.getViewState().state?.mode === mode)) return;
     const workspace = this.app.workspace;
     const rootSplit = workspace.rootSplit;
-    const existing = workspace.getLeavesOfType(VIEW_BOARD);
-    if (existing.length > 0) {
-      const view = existing[0].view;
-      if (this.isBoardModeView(view)) view.setBoardMode(mode);
-      return;
-    }
     const anchor = workspace.getMostRecentLeaf(rootSplit);
-    const leaf = workspace.getLeaf(true);
-    await leaf.setViewState({ type: VIEW_BOARD, active: true });
-    const view = leaf.view;
-    if (this.isBoardModeView(view)) view.setBoardMode(mode);
+    const leaf = await this.createBoardTab(mode);
     void workspace.revealLeaf(leaf);
     if (anchor && anchor !== leaf && typeof anchor.getRoot === "function" && anchor.getRoot() === rootSplit) {
       void workspace.revealLeaf(anchor);

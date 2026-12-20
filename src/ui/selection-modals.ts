@@ -1,4 +1,5 @@
-import { Modal, TFile, TFolder, type App } from "obsidian";
+import { Modal, Notice, TFile, TFolder, type App } from "obsidian";
+import { editFrontmatter } from "../services/frontmatter.js";
 import { t } from "../i18n/index.js";
 import { getOrderedChildren, isFrontMatter } from "../services/folder-structure.js";
 
@@ -89,22 +90,29 @@ export class CompileSelectionModal extends Modal {
       checkboxes.forEach(([cb]) => (cb.checked = false));
     });
     btnRow.createEl("button", { text: t("modal.cancel") }).addEventListener("click", () => this.close());
-    btnRow.createEl("button", { text: t("modal.save"), cls: "mod-cta" }).addEventListener("click", () => {
+    const saveButton = btnRow.createEl("button", { text: t("modal.save"), cls: "mod-cta" });
+    saveButton.addEventListener("click", () => {
+      saveButton.disabled = true;
       void (async () => {
+        const failed: string[] = [];
         for (const [cb, file] of checkboxes) {
-          const fm = this.plugin.fmOf(file);
-          const current = fm.compile !== false;
-          if (cb.checked !== current) {
-            await this.app.fileManager.processFrontMatter(file, (data: Record<string, unknown>) => {
-              if (cb.checked) delete data.compile;
+          const included = cb.checked;
+          if (included === (this.plugin.fmOf(file).compile !== false)) continue;
+          try {
+            await editFrontmatter(this.app, file, (data) => {
+              if (included) delete data.compile;
               else data.compile = false;
               delete data.compiler;
             });
+          } catch (error) {
+            failed.push(file.path);
+            console.error(`Feuillets: ${file.path}`, error);
           }
         }
-        this.close();
         this.plugin.renderAllViews(true);
-      })();
+        if (failed.length) new Notice([t("notes.properties.saveFailed", { key: "compile" }), ...failed].join("\n"));
+        else this.close();
+      })().finally(() => { saveButton.disabled = false; });
     });
   }
 

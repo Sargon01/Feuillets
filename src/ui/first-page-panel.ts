@@ -1,6 +1,6 @@
-import { Notice, Setting, TFile, TFolder, getFrontMatterInfo, parseYaml, setIcon, setTooltip, type App, type ToggleComponent, type WorkspaceLeaf } from "obsidian";
+import { Notice, Setting, TFile, TFolder, setIcon, setTooltip, type App, type ToggleComponent, type WorkspaceLeaf } from "obsidian";
 import { isFrontMatter } from "../services/folder-structure.js";
-import { fmOf } from "../services/frontmatter.js";
+import { editFrontmatter, fmOf } from "../services/frontmatter.js";
 import { formatTitleRoleForDisplay, mergeTitleRoleValue, readTitleRoleValue, setTitleRoleValue } from "../utils/title-roles.js";
 import { t } from "../i18n/index.js";
 
@@ -185,16 +185,14 @@ export class FirstPagePanel {
   }
 
   private async updateIncluded(file: TFile, included: boolean, generation: number): Promise<boolean> {
-    // MetadataCache can still describe the state before our last write.
-    const content = await this.app.vault.read(file);
-    const parsed: unknown = parseYaml(getFrontMatterInfo(content).frontmatter);
-    const data = typeof parsed === "object" && parsed !== null ? parsed as Record<string, unknown> : {};
-    const current = (data.compile !== undefined ? data.compile : data.compiler) !== false;
-    if (generation !== this.fieldsGeneration || current === included) return false;
-    await this.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
+    let changed = false;
+    await editFrontmatter(this.app, file, (frontmatter) => {
+      const current = (frontmatter.compile !== undefined ? frontmatter.compile : frontmatter.compiler) !== false;
+      if (generation !== this.fieldsGeneration || current === included) return;
       frontmatter.compile = included;
+      changed = true;
     });
-    return true;
+    return changed;
   }
 
   private selectionError(error: unknown, generation: number): void {

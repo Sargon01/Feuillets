@@ -3,6 +3,8 @@ import type { App } from "obsidian";
 import { openFileActivating } from "../utils/dom.js";
 import { t } from "../i18n/index.js";
 import { workspaceFavoriteTags } from "../services/folder-workspaces.js";
+import { editFrontmatter, frontmatterTags, replaceFrontmatterValue } from "../services/frontmatter.js";
+import { reportPropertyWrite } from "./property-value-editor.js";
 
 type Appearance = {
   file: TFile;
@@ -186,10 +188,18 @@ export class TagsModal extends Modal {
             .filter(Boolean)
         ),
       ];
-      await this.app.fileManager.processFrontMatter(this.file, (fm: Record<string, unknown>) => {
-        if (tags.length) fm.tags = tags;
-        else delete fm.tags;
-      });
+      if (input.value !== current.join(", ")) {
+        try {
+          await editFrontmatter(this.app, this.file, (fm) => {
+            replaceFrontmatterValue(frontmatterTags(fm.tags), current, tags);
+            if (tags.length) fm.tags = tags;
+            else delete fm.tags;
+          });
+        } catch (error) {
+          reportPropertyWrite(error, "tags");
+          return;
+        }
+      }
       this.close();
     };
     input.addEventListener("keydown", (e) => {

@@ -243,7 +243,7 @@ test("Lot C — Chromium framing (color/monochrome/template priority), paired fr
         setup(build) {
           build.onResolve({ filter: /^obsidian$/ }, () => ({ path: "obsidian", namespace: "shim" }));
           build.onLoad({ filter: /.*/, namespace: "shim" }, () => ({
-            contents: "export class Component {} export class Notice {} export class TFile {} export class TFolder {} export class Modal {} export class Setting {} export class MarkdownView {} export class Menu {} export const Platform = { isMobile: false }; export const MarkdownRenderer = {}; export const normalizePath = (p) => p; export const setIcon = () => {}; export const getLanguage = () => 'fr';",
+            contents: "export class Component {} export class Notice {} export class TFile {} export class TFolder {} export class Modal {} export class Setting {} export class MarkdownView {} export class Menu {} export const parseYaml = () => ({}); export const stringifyYaml = () => ''; export const Platform = { isMobile: false }; export const MarkdownRenderer = {}; export const normalizePath = (p) => p; export const setIcon = () => {}; export const getLanguage = () => 'fr';",
             loader: "js",
           }));
         },

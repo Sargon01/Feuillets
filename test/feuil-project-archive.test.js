@@ -151,3 +151,20 @@ test("round-trip archive préserve level1Role", async () => {
   const current = fixture(); current.settings.level1Role = "chapitres";
   const result = await archive(current); assert.equal((await readFeuilProjectPackage(result.data)).manifest.project.structure.level1Role, "chapitres");
 });
+
+test("les archives .feuil transportent colonnes personnalisées, réglages locaux et YAML physique", async () => {
+  const current = fixture();
+  const meta = current.settings.projectMeta[current.root];
+  const id = "property:Échéance";
+  meta.outlineProperties = { [id]: { type: "date", visible: true, width: 170 } };
+  meta.outlineColumnOrder = [id, "title"];
+  meta.outlineSort = { column: id, direction: "desc" };
+  meta.folderWorkspaces = { Vide: { version: 1, outlineProperties: { [id]: { type: "date", visible: false } } } };
+  const markdown = new TextEncoder().encode("---\nÉchéance: 2026-12-19\n---\nTexte.\n");
+  current.map.get("Projet/Manuscrit/01.md").bytes = markdown;
+  const result = await parsed(current);
+  for (const key of ["outlineProperties", "outlineColumnOrder", "outlineSort", "folderWorkspaces"]) {
+    assert.deepEqual(result.manifest.project.meta[key], meta[key]);
+  }
+  assert.deepEqual(entry(result, "project/Manuscrit/01.md").data, markdown);
+});

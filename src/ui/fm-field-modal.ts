@@ -1,6 +1,7 @@
-import { Modal, type App, type TFile } from "obsidian";
+import { Modal, Notice, type App, type TFile } from "obsidian";
 import { t } from "../i18n/index.js";
-import { writeLogicalFrontmatterField, isMappableField } from "../services/frontmatter.js";
+import { toValue } from "../utils/scene-fields.js";
+import { isMappableField, rawFrontmatterOf, replaceFrontmatterValue, updateLogicalFrontmatterField, writePhysicalFrontmatterField } from "../services/frontmatter.js";
 
 type FrontmatterPlugin = {
   settings: FeuilletsSettings;
@@ -36,27 +37,40 @@ export class FmFieldModal extends Modal {
     contentEl.createEl("h3", {
       text: `${this.titleText} — ${this.plugin.titleFor(this.file)}`,
     });
-    const fm = this.plugin.fmOf(this.file);
+    const key = this.key;
+    const initial = isMappableField(key) ? this.plugin.fmOf(this.file)[key] : rawFrontmatterOf(this.app, this.file)[key];
     const ta = contentEl.createEl("textarea", { attr: { rows: "8" } });
     ta.addClass("feuillets-input-full");
-    ta.value = String((fm[this.key] as string | number | boolean | null | undefined) || "");
+    const initialText = toValue(initial);
+    ta.value = initialText;
     ta.focus();
+    let saving = false;
     const save = async () => {
-      const v = ta.value.trim();
-      if (isMappableField(this.key)) {
-        await writeLogicalFrontmatterField(this.app, this.plugin.settings, this.file, this.key, v);
-      } else {
-        await this.app.fileManager.processFrontMatter(this.file, (x: Record<string, unknown>) => {
-          if (v) x[this.key] = v;
-          else delete x[this.key];
-        });
+      if (saving) return;
+      const next = ta.value.trim();
+      if (next === initialText.trim()) {
+        this.close();
+        return;
+      }
+      saving = true;
+      const edit = (current: unknown) => replaceFrontmatterValue(current, initial, next || undefined);
+      try {
+        if (isMappableField(key)) await updateLogicalFrontmatterField(this.app, this.plugin.settings, this.file, key, edit);
+        else await writePhysicalFrontmatterField(this.app, this.file, key, edit);
+      } catch {
+        new Notice(t("notes.properties.saveFailed", { key }));
+        return;
+      } finally {
+        saving = false;
       }
       this.close();
       if (this.onSaved) void this.onSaved();
     };
     const btnRow = contentEl.createDiv({ cls: "feuillets-modal-buttons" });
+    btnRow.createEl("button", { text: t("modal.cancel"), attr: { type: "button" } })
+      .addEventListener("click", () => this.close());
     btnRow
-      .createEl("button", { text: t("modal.save") })
+      .createEl("button", { text: t("modal.save"), cls: "mod-cta", attr: { type: "button" } })
       .addEventListener("click", () => { void save(); });
   }
   onClose() {

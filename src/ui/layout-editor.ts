@@ -151,6 +151,7 @@ export class LayoutEditor {
   onPresentationAppearanceChange: (() => void | Promise<void>) | undefined;
 
   template!: ExportTemplateV2;
+  private templateBaseline: ExportTemplateV2 | undefined;
   styles: TitlePageStyles;
   roles: string[];
   selected: LayoutSelection;
@@ -233,6 +234,7 @@ export class LayoutEditor {
     const S = this.plugin.settings;
     this.templates = this.documentTemplate ? [] : await listExportTemplates(this.app, S);
     this.template = this.documentTemplate ? this.documentTemplate.load() : await resolveExportTemplateV2(this.app, S, this.templateKey);
+    this.templateBaseline = this.documentTemplate ? undefined : JSON.parse(JSON.stringify(this.template)) as ExportTemplateV2;
     this.styles = JSON.parse(JSON.stringify(this.template.titlePage.styles)) as TitlePageStyles;
     this.roles = Object.keys(this.styles);
     this.selected = null;
@@ -1221,7 +1223,11 @@ export class LayoutEditor {
   async saveTemplate(): Promise<void> {
     const opLocale = getLocale();
     if (this.documentTemplate) await this.documentTemplate.save(this.template);
-    else await saveExportTemplateV2(this.app, this.plugin.settings, this.templateKey, this.template, opLocale);
+    else {
+      const current = JSON.parse(JSON.stringify(this.template)) as ExportTemplateV2;
+      await saveExportTemplateV2(this.app, this.plugin.settings, this.templateKey, current, opLocale, this.templateBaseline);
+      this.templateBaseline = current;
+    }
     // La maquette du workspace suit le modèle sauvegardé (format, orientation,
     // bandes, positions) sans passer par une reconstruction complète.
     this.miniature?.refresh();

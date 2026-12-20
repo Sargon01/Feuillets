@@ -192,6 +192,7 @@ declare type FolderWorkspaceConfig = {
   hiddenBoardModes?: string[];
   outlineCols?: Record<string, boolean>;
   outlineColumnOrder?: string[];
+  outlineProperties?: import("./utils/outline-columns.js").OutlineProperties;
   outlineSort?: import("./utils/outline-columns.js").OutlineSort;
   dateDisplayFormat?: DateDisplayFormat;
   continuOrder?: ContinuOrder;
@@ -295,6 +296,7 @@ declare type ProjectMeta = {
   /** Colonnes du Plan propres au projet. Absentes sur les projets legacy. */
   outlineCols?: Record<string, boolean>;
   outlineColumnOrder?: string[];
+  outlineProperties?: import("./utils/outline-columns.js").OutlineProperties;
   outlineSort?: import("./utils/outline-columns.js").OutlineSort;
   dateDisplayFormat?: DateDisplayFormat;
   continuOrder?: ContinuOrder;

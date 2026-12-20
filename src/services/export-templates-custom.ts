@@ -3,7 +3,7 @@ import type { App } from "obsidian";
 import { getProjectFolder, resourcesFolderPath, resourcesSubfolderPath, detectProjectStructureLocale } from "./folder-structure.js";
 import { projectCreationNames } from "../i18n/project-creation.js";
 import { FALLBACK_LOCALE, t, type Locale } from "../i18n/index.js";
-import { fmOf, rememberWrittenFrontmatter, replaceFrontmatter } from "./frontmatter.js";
+import { editFrontmatter, fmOf, rememberWrittenFrontmatter, rawFrontmatterOf, replaceFrontmatter, sameFrontmatterValue } from "./frontmatter.js";
 import { ensureFolder } from "./project-files.js";
 import { BUILTIN_TEMPLATE_CATALOG, EXPORT_TEMPLATES } from "../utils/export-templates.js";
 import { normalizeDropCap, normalizeLegacyTemplate, normalizeV2Template } from "./export-template-v2.js";
@@ -63,7 +63,7 @@ export function customTemplateFile(app: App, settings: FeuilletsSettings, key: s
 export async function renameCustomTemplate(app: App, settings: FeuilletsSettings, key: string, label: string): Promise<boolean> {
   const file = customTemplateFile(app, settings, key);
   if (!file) return false;
-  await app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
+  await editFrontmatter(app, file, (frontmatter) => {
     frontmatter.label = label;
   });
   return true;
@@ -458,15 +458,26 @@ export async function duplicateExportTemplate(
  * @returns {Promise<void>}
  */
 export async function updateTemplateTitlePage(app: App, settings: FeuilletsSettings, key: string, styles: Record<string, TitlePageStyle>, fallbackLocale?: Locale): Promise<void> {
-  const template = await resolveExportTemplateV2(app, settings, key);
-  template.titlePage.styles = JSON.parse(JSON.stringify(styles)) as Record<string, TitlePageStyle>;
-  await saveExportTemplateV2(app, settings, key, template, fallbackLocale);
+  const baseline = await resolveExportTemplateV2(app, settings, key);
+  const template = { ...baseline, titlePage: { ...baseline.titlePage, styles: structuredClone(styles) } };
+  await saveExportTemplateV2(app, settings, key, template, fallbackLocale, baseline);
 }
+
+const LEGACY_TEMPLATE_FIELDS = [
+  "key", "fontFamily", "fontSizePt", "lineHeight", "align", "indent", "indentPt", "paragraphSpacing",
+  "paragraphSpacingPt", "paragraphSpacingAfterPt", "hyphenation", "colorHex", "dropCap", "marginsCm",
+  "pageSize", "pageOrientation", "pdfOutputLayout", "mirrorMargins", "columns", "chapterTitle",
+  "pageNumbers", "pageNumberPosition", "pdfHeaderLeft", "pdfHeaderCenter", "pdfHeaderRight",
+  "pdfFooterLeft", "pdfFooterCenter", "pdfFooterRight",
+];
 
 /** Sauvegarde atomiquement la forme canonique V2 du gabarit sélectionné.
  * Toute écriture d'édition efface les clés legacy du frontmatter, mais une
  * simple lecture d'un ancien fichier ne l'écrit jamais. */
-export async function saveExportTemplateV2(app: App, settings: FeuilletsSettings, key: string, template: ExportTemplateV2, fallbackLocale?: Locale): Promise<void> {
+export async function saveExportTemplateV2(
+  app: App, settings: FeuilletsSettings, key: string, template: ExportTemplateV2,
+  fallbackLocale?: Locale, baseline?: ExportTemplateV2,
+): Promise<void> {
   const file = await ensureTemplateFile(app, settings, key, fallbackLocale);
   if (!file) {
     new Notice(t("export.pandoc.projectFolderNotFound"));
@@ -474,5 +485,11 @@ export async function saveExportTemplateV2(app: App, settings: FeuilletsSettings
   }
   const normalized = normalizeV2Template(template);
   const label = (await resolveExportTemplate(app, settings, key)).label || key;
-  await replaceFrontmatter(app, file, v2FileFields(normalized, label));
+  const raw = rawFrontmatterOf(app, file);
+  const fields: Record<string, unknown> = { semanticRoleFrames: undefined, ...v2FileFields(normalized, label) };
+  const previous = baseline && raw.version === 2 ? v2FileFields(normalizeV2Template(baseline), label) : undefined;
+  if (previous) {
+    for (const field of Object.keys(fields)) if (sameFrontmatterValue(previous[field], fields[field])) delete fields[field];
+  }
+  await replaceFrontmatter(app, file, fields, previous ?? raw, LEGACY_TEMPLATE_FIELDS);
 }

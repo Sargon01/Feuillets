@@ -1,6 +1,6 @@
 import { EditionDocsContent, type EditionDocsContentPlugin } from "../ui/edition-docs-content.js";
 import { copyScopeContents } from "../services/scrivenings-clipboard-source.js";
-import { VIEW_SIDEBAR, VIEW_SCRIVENINGS, BOARD_MODES } from "../constants.js";
+import { VIEW_SIDEBAR, VIEW_SCRIVENINGS, BOARD_MODES, BOARD_OUTLINE_ICON } from "../constants.js";
 import { hasKnownProject } from "../services/folder-structure.js";
 import { headingOutlineForFile, headingOutlineInputsForFile } from "../services/heading-outline-cache.js";
 import { headingsMatchText } from "../services/heading-outline-text-validation.js";
@@ -37,7 +37,7 @@ import { getDraftsFolder, isProjectDraft } from "../services/project-drafts.js";
 import { Menu, MarkdownView, TFile, TFolder, setIcon, setTooltip, Notice, normalizePath, type TAbstractFile, type WorkspaceLeaf, type EventRef } from "obsidian";
 import { toValue } from "../utils/scene-fields.js";
 import { folderPathToWorkspaceScope } from "../services/folder-workspaces.js";
-import { workspaceLabels, workspaceStatuses } from "../services/folder-workspaces.js";
+import { workspaceHiddenBoardModes, workspaceLabels, workspaceStatuses } from "../services/folder-workspaces.js";
 import {
   binderPreviewFieldChoices,
   binderPreviewSemanticField,
@@ -967,6 +967,8 @@ export class FeuilletsView extends BaseFeuilletsView {
     this.registerEvent(
       this.app.workspace.on("active-leaf-change", () => {
         this.updateActiveHighlight("active-leaf-change");
+        const plan = this.contentEl.querySelector<HTMLButtonElement>(".feuillets-binder-plan");
+        if (plan) this.updatePlanButton(plan);
         this.refreshCurrentHeadingHighlight();
         /* Continu peut devenir (ou cesser d'être) la leaf active sans
            qu'aucun "layout-change" ne survienne (ex. Alt+Tab entre deux
@@ -989,7 +991,11 @@ export class FeuilletsView extends BaseFeuilletsView {
        rendue (voir refreshContinuMembershipHighlight ci-dessous). Jamais
        "editor-change" : réservé à la status bar (main.ts, §8). */
     this.registerEvent(
-      this.app.workspace.on("layout-change", () => this.refreshContinuMembershipHighlight())
+      this.app.workspace.on("layout-change", () => {
+        this.refreshContinuMembershipHighlight();
+        const plan = this.contentEl.querySelector<HTMLButtonElement>(".feuillets-binder-plan");
+        if (plan) this.updatePlanButton(plan);
+      })
     );
     /* Flèches haut/bas = feuillet suivant/précédent (openNeighbor, déjà
        utilisé par les commandes "Feuillet suivant/précédent") — dès que le
@@ -1523,18 +1529,23 @@ export class FeuilletsView extends BaseFeuilletsView {
     menu.showAtMouseEvent(e);
   }
 
-  /** Menu du clic droit sur le bouton « Carte » du Binder : ouvre le Board en
-   *  ARRIÈRE-PLAN dans un des 4 modes (Cartes/Plan/Chemin de fer/Chronologie)
-   *  via openBoardModeInBackground — le clic gauche continue d'appeler
-   *  activateBoard() strictement inchangé. Le menu partagé des Cartes (clic
-   *  droit, section 1) n'est jamais dupliqué ici : ce sont deux surfaces
-   *  différentes. */
-  showBoardModesMenu(e: MouseEvent): void {
+  private updatePlanButton(button: HTMLElement): void {
+    const workspace = this.app.workspace;
+    const current = workspace?.getMostRecentLeaf?.(workspace.rootSplit);
+    const view = current?.view as { getDisplayedBoardMode?: () => BoardModeKey | undefined } | undefined;
+    const active = view?.getDisplayedBoardMode?.() === "outline";
+    button.toggleClass("feuillets-mode-active", active);
+    button.setAttr("aria-pressed", String(active));
+  }
+
+  /** Le menu des modes conserve l'onglet de travail au premier plan. */
+  showBoardModesMenu(e: MouseEvent, hiddenModes: readonly string[] = []): void {
     const menu = new Menu();
     for (const [mode] of BOARD_MODES) {
       menu.addItem((item) =>
         item
           .setTitle(t(`board.mode.${mode}`))
+          .setDisabled(hiddenModes.includes(mode))
           .onClick(() => void this.plugin.openBoardModeInBackground(mode as BoardModeKey))
       );
     }
@@ -1590,16 +1601,23 @@ export class FeuilletsView extends BaseFeuilletsView {
       this.plugin.generateCanvasBoard()
     );
     this.barSep(actions);
-    /* Clique gauche : activateBoard() strictement inchangé ; clique droit :
-       ouvrir le Board EN ARRIÈRE-PLAN dans un mode précis
-       (showBoardModesMenu). */
-    const boardBtn = this.iconBtn(actions, "layout-grid", t("binder.boardPlan"), () =>
-      this.plugin.activateBoard()
-    );
-    boardBtn.addEventListener("contextmenu", (e) => {
-      e.preventDefault();
-      this.showBoardModesMenu(e);
-    });
+    const hiddenModes = folder ? workspaceHiddenBoardModes(this.app, S, binderCompactScope ? workingRoot : null) : [];
+    const hidden = BOARD_MODES.every(([mode]) => hiddenModes.includes(mode)) ? [] : hiddenModes;
+    const addModesMenu = (button: HTMLElement): void => {
+      button.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        this.showBoardModesMenu(e, hidden);
+      });
+    };
+    if (!hidden.includes("board")) {
+      addModesMenu(this.iconBtn(actions, "layout-grid", t("board.mode.board"), () => this.plugin.activateBoard("board")));
+    }
+    if (folder && !hidden.includes("outline")) {
+      const plan = this.iconBtn(actions, BOARD_OUTLINE_ICON, t("board.mode.outline"), () => this.plugin.activateBoard("outline"));
+      plan.addClass("feuillets-binder-plan");
+      this.updatePlanButton(plan);
+      if (hidden.includes("board")) addModesMenu(plan);
+    }
     this.barSep(actions);
     /* CORRECTIF FINAL — double vue = Library opérable + Binder 2.5 unique
        (§2) : UN SEUL bouton de vue, `columns-2`, état exclusif sur

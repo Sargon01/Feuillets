@@ -62,8 +62,7 @@ test("les quatre vues et les réglages du Plan restent configurables localement"
 });
 
 test("Board revient vers Cartes puis Plan lorsqu'un mode devient invisible", () => {
-  assert.match(boardSource, /const preferredModes = \["board", "outline"\]/);
-  assert.match(boardSource, /preferredModes\.find\(\(candidate\) => visibleModes\.includes\(candidate\)\)/);
+  assert.match(boardSource, /\["board", "outline"\]\.find\(\(candidate\) => visibleModes\.includes\(candidate\)\)/);
   assert.doesNotMatch(boardSource, /if\s*\([^)]*projectType[^)]*\)[\s\S]{0,100}hiddenBoardModes/);
 });
 

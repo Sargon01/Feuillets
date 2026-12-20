@@ -44,7 +44,7 @@ import {
   type ExportWorkflowPlugin,
 } from "../services/export-workflow.js";
 import { depthOf, flattenFiles, getOrderedChildren, isFrontMatter, roleOfFile, roleOfFolder } from "../services/folder-structure.js";
-import { compiledTitleFor, fmOf, shortTitleFor, splitFrontmatter, stripFrontmatter } from "../services/frontmatter.js";
+import { editFrontmatter, compiledTitleFor, fmOf, shortTitleFor, splitFrontmatter, stripFrontmatter } from "../services/frontmatter.js";
 import { readTitleRoleValue, setTitleRoleValue } from "../utils/title-roles.js";
 import { countWords } from "../utils/core.js";
 import { promptText } from "../ui/basic-modals.js";
@@ -3180,8 +3180,15 @@ export class PreviewView extends ItemView {
     await this.app.vault.modify(file, setTitleRoleValue(content, role, next));
 
     if (normalizedRole === "titre") {
+      try {
+        await editFrontmatter(this.app, file, (data) => { data.title = next.trim(); });
+      } catch (error) {
+        console.error(`Feuillets: ${file.path}`, error);
+        new Notice(t("notes.properties.saveFailed", { key: "title" }));
+        await this.refreshPreview();
+        return;
+      }
       this.plugin.settings.manuscriptTitle = next.trim();
-      await this.app.fileManager?.processFrontMatter?.(file, (data: Record<string, unknown>) => { data.title = next.trim(); });
     } else if (normalizedRole === "auteur") {
       this.plugin.settings.manuscriptAuthor = next.trim();
     }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 
 const isCompiledTest = import.meta.url.includes("/.test-dist/");
@@ -84,6 +85,7 @@ function createNotesView({ activeFile = null, root = new TFolder("Projet"), sett
       on(name, callback) { handlers.workspace.set(name, callback); return { name, callback }; },
     },
     metadataCache: {
+      getFileCache(file) { return { frontmatter: frontmatters.get(file.path) }; },
       on(name, callback) { handlers.metadata.set(name, callback); return { name, callback }; },
     },
     fileManager: {
@@ -571,6 +573,7 @@ test("NotesView ajoute une propriété non vide et ignore une clé vide", async 
     const input = allElements(contentEl).find((element) => element.tag === "input");
     input.value = "nouvelle-propriete";
     await input.events.get("keydown")({ key: "Enter" });
+    await setImmediate();
     assert.deepEqual(frontmatters.get(active.path), { "nouvelle-propriete": "" });
     assert.equal(renders, 1);
     assert.equal(writes.length, 1);

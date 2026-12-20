@@ -104,9 +104,11 @@ function createModal({ templateKey = "classique", exportFormat = "docx" } = {}) 
     compilePresets: [{ name: "Premier jet" }],
   });
   const calls = { save: 0, notify: 0, compile: 0, export: [], close: 0, frontmatter: [] };
+  const savedFrontmatter = new Map();
   fileManager.processFrontMatter = async (file, update) => {
-    const frontmatter = {};
+    const frontmatter = structuredClone(savedFrontmatter.get(file) ?? {});
     update(frontmatter);
+    savedFrontmatter.set(file, frontmatter);
     calls.frontmatter.push({ file, frontmatter });
   };
   const app = { vault, fileManager, metadataCache: { getFileCache: () => null } };
@@ -413,7 +415,7 @@ test("LayoutModal gère les bandes, le glisser-déposer et les inspecteurs V2 sa
       const sizeInput = controls(modal.inspectorEl, "text")[0];
       await sizeInput.change("18");
       assert.equal(modal.styles[role].fontSizePt, 18);
-      assert.equal(calls.frontmatter.length, 3);
+      assert.equal(calls.frontmatter.length, 2, "le rétablissement de la valeur déjà persistée ne réécrit pas le YAML");
       assert.equal(calls.notify, 3);
     });
   } finally {

@@ -21,6 +21,7 @@ import {
   type ScriveningsEditResult,
   type ScriveningsSegment,
 } from "../services/scrivenings-document.js";
+import { MarkdownWriteError, writeMarkdown } from "../services/markdown-write.js";
 import { fmOf, shortTitleFor, splitFrontmatter } from "../services/frontmatter.js";
 import { getProjectFolder, roleOfFile } from "../services/folder-structure.js";
 import { ensureDraftsFolder, nextAvailableDraftPath } from "../services/project-drafts.js";
@@ -397,25 +398,20 @@ export class ScriveningsSession {
    * d'écriture (voir la note de flush() ci-dessus). */
   private async saveSegment(segment: ScriveningsSegment): Promise<void> {
     const knownBody = this.savedBodies.get(segment.path) ?? "";
-    let conflict = false;
-
     try {
-      await this.app.vault.process(segment.file, (current) => {
+      if (segment.file.path !== segment.path) throw new MarkdownWriteError("identity", segment.path);
+      await writeMarkdown(this.app, segment.file, (current) => {
         const result = resolveScriveningsWrite(current, knownBody, segment.body);
-        if (result.conflict) {
-          conflict = true;
-          return current;
-        }
+        if (result.conflict) throw new MarkdownWriteError("changed", segment.path, segment.body);
         return result.content;
       });
     } catch (error) {
-      console.error("Feuillets : échec d'écriture Scrivenings", error);
-      this.notify(t("scrivenings.saveError", { name: segment.file.basename }));
-      return;
-    }
-
-    if (conflict) {
-      this.notify(t("scrivenings.saveConflict", { name: segment.file.basename }));
+      if (error instanceof MarkdownWriteError && error.reason !== "unconfirmed") {
+        this.notify(t("scrivenings.saveConflict", { name: segment.file.basename }));
+      } else {
+        console.error("Feuillets : échec d'écriture Scrivenings", error);
+        this.notify(t("scrivenings.saveError", { name: segment.file.basename }));
+      }
       return;
     }
 
