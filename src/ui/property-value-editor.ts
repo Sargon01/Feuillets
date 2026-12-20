@@ -28,6 +28,10 @@ export function inferPropertyType(value: unknown): PropertyType {
 
 type SaveProperty = (edit: FrontmatterEdit) => Promise<unknown>;
 
+function isPropertyList(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
 export function reportPropertyWrite(error: unknown, key: string, draft?: string): void {
   const message = t(isUnconfirmedMarkdownWrite(error) ? "notes.properties.unconfirmed"
     : error instanceof FrontmatterConflictError ? "notes.properties.conflict" : "notes.properties.saveFailed", { key });
@@ -91,7 +95,7 @@ export function renderPropertyValue(
           const occurrence = values.slice(0, index).filter(matches).length;
           const count = values.filter(matches).length;
           commit((current) => {
-            if (!Array.isArray(current)) throw new FrontmatterConflictError();
+            if (!isPropertyList(current)) throw new FrontmatterConflictError();
             const indices = current.flatMap((entry, i) => matches(entry) ? [i] : []);
             if (indices.length !== count) throw new FrontmatterConflictError();
             return current.filter((_, i) => i !== indices[occurrence]);
@@ -110,7 +114,7 @@ export function renderPropertyValue(
       if (!added.length) return;
       input.value = "";
       commit((current) => {
-        if (Array.isArray(current)) return [...current, ...added];
+        if (isPropertyList(current)) return [...current, ...added];
         if (propertyValueState(current) !== "value" && propertyValueState(value) !== "value") return added;
         throw new FrontmatterConflictError();
       }, (saved) => {
