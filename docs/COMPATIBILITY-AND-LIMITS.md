@@ -1,10 +1,10 @@
 # Compatibility and limits
 
-[Français](COMPATIBILITE-ET-LIMITES.md) · [Documentation](README.md) · Feuillets 4.5.0
+[Français](COMPATIBILITE-ET-LIMITES.md) · [Documentation](README.md) · Feuillets 4.6.0
 
 ## Platforms
 
-Feuillets 4.5.0 requires Obsidian 1.13.0 or later. Mobile availability below follows from the manifests and code paths. That availability does not establish a device test result. The [validation reports](README.md#archives-et-notes-de-version--archives-and-release-notes) identify the environments and scenarios that were actually observed.
+Feuillets 4.6.0 requires Obsidian 1.13.0 or later. Mobile availability below follows from the manifests and code paths. That availability does not establish a device test result. The [validation reports](README.md#archives-et-notes-de-version--archives-and-release-notes) identify the environments and scenarios that were actually observed.
 
 | Platform | Workflow and constraints |
 |---|---|

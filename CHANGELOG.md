@@ -2,6 +2,20 @@
 
 Toutes les évolutions notables du plugin sont consignées ici.
 
+## 4.6.0
+
+### Français
+
+- **Propriétés personnalisées dans le Plan**. Affichez une propriété YAML existante ou créez une colonne depuis **Options de la vue → Propriétés personnalisées**. Modifiez les valeurs dans le Plan, avec des champs pour le texte, les nombres, les listes, les cases à cocher, les dates et les dates avec heure. Les préférences du Plan sont conservées par projet et espace de travail, et incluses dans les sauvegardes de projet.
+- **Accès au Plan depuis le Classeur**. Ouvrez le Plan depuis son bouton dédié. Feuillets réutilise un onglet du mode demandé lorsqu’il existe.
+- **Écritures YAML coordonnées**. Feuillets applique les modifications au tampon Markdown quand la note est ouverte dans un seul éditeur source et vérifie leur enregistrement. Les ajouts et suppressions de tags utilisent les valeurs courantes. La duplication d’un feuillet reprend la saisie non enregistrée quand un seul éditeur source est ouvert.
+
+### English
+
+- **Custom properties in Outline**. Show an existing YAML property or create a column from **View options → Custom properties**. Edit values in Outline using controls for text, numbers, lists, checkboxes, dates, and dates with times. Outline preferences are saved per project and workspace and included in project backups.
+- **Open Outline from the Binder**. Use the dedicated Outline button. Feuillets reuses an existing tab for the requested mode when one is available.
+- **Coordinated YAML writes**. Feuillets applies changes to the Markdown buffer when the note has one open source editor and verifies that the changes were saved. Tag additions and removals use the current values. Duplicating a sheet includes unsaved edits when one source editor is open.
+
 ## 4.5.0
 
 ### Français
