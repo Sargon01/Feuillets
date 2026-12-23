@@ -107,6 +107,8 @@ Le Classeur reste la structure réelle. Le Plan et Continu sont d’autres mani�
 
 Ouvrez le **Plan** depuis son bouton dans le Classeur. Dans **Options de la vue → Propriétés personnalisées**, affichez une clé YAML existante ou choisissez **Nouvelle propriété…** pour définir le nom et le type d’une colonne. La valeur est enregistrée dans le feuillet quand vous modifiez sa cellule. Vous pouvez ajuster la visibilité, l’ordre et la largeur des colonnes dans le projet ou dans l’espace de travail actif.
 
+Les lignes de dossiers affichent dans la colonne **Mots** le total récursif de leurs feuillets descendants (y compris lorsque les dossiers sont repliés ou filtrés, hors notes de dossier) et exposent les métadonnées de leur note de dossier : **synopsis** ou **résumé** (selon le champ de planification du projet), **statut**, **étiquette**, **tags** et **propriétés personnalisées**. Les modifications sont synchronisées avec **Cartes**, et une note de dossier absente n’est créée que lorsque vous renseignez explicitement une valeur.
+
 ## Brouillons rapides
 
 **Nouveau brouillon rapide** ouvre immédiatement un fichier Markdown éditable sous `_Feuillets/Drafts` (ou `_Feuillets/Brouillons` selon la structure du projet). La première ligne non vide du corps fournit automatiquement son nom de fichier. Le brouillon reste hors de la compilation du projet tant qu’il n’a pas été intégré au manuscrit ; il peut néanmoins être prévisualisé ou exporté seul.

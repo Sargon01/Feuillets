@@ -2,6 +2,20 @@
 
 Toutes les évolutions notables du plugin sont consignées ici.
 
+## 4.6.1
+
+### Français
+
+- **Nombre de mots cumulé des dossiers dans le Plan**. La colonne **Mots** affiche désormais pour chaque dossier le total récursif des feuillets descendants (dossiers imbriqués, vides ou repliés, filtres actifs compris), en excluant les notes de dossier et sans lecture supplémentaire des fichiers Markdown.
+- **Métadonnées des dossiers dans le Plan**. Les lignes de dossiers affichent et permettent d’éditer directement le **synopsis** ou le **résumé** (selon le champ de planification du projet), ainsi que le **statut**, l’**étiquette**, les **tags** et les **propriétés personnalisées**, en réutilisant les éditeurs existants et les écritures YAML coordonnées.
+- **Synchronisation avec Cartes et création à la demande**. Les modifications des métadonnées de dossier sont immédiatement visibles dans **Cartes**. Aucune note de dossier n’est créée lors du rendu ou de l’affichage des colonnes : une note absente n’est créée que lors d’un renseignement explicite.
+
+### English
+
+- **Cumulative folder word counts in Outline**. The **Words** column now shows the recursive total of descendant sheets for each folder (including nested, empty, or collapsed folders and active filters), excluding folder notes and without extra Markdown reads.
+- **Folder metadata in Outline**. Folder rows display and edit **synopsis** or **summary** (following the project planning field), as well as **status**, **label**, **tags**, and **custom properties**, reusing the existing editors and coordinated YAML writes.
+- **Sync with Board and on-demand note creation**. Folder metadata edits are immediately reflected in **Board**. Rendering or toggling columns never creates folder notes: a missing folder note is created only when you explicitly enter a value.
+
 ## 4.6.0
 
 ### Français

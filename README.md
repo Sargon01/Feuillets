@@ -8,7 +8,7 @@ Feuillets brings writing, structure, research, revision, and editorial productio
 
 Go to [installation](#installation), [try Candide](docs/DISCOVER.md#discover-feuillets-in-five-minutes-with-candide), or browse the [guides](docs/README.md).
 
-**Feuillets 4.6.0** adds editable custom YAML columns to **Outline**, a dedicated Outline button in the **Binder**, and better coordination with Obsidian when saving properties in open notes. [Release notes](CHANGELOG.md#460) · [Binder and Outline](docs/BINDER-AND-NAVIGATION.md#binder-outline-and-continuous) · [Compatibility and limits](docs/COMPATIBILITY-AND-LIMITS.md)
+**Feuillets 4.6.1** shows cumulative word counts for folders and subfolders in **Outline** and lets you edit folder metadata directly (synopsis or summary according to the project planning field, status, label, tags, and custom properties), synced with **Board** and creating a missing folder note only on explicit input. [Release notes](CHANGELOG.md#461) · [Binder and Outline](docs/BINDER-AND-NAVIGATION.md#binder-outline-and-continuous) · [Compatibility and limits](docs/COMPATIBILITY-AND-LIMITS.md)
 
 ## Choose a workflow
 
@@ -64,7 +64,7 @@ See [installation and integrations](docs/COMPANIONS-AND-INTEGRATIONS.md). You ca
 
 ## Installation
 
-Feuillets 4.6.0 requires **Obsidian 1.13.0 or later**.
+Feuillets 4.6.1 requires **Obsidian 1.13.0 or later**.
 
 ### Community plugins
 
@@ -72,7 +72,7 @@ Open **Settings → Community plugins → Browse**, search for **Feuillets**, th
 
 ### Manual installation
 
-Download `main.js`, `manifest.json`, and `styles.css` from the [4.6.0 release](https://github.com/Sargon01/Feuillets/releases/tag/4.6.0). Place the three files in `.obsidian/plugins/feuillets/` in your vault, reload Obsidian, and enable Feuillets under Community plugins.
+Download `main.js`, `manifest.json`, and `styles.css` from the [4.6.1 release](https://github.com/Sargon01/Feuillets/releases/tag/4.6.1). Place the three files in `.obsidian/plugins/feuillets/` in your vault, reload Obsidian, and enable Feuillets under Community plugins.
 
 ## Documentation
 

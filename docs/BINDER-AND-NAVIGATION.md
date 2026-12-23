@@ -107,6 +107,8 @@ The Binder remains the real structure. Outline and Continuous are other ways of 
 
 Open **Outline** with its button in the Binder. Use **View options → Custom properties** to show an existing YAML key, or choose **New property…** to name a column and pick its type. Editing a cell saves its value in the sheet. You can adjust column visibility, order, and width for the project or the active workspace.
 
+Folder rows display the recursive word total of their descendant sheets in the **Words** column (including when folders are collapsed or filters are active, excluding folder notes) and expose their folder-note metadata: **synopsis** or **summary** (following the project planning field), **status**, **label**, **tags**, and **custom properties**. Edits stay in sync with **Board**, and a missing folder note is created only when you explicitly enter a value.
+
 ## Quick drafts
 
 **New quick draft** opens an immediately editable Markdown file under `_Feuillets/Drafts` (or `_Feuillets/Brouillons` depending on project structure). The first non-empty body line supplies its automatic filename. Drafts stay outside whole-project compilation until they are promoted into the manuscript, while a draft can still be previewed or exported on its own.
