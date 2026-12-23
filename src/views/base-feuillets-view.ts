@@ -987,13 +987,32 @@ export abstract class BaseFeuilletsView extends ItemView {
     });
   }
 
+  /** Read-only resolution of the frontmatter carrier for a sheet or folder.
+   * Never creates a missing folder note. */
+  protected metadataFileFor(target: TFile | TFolder): TFile | null {
+    if (target instanceof TFile) return target;
+    return typeof this.plugin.folderNoteFor === "function" ? this.plugin.folderNoteFor(target) : null;
+  }
+
+  /** Resolves the frontmatter file for an explicit write. For a folder without
+   * a folder note yet, creates one only when `createIfMissing` is true. */
+  protected async resolveMetadataTargetForWrite(target: TFile | TFolder, createIfMissing: boolean): Promise<TFile | null> {
+    if (target instanceof TFile) return target;
+    const existing = this.metadataFileFor(target);
+    if (existing) return existing;
+    if (!createIfMissing || typeof this.plugin.getOrCreateFolderNote !== "function") return null;
+    return await this.plugin.getOrCreateFolderNote(target);
+  }
+
   /** A built-in label's `<option>` VALUE (what is stored/compared) is
    * always its stable id (labelStoredValue) — never its display name; the
    * option TEXT is the translated name (labelDisplayLabel). A legacy/
    * custom entry stores and shows its own name, unchanged either way. */
-  makeLabelSelect(parent: HTMLElement, file: TFile): HTMLSelectElement {
-    const current = this.plugin.labelOf(file);
-    const entries = this.getProjectLabels(file.parent);
+  makeLabelSelect(parent: HTMLElement, target: TFile | TFolder): HTMLSelectElement {
+    const file = this.metadataFileFor(target);
+    const contextFolder = target instanceof TFolder ? target : target.parent;
+    const current = file ? this.plugin.labelOf(file) : "";
+    const entries = this.getProjectLabels(contextFolder);
     const options = labelFilterOptions(entries, [current]);
     const sel = parent.createEl("select", { cls: "feuillets-status" });
     const none = sel.createEl("option", { text: "—" });
@@ -1004,12 +1023,20 @@ export abstract class BaseFeuilletsView extends ItemView {
     }
     sel.value = current;
     sel.setAttr("title", options.get(current) ?? t("shared.label.none"));
-    const color = current ? this.plugin.labelColor(current, file.parent) : null;
+    const color = current && file
+      ? (file.parent ? this.plugin.labelColor(current, file.parent) : this.plugin.labelColor(current, contextFolder))
+      : null;
     if (color) sel.style.borderLeft = `4px solid ${color}`;
     sel.addEventListener("change", () => {
       void (async () => {
-        await this.setFm(file, "label", sel.value);
-        sel.setAttr("title", options.get(sel.value) ?? t("shared.label.none"));
+        const value = sel.value;
+        const targetFile = await this.resolveMetadataTargetForWrite(target, value !== "");
+        if (!targetFile) return;
+        await this.setFm(targetFile, "label", value);
+        sel.setAttr("title", options.get(value) ?? t("shared.label.none"));
+        const nextColor = value ? this.plugin.labelColor(value, contextFolder) : null;
+        if (nextColor) sel.style.borderLeft = `4px solid ${nextColor}`;
+        else if (typeof sel.style.removeProperty === "function") sel.style.removeProperty("border-left");
         sel.blur();
       })();
     });
@@ -1019,9 +1046,11 @@ export abstract class BaseFeuilletsView extends ItemView {
   /** Same contract as makeLabelSelect above: a built-in status's `<option>`
    * value is its stable id, its text the translated name; a legacy/custom
    * status keeps its own name for both. */
-  makeStatusSelect(parent: HTMLElement, file: TFile): HTMLSelectElement {
-    const fm = this.fm(file);
-    const entries = workspaceStatuses(this.app, this.plugin.settings, file.parent);
+  makeStatusSelect(parent: HTMLElement, target: TFile | TFolder): HTMLSelectElement {
+    const file = this.metadataFileFor(target);
+    const contextFolder = target instanceof TFolder ? target : target.parent;
+    const fm: SceneFrontmatter = file ? this.fm(file) : {};
+    const entries = workspaceStatuses(this.app, this.plugin.settings, contextFolder);
     const displayForValue = (value: string): string => {
       const entry = entries.find((status) => statusStoredValue(status) === value);
       return entry ? statusDisplayLabel(entry, getLocale()) : value;
@@ -1042,8 +1071,11 @@ export abstract class BaseFeuilletsView extends ItemView {
     sel.setAttr("title", sel.value ? displayForValue(sel.value) : t("shared.status.none"));
     sel.addEventListener("change", () => {
       void (async () => {
-        await this.setFm(file, "status", sel.value);
-        sel.setAttr("title", sel.value ? displayForValue(sel.value) : t("shared.status.none"));
+        const value = sel.value;
+        const targetFile = await this.resolveMetadataTargetForWrite(target, value !== "");
+        if (!targetFile) return;
+        await this.setFm(targetFile, "status", value);
+        sel.setAttr("title", value ? displayForValue(value) : t("shared.status.none"));
         sel.blur();
       })();
     });

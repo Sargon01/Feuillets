@@ -55,7 +55,7 @@ import { resolveWorkspaceResearchFolder } from "../services/workspace-research.j
 import { buildBoardTimelineOptionsMenu, renderBoardTimeline } from "./board-timeline.js";
 import { resolveBoardFolderScope } from "./board-scope.js";
 import { rawFrontmatterOf, reservedFrontmatterKeys, writePhysicalFrontmatterField } from "../services/frontmatter.js";
-import { inferPropertyType, renderPropertyValue } from "../ui/property-value-editor.js";
+import { inferPropertyType, renderPropertyValue, reportPropertyWrite } from "../ui/property-value-editor.js";
 import { NewOutlinePropertyModal } from "./board-outline-headers.js";
 import { renderBoardOutline, type OutlineRenderContext } from "./board-outline.js";
 import { OUTLINE_DEFAULT_WIDTH, OUTLINE_MIN_WIDTH, isPropertyColumn, normalizeOutlineSort, readOutlineProperties, resolveOutlineColumnOrder, type OutlineProperties, type OutlineSort, type PropertyColumnKey } from "../utils/outline-columns.js";
@@ -1285,10 +1285,11 @@ export class BoardView extends BaseFeuilletsView {
     return input;
   }
 
-  makeTagsEditor(parent: HTMLElement, file: TFile): void {
+  makeTagsEditor(parent: HTMLElement, target: TFile | TFolder): void {
     if (!this.plugin.settings.showTags) return;
+    const file = this.metadataFileFor(target);
     const wrap = parent.createDiv({ cls: "feuillets-tags" });
-    const tags = this.plugin.tagsOf(file);
+    const tags = file ? this.plugin.tagsOf(file) : [];
     for (const tag of tags) wrap.createSpan({ cls: "feuillets-tag-chip", text: `#${tag}` });
     const input = wrap.createEl("input", {
       cls: "feuillets-tags-input",
@@ -1299,19 +1300,35 @@ export class BoardView extends BaseFeuilletsView {
       if (e.key !== "Enter") return;
       const val = input.value.trim();
       if (!val) return;
-      const added = val.split(/[,\s]+/).map((s) => s.replace(/^#/, "").trim()).filter(Boolean);
-      const merged = [...new Set([...tags, ...added])];
+      const added = val.split(/[,\s]+/).map((s) => s.replace(/^#+/, "").trim()).filter(Boolean);
+      if (!added.length) return;
       void (async () => {
-        await this.setFm(file, "tags", merged);
-        input.value = "";
-        input.blur();
+        const targetFile = await this.resolveMetadataTargetForWrite(target, true);
+        if (!targetFile) return;
+        const merged = [...new Set([...this.plugin.tagsOf(targetFile), ...added])];
+        try {
+          await this.setFm(targetFile, "tags", merged);
+          input.value = "";
+          input.blur();
+        } catch (error: unknown) {
+          reportPropertyWrite(error, "tags", val);
+        }
       })();
     });
     wrap.querySelectorAll(".feuillets-tag-chip").forEach((chip, idx) => {
       chip.setAttr("title", t("shared.tags.removeTooltip"));
       chip.addEventListener("click", () => {
-        const next = tags.filter((_: string, i: number) => i !== idx);
-        void this.setFm(file, "tags", next);
+        const removed = tags[idx];
+        void (async () => {
+          const targetFile = await this.resolveMetadataTargetForWrite(target, false);
+          if (!targetFile) return;
+          const next = this.plugin.tagsOf(targetFile).filter((tag: string) => tag !== removed);
+          try {
+            await this.setFm(targetFile, "tags", next);
+          } catch (error: unknown) {
+            reportPropertyWrite(error, "tags");
+          }
+        })();
       });
     });
   }
@@ -1429,11 +1446,29 @@ export class BoardView extends BaseFeuilletsView {
     return Boolean(active.date);
   }
 
-  makeClickToEditFmArea(parent: HTMLElement, file: TFile, key: string, placeholder: string, maxLines = 6, afterSave?: () => void | Promise<void>): HTMLElement {
-    const fm = this.fm(file);
-    if (key === "date") {
+  makeClickToEditFmArea(
+    parent: HTMLElement,
+    target: TFile | TFolder,
+    key: string,
+    placeholder: string,
+    maxLines = 6,
+    afterSave?: () => void | Promise<void>,
+  ): HTMLElement {
+    const readFile = (): TFile | null => (
+      target instanceof TFile
+        ? target
+        : typeof this.plugin?.folderNoteFor === "function"
+          ? this.plugin.folderNoteFor(target)
+          : null
+    );
+    const readValue = (): string => {
+      const file = readFile();
+      return file ? toValue(this.fm(file)[key]) : "";
+    };
+    if (key === "date" && target instanceof TFile) {
+      const fm = this.fm(target);
       return createDocumentDateEditor(parent, fm.date, async (raw) => {
-        await this.setFm(file, "date", raw);
+        await this.setFm(target, "date", raw);
       }, {
         cls: "feuillets-flat-text-cell",
         placeholder,
@@ -1446,7 +1481,7 @@ export class BoardView extends BaseFeuilletsView {
         },
       });
     }
-    const val = toValue(fm[key]);
+    const val = readValue();
     /* Texte affiché par la cellule : valeur brute si non vide, sinon
        placeholder. Le textarea, lui, reçoit TOUJOURS la valeur brute
        (area.value). */
@@ -1459,22 +1494,33 @@ export class BoardView extends BaseFeuilletsView {
       e.stopPropagation();
       cell.hide();
       const area = parent.createEl("textarea", { cls: "feuillets-flat-textarea feuillets-autosize" });
-      area.value = toValue(fm[key]);
+      const initial = readValue();
+      area.value = initial;
       area.focus();
       area.style.removeProperty("height");
       area.style.height = `${area.scrollHeight}px`;
-      const save = async () => {
-        if (area.parentNode) {
-          const raw = area.value.trim();
-          if (raw !== toValue(fm[key])) {
-            await this.setFm(file, key, raw);
-            cell.setText(raw || placeholder);
-            if (raw) cell.removeClass("is-empty"); else cell.addClass("is-empty");
-            await afterSave?.();
+      let saving = false;
+      const save = async (): Promise<void> => {
+        if (saving || !area.parentNode) return;
+        saving = true;
+        const raw = area.value.trim();
+        if (raw !== initial) {
+          try {
+            const targetFile = target instanceof TFile
+              ? target
+              : await this.resolveMetadataTargetForWrite(target, raw !== "");
+            if (targetFile) {
+              await this.setFm(targetFile, key, raw);
+              cell.setText(raw || placeholder);
+              if (raw) cell.removeClass("is-empty"); else cell.addClass("is-empty");
+              await afterSave?.();
+            }
+          } catch (error: unknown) {
+            reportPropertyWrite(error, key, raw);
           }
-          area.remove();
-          cell.show();
         }
+        area.remove();
+        cell.show();
       };
       area.addEventListener("blur", () => { void save(); });
       area.addEventListener("keydown", (evt) => {
@@ -2723,12 +2769,29 @@ export class BoardView extends BaseFeuilletsView {
       addColumnOptions: preferences?.addColumnOptions,
       onFileRendered: preferences?.onFileRendered,
       rawFm: (file) => rawFrontmatterOf(this.app, file),
-      makePropertyEditor: (cell, file, id, key, value) => {
+      folderNoteFor: (folder) => (typeof this.plugin.folderNoteFor === "function" ? this.plugin.folderNoteFor(folder) : null),
+      makePropertyEditor: (cell, target, id, key, value) => {
         const fallback = customProperties[id]?.type ?? "text";
         const type = value == null || value === "" || (fallback === "text" && typeof value === "string")
           ? fallback : inferPropertyType(value);
         renderPropertyValue(cell, key, value, type, async (edit) => {
           if (reservedFrontmatterKeys(meta?.propertyMap).has(key.toLowerCase())) throw new Error("Reserved property");
+          let file: TFile | null;
+          if (target instanceof TFile) {
+            file = target;
+          } else {
+            const existing = this.metadataFileFor(target);
+            if (existing) {
+              file = existing;
+            } else {
+              const next = edit(undefined);
+              if (next === undefined || next === null || next === "" || (Array.isArray(next) && next.length === 0)) {
+                return next;
+              }
+              file = await this.resolveMetadataTargetForWrite(target, true);
+              if (!file) throw new Error("Folder note unavailable");
+            }
+          }
           const saved = await writePhysicalFrontmatterField(this.app, file, key, edit);
           if (this._renderGen === gen && this.outlineSortColumn === id) {
             const active = cell.ownerDocument.activeElement;
@@ -2815,11 +2878,11 @@ export class BoardView extends BaseFeuilletsView {
       handleMultiSelectClick: (event, file, parent, index, siblings, table) => this.handleMultiSelectClick(event, file, parent, index, siblings, table),
       beginInlineShortTitleEdit: (cell, title, file) => this.beginInlineShortTitleEdit(cell, title, file),
       openFile: (file) => { void openFileActivating(this.app, this.app.workspace.getLeaf(false), file); },
-      makeClickToEditFmArea: (parent, file, key, placeholder, maxLines) => this.makeClickToEditFmArea(parent, file, key, placeholder, maxLines),
+      makeClickToEditFmArea: (parent, target, key, placeholder, maxLines) => this.makeClickToEditFmArea(parent, target, key, placeholder, maxLines),
       makeClickToEditFmList: (parent, file, key, values, rerender) => this.makeClickToEditFmList(parent, file, key, values, rerender),
-      makeTagsEditor: (parent, file) => this.makeTagsEditor(parent, file),
-      makeLabelSelect: (parent, file) => this.makeLabelSelect(parent, file),
-      makeStatusSelect: (parent, file) => this.makeStatusSelect(parent, file),
+      makeTagsEditor: (parent, target) => this.makeTagsEditor(parent, target),
+      makeLabelSelect: (parent, target) => this.makeLabelSelect(parent, target),
+      makeStatusSelect: (parent, target) => this.makeStatusSelect(parent, target),
       makeGoalInput: (parent, file) => this.makeGoalInput(parent, file),
     };
     return renderBoardOutline(container, root, ctx, bumpTotal);

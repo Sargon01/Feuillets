@@ -1,5 +1,6 @@
 import { TFile, normalizePath } from "obsidian";
 import type { App, TFolder } from "obsidian";
+import { rememberWrittenFrontmatter } from "./frontmatter.js";
 
 /** Note de dossier (Partie ou Chapitre) : convention « même nom que le
  * dossier, à l'intérieur » (ex. « Partie I/Partie I.md »), reconnaissable
@@ -24,5 +25,7 @@ export async function getOrCreateFolderNote(app: App, folder: TFolder): Promise<
     "",
     "",
   ];
-  return await app.vault.create(path, lines.join("\n"));
+  const file = await app.vault.create(path, lines.join("\n"));
+  rememberWrittenFrontmatter(app, file, { title: folder.name, synopsis: null, notes: null });
+  return file;
 }

@@ -36,8 +36,9 @@ export type OutlineRenderContext = {
   passesFilter: (file: TFile) => boolean;
   fm: (file: TFile) => SceneFrontmatter;
   rawFm: (file: TFile) => Record<string, unknown>;
+  folderNoteFor?: (folder: TFolder) => TFile | null;
   onFileRendered?: (file: TFile) => void;
-  makePropertyEditor: (cell: HTMLElement, file: TFile, id: PropertyColumnKey, key: string, value: unknown) => void;
+  makePropertyEditor: (cell: HTMLElement, target: OutlineNode, id: PropertyColumnKey, key: string, value: unknown) => void;
   shortTitleFor: (file: TFile) => string;
   labelOf: (file: TFile) => string;
   tagsOf: (file: TFile) => string[];
@@ -54,11 +55,11 @@ export type OutlineRenderContext = {
   handleMultiSelectClick: (event: MouseEvent, file: TFile, parent: TFolder, index: number, siblings: OutlineNode[], table: HTMLElement) => boolean;
   beginInlineShortTitleEdit: (cell: HTMLElement, title: HTMLElement, file: TFile) => void;
   openFile: (file: TFile) => void;
-  makeClickToEditFmArea: (parent: HTMLElement, file: TFile, key: string, placeholder: string, maxLines?: number) => HTMLElement;
+  makeClickToEditFmArea: (parent: HTMLElement, target: OutlineNode, key: string, placeholder: string, maxLines?: number) => HTMLElement;
   makeClickToEditFmList: (parent: HTMLElement, file: TFile, key: string, values: string[], rerender: () => void) => HTMLElement;
-  makeTagsEditor: (parent: HTMLElement, file: TFile) => void;
-  makeLabelSelect: (parent: HTMLElement, file: TFile) => void;
-  makeStatusSelect: (parent: HTMLElement, file: TFile) => void;
+  makeTagsEditor: (parent: HTMLElement, target: OutlineNode) => void;
+  makeLabelSelect: (parent: HTMLElement, target: OutlineNode) => void;
+  makeStatusSelect: (parent: HTMLElement, target: OutlineNode) => void;
   makeGoalInput: (parent: HTMLElement, file: TFile) => HTMLInputElement;
 };
 
@@ -134,6 +135,60 @@ function collectFiles(ctx: OutlineRenderContext, root: TFolder): OutlineFileEntr
   return result;
 }
 
+function folderNoteExpectedPath(folder: TFolder): string {
+  return folder.path ? `${folder.path}/${folder.name}.md` : `${folder.name}.md`;
+}
+
+function computeFolderWordTotals(ctx: OutlineRenderContext, root: TFolder): Map<string, number> {
+  const totals = new Map<string, number>();
+  const seenFiles = new Set<string>();
+  const walk = (folder: TFolder): number => {
+    let total = 0;
+    const folderNotePath = ctx.folderNoteFor?.(folder)?.path;
+    const expectedNotePath = folderNoteExpectedPath(folder);
+    const children = ctx.getOrderedChildren(folder).filter((child) => !ctx.isFrontMatter(child));
+    for (const child of children) {
+      if (child instanceof TFolder) {
+        total += walk(child);
+      } else if (child instanceof TFile) {
+        if ((folderNotePath && child.path === folderNotePath) || child.path === expectedNotePath) continue;
+        if (seenFiles.has(child.path)) continue;
+        seenFiles.add(child.path);
+        total += ctx.wcMap.get(child.path) || 0;
+      }
+    }
+    totals.set(folder.path, total);
+    return total;
+  };
+  walk(root);
+  return totals;
+}
+
+function sharedMetadataCellHandlers(
+  ctx: OutlineRenderContext,
+  target: OutlineNode,
+): Partial<Record<OutlineColumnKey, (cell: HTMLElement) => void>> {
+  return {
+    synopsis: (cell) => ctx.makeClickToEditFmArea(cell, target, "synopsis", "—", 1),
+    summary: (cell) => ctx.makeClickToEditFmArea(cell, target, "summary", t("board.card.summaryPlaceholder"), 1),
+    tags: (cell) => ctx.makeTagsEditor(cell, target),
+    label: (cell) => ctx.makeLabelSelect(cell, target),
+    status: (cell) => ctx.makeStatusSelect(cell, target),
+  };
+}
+
+function makeCustomPropertyRenderer(
+  ctx: OutlineRenderContext,
+  target: OutlineNode,
+  sourceFile: TFile | null,
+): (cell: HTMLElement, id: PropertyColumnKey, key: string) => void {
+  let properties: Record<string, unknown> | undefined;
+  return (cell, id, key) => {
+    properties ??= sourceFile ? ctx.rawFm(sourceFile) : {};
+    ctx.makePropertyEditor(cell, target, id, key, properties[key]);
+  };
+}
+
 function renderCells(
   row: HTMLElement,
   columns: OutlineColumn[],
@@ -154,7 +209,6 @@ function renderCells(
 function renderFileRow(ctx: OutlineRenderContext, table: HTMLElement, entry: OutlineFileEntry, depth: number, columns: OutlineColumn[], bumpTotal: (value?: number) => void): void {
   const { file, parentFolder, binderIndex, siblings } = entry;
   ctx.onFileRendered?.(file);
-  let properties: Record<string, unknown> | undefined;
   const row = table.createDiv({ cls: "feuillets-row feuillets-row-scene" });
   row.setAttr("data-path", file.path);
   if (ctx.isMultiSelected(file)) row.addClass("feuillets-multiselected");
@@ -168,6 +222,7 @@ function renderFileRow(ctx: OutlineRenderContext, table: HTMLElement, entry: Out
   const words = ctx.wcMap.get(file.path) || 0;
   bumpTotal(words);
   renderCells(row, columns, {
+    ...sharedMetadataCellHandlers(ctx, file),
     title: (cell) => {
       cell.style.paddingLeft = `${depth * 16}px`;
       const title = cell.createSpan({ cls: "feuillets-title-text", text: ctx.shortTitleFor(file) });
@@ -184,33 +239,36 @@ function renderFileRow(ctx: OutlineRenderContext, table: HTMLElement, entry: Out
         ctx.beginInlineShortTitleEdit(cell, title, file);
       });
     },
-    synopsis: (cell) => ctx.makeClickToEditFmArea(cell, file, "synopsis", "—", 1),
     pov: (cell) => ctx.makeClickToEditFmArea(cell, file, "pov", "—", 1),
     characters: (cell) => ctx.makeClickToEditFmList(cell, file, "characters", charactersOf(ctx.fm(file)), ctx.rerender),
     thread: (cell) => ctx.makeClickToEditFmList(cell, file, "thread", filsOf(ctx.fm(file)), ctx.rerender),
-    summary: (cell) => ctx.makeClickToEditFmArea(cell, file, "summary", t("board.card.summaryPlaceholder"), 1),
-    tags: (cell) => ctx.makeTagsEditor(cell, file),
-    label: (cell) => ctx.makeLabelSelect(cell, file),
-    status: (cell) => ctx.makeStatusSelect(cell, file),
     date: (cell) => ctx.makeClickToEditFmArea(cell, file, "date", "—", 1),
     words: (cell) => cell.setText(String(words)),
     goal: (cell) => ctx.makeGoalInput(cell, file),
-  }, (cell, id, key) => {
-    properties ??= ctx.rawFm(file);
-    ctx.makePropertyEditor(cell, file, id, key, properties[key]);
-  });
+  }, makeCustomPropertyRenderer(ctx, file, file));
 }
 
-async function renderLevel(ctx: OutlineRenderContext, table: HTMLElement, folder: TFolder, depth: number, columns: OutlineColumn[], bumpTotal: (value?: number) => void): Promise<void> {
+async function renderLevel(
+  ctx: OutlineRenderContext,
+  table: HTMLElement,
+  folder: TFolder,
+  depth: number,
+  columns: OutlineColumn[],
+  bumpTotal: (value?: number) => void,
+  folderWordTotals: ReadonlyMap<string, number> | null,
+): Promise<void> {
   const children = ctx.getOrderedChildren(folder).filter((child) => !ctx.isFrontMatter(child));
   for (let index = 0; index < children.length; index += 1) {
     if (!ctx.isCurrentGeneration(ctx.generation)) return;
     const child = children[index];
     if (child instanceof TFolder) {
       const collapsed = !!ctx.settings.collapsed[child.path];
+      const folderNote = ctx.folderNoteFor?.(child) ?? null;
+      if (folderNote) ctx.onFileRendered?.(folderNote);
       const row = table.createDiv({ cls: "feuillets-row feuillets-row-folder" });
       const handle = row.createDiv({ cls: "feuillets-col-handle", text: "⋮⋮" });
       renderCells(row, columns, {
+        ...sharedMetadataCellHandlers(ctx, child),
         title: (titleCell) => {
           titleCell.style.paddingLeft = `${depth * 16}px`;
           titleCell.addClass("feuillets-clickable");
@@ -244,14 +302,15 @@ async function renderLevel(ctx: OutlineRenderContext, table: HTMLElement, folder
             toggleFolder();
           });
         },
-      });
+        words: (cell) => cell.setText(String(folderWordTotals?.get(child.path) ?? 0)),
+      }, makeCustomPropertyRenderer(ctx, child, folderNote));
       row.addEventListener("contextmenu", (event) => {
         if (ctx.isEditableContextTarget(event)) return;
         event.preventDefault();
         ctx.showFolderContextMenu(event, child, folder, index, children);
       });
       ctx.attachDragHandlers(handle, row, folder, index, children, table);
-      if (!collapsed) await renderLevel(ctx, table, child, depth + 1, columns, bumpTotal);
+      if (!collapsed) await renderLevel(ctx, table, child, depth + 1, columns, bumpTotal, folderWordTotals);
     } else if (ctx.passesFilter(child)) {
       renderFileRow(ctx, table, { file: child, parentFolder: folder, binderIndex: index, siblings: children, binderFlatIndex: 0 }, depth, columns, bumpTotal);
     }
@@ -297,7 +356,10 @@ export async function renderBoardOutline(container: HTMLElement, scopeFolder: TF
       renderFileRow(ctx, outline, entry, 0, columns, bumpTotal);
     }
   } else {
-    await renderLevel(ctx, outline, scopeFolder, 0, columns, bumpTotal);
+    const folderWordTotals = columns.some((column) => column.id === "words")
+      ? computeFolderWordTotals(ctx, scopeFolder)
+      : null;
+    await renderLevel(ctx, outline, scopeFolder, 0, columns, bumpTotal, folderWordTotals);
   }
   return outline;
 }

@@ -1552,6 +1552,10 @@
   font-weight: var(--font-semibold, 600);
 }
 
+.feuillets-row-folder .feuillets-cell:not(.feuillets-cell-title):not(.feuillets-cell-words) {
+  font-weight: var(--font-normal, 400);
+}
+
 .feuillets-row-part .feuillets-cell-icon,
 .feuillets-row-part .feuillets-folder-name,
 .feuillets-row-folder .feuillets-cell-icon,
@@ -1634,7 +1638,8 @@
    ni la Chronologie, ni aucune autre vue. Seules les colonnes de texte
    long (Synopsis, Résumé) sont concernées — les colonnes courtes (statut,
    POV, label, date, mots, objectif…) gardent leur rendu habituel. */
-.feuillets-outline-wrap .feuillets-row-scene {
+.feuillets-outline-wrap .feuillets-row-scene,
+.feuillets-outline-wrap .feuillets-row-folder {
   align-items: flex-start;
   padding-top: 4px;
   padding-bottom: 4px;

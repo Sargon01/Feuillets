@@ -335,3 +335,105 @@ test("L’appui long tactile donne accès au menu et ne déclenche pas le tri", 
     assert.deepEqual(sorted, []);
   } finally { window.setTimeout = previous; }
 });
+
+test("Board outline — colonne Mots des dossiers : récursif, vides, repliés, filtres et exclusion des notes de dossier", async () => {
+  const s1 = file("Projet/Partie A/Chapitre 1/S1.md");
+  const s2 = file("Projet/Partie A/Chapitre 1/S2.md");
+  s2.filtered = true;
+  const chap1 = folder("Projet/Partie A/Chapitre 1", [s1, s2]);
+  const emptyChap = folder("Projet/Partie A/Chapitre vide", []);
+  const intro = file("Projet/Partie A/Intro.md");
+  const folderNote = file("Projet/Partie A/Partie A.md");
+  const partA = folder("Projet/Partie A", [folderNote, intro, chap1, emptyChap]);
+  const frontFile = file("Projet/Front/Dedication.md");
+  const front = folder("Projet/Front", [frontFile]);
+  const root = folder("Projet", [front, partA]);
+
+  const ctx = makeContext(root, { collapsed: { [chap1.path]: true } });
+  ctx.outlineColumns = { title: true, words: true };
+  ctx.getOrderedChildren = (f) => f.children.filter((c) => !(c instanceof TFile && c.basename === f.name));
+  ctx.isFrontMatter = (node) => node === front || node.path.startsWith("Projet/Front/");
+  ctx.folderNoteFor = (f) => (f === partA ? folderNote : null);
+  ctx.wcMap = new Map([
+    [s1.path, 120],
+    [s2.path, 80],
+    [intro.path, 50],
+    [folderNote.path, 999],
+    [frontFile.path, 500],
+  ]);
+
+  let bumpedTotal = 0;
+  const container = new FakeElement();
+  await renderBoardOutline(container, root, ctx, (value = 0) => { bumpedTotal += value; });
+
+  const folderRows = all(container, (el) => el.classes.has("feuillets-row-folder"));
+  const folderWordByName = new Map(folderRows.map((row) => [
+    all(row, (el) => el.classes.has("feuillets-folder-name"))[0].text,
+    all(row, (el) => el.classes.has("feuillets-cell-words"))[0].text,
+  ]));
+
+  assert.equal(folderWordByName.get("Partie A"), "250");
+  assert.equal(folderWordByName.get("Chapitre 1"), "200");
+  assert.equal(folderWordByName.get("Chapitre vide"), "0");
+  // Seul Intro.md est rendu (Chapitre 1 est replié) : aucun double comptage par les dossiers.
+  assert.equal(bumpedTotal, 50);
+
+  // Même quand Partie A est replié et qu'un filtre est actif, son total reste 250.
+  ctx.settings.collapsed[partA.path] = true;
+  const collapsedContainer = new FakeElement();
+  await renderBoardOutline(collapsedContainer, root, ctx, () => {});
+  const collapsedFolderRow = all(collapsedContainer, (el) => el.classes.has("feuillets-row-folder"))[0];
+  assert.equal(all(collapsedFolderRow, (el) => el.classes.has("feuillets-cell-words"))[0].text, "250");
+});
+
+test("Board outline — mutualise les cellules de métadonnées compatibles sur les lignes de dossier", async () => {
+  const existingNote = file("Projet/AvecNote/AvecNote.md");
+  const withNote = folder("Projet/AvecNote", []);
+  const withoutNote = folder("Projet/SansNote", []);
+  const root = folder("Projet", [withNote, withoutNote]);
+
+  const ctx = makeContext(root);
+  ctx.outlineColumns = {
+    title: true,
+    synopsis: true,
+    summary: true,
+    label: true,
+    status: true,
+    tags: true,
+    "property:Priorité": true,
+  };
+  ctx.folderNoteFor = (f) => (f === withNote ? existingNote : null);
+  const rawReads = [];
+  ctx.rawFm = (f) => {
+    rawReads.push(f.path);
+    return { Priorité: 3 };
+  };
+  const renderedFiles = [];
+  ctx.onFileRendered = (f) => renderedFiles.push(f.path);
+  const calls = [];
+  ctx.makeClickToEditFmArea = (parent, target, key, placeholder) => {
+    calls.push(["area", target.name, key, placeholder]);
+    return parent.createDiv({ text: placeholder });
+  };
+  ctx.makeLabelSelect = (_parent, target) => calls.push(["label", target.name]);
+  ctx.makeStatusSelect = (_parent, target) => calls.push(["status", target.name]);
+  ctx.makeTagsEditor = (_parent, target) => calls.push(["tags", target.name]);
+  ctx.makePropertyEditor = (_cell, target, id, key, value) => calls.push(["prop", target.name, id, key, value]);
+
+  await renderBoardOutline(new FakeElement(), root, ctx, () => {});
+
+  assert.deepEqual(renderedFiles, [existingNote.path]);
+  assert.deepEqual(rawReads, [existingNote.path]);
+  assert.ok(calls.some((c) => c[0] === "area" && c[1] === "AvecNote" && c[2] === "synopsis"));
+  assert.ok(calls.some((c) => c[0] === "area" && c[1] === "SansNote" && c[2] === "summary"));
+  assert.ok(calls.some((c) => c[0] === "label" && c[1] === "AvecNote"));
+  assert.ok(calls.some((c) => c[0] === "status" && c[1] === "SansNote"));
+  assert.ok(calls.some((c) => c[0] === "tags" && c[1] === "SansNote"));
+  assert.deepEqual(
+    calls.filter((c) => c[0] === "prop"),
+    [
+      ["prop", "AvecNote", "property:Priorité", "Priorité", 3],
+      ["prop", "SansNote", "property:Priorité", "Priorité", undefined],
+    ],
+  );
+});
