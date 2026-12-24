@@ -79,6 +79,7 @@ type FeuilletsSettingTabPlugin = Omit<Plugin, "settings"> & {
   getVaultConfig(key: string): unknown;
   setVaultConfig(key: string, value: unknown): void;
   backupProjectNow(): Promise<void>;
+  chooseBackupToRestore(): void;
   hidePanel(key: string): Promise<void>;
 
 };
@@ -490,6 +491,10 @@ export class FeuilletsSettingTab extends PluginSettingTab {
       }));
     new Setting(container).setName(t("settings.backupNow.name")).addButton((button) =>
       button.setButtonText(t("settings.backupNow.btn")).onClick(() => this.plugin.backupProjectNow()));
+    new Setting(container)
+      .setName(t("restore.command"))
+      .setDesc(t("restore.desc"))
+      .addButton((button) => button.setButtonText(t("restore.btn")).onClick(() => this.plugin.chooseBackupToRestore()));
   }
   private renderInterfaceCategory(container: HTMLElement): void {
     const S = this.plugin.settings;

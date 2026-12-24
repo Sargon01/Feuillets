@@ -20,6 +20,8 @@ Les sauvegardes ZIP protègent les fichiers du projet. Un dossier utilisé tel q
 
 Les sauvegardes ZIP récentes emportent aussi les critères actifs et les filtres enregistrés, y compris les critères temporels relatifs. Après avoir récupéré les fichiers du projet, ouvrez ce projet, rendez le ZIP accessible dans le coffre et lancez **Restaurer les filtres du projet depuis une sauvegarde ZIP**. Choisissez l’archive puis confirmez le remplacement. Les ZIP créés avant cette fonction restent utilisables pour récupérer les fichiers.
 
+**Restaurer une sauvegarde dans un nouveau dossier** (palette de commandes ou Réglages) recrée tout le projet à côté de l’original, sans rien modifier d’existant, avec l’ordre du Classeur et les réglages du projet. Les archives antérieures à cette fonction restituent les fichiers mais pas l’ordre manuel des dossiers. Les lots de soumission ne sont pas recopiés.
+
 Les sauvegardes ZIP incluent aussi l’ordre des colonnes et le tri du Plan pour le projet et ses espaces de travail. Pour le récupérer, ouvrez le projet et lancez **Restaurer l’ordre des colonnes et le tri depuis une sauvegarde ZIP**. Choisissez un ZIP dans le coffre, puis confirmez.
 
 Pour récupérer les Carnets de feuillet, décompressez les fichiers du projet et ouvrez le manuscrit restauré. Placez le ZIP dans le coffre et choisissez **Restaurer les associations des Carnets de feuillet** dans son menu contextuel. Si le ZIP est masqué, activez l’affichage de tous les types de fichiers dans Obsidian. La restauration relie les Canvas présents aux feuillets dont le contenu correspond à l’archive et préserve les associations existantes. [Carnet de feuillet](HOW-TO-CARNET.md#carnet-dun-feuillet)

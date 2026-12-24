@@ -35,7 +35,7 @@ test("project backup : un projet classique sauvegarde son parent et applique la 
   assert.ok(path.startsWith("Projet/_Backups/Projet "));
   assert.ok(vault.getAbstractFileByPath(path));
   assert.equal(vault.getAbstractFileByPath(oldBackup.path), null);
-  assert.deepEqual(await archiveEntries(vault, path), ["Projet/", "Projet/Manuscrit/", "Projet/Manuscrit/Scène.md"]);
+  assert.deepEqual(await archiveEntries(vault, path), ["Projet/", "Projet/Manuscrit/", "Projet/Manuscrit/Scène.md", "feuillets-backup.json"]);
 });
 
 test("project backup : un dossier imbriqué utilisé tel quel ne sauvegarde pas son parent", async () => {
@@ -97,7 +97,7 @@ test("project backup : un dossier de premier niveau utilisé tel quel ne sauvega
 
   assert.equal(getBackupsRoot(app, article)?.path, "Article/_Feuillets/Backups");
   assert.ok(path.startsWith("Article/_Feuillets/Backups/Article "));
-  assert.deepEqual(await archiveEntries(vault, path), ["Article/", "Article/Texte.md"]);
+  assert.deepEqual(await archiveEntries(vault, path), ["Article/", "Article/Texte.md", "feuillets-backup.json"]);
   const bytes = await vault.readBinary(vault.getAbstractFileByPath(path));
   assert.equal(await readBackupSheetFilters(bytes), null);
   assert.equal(await readBackupOutlineColumnOrder(bytes), null);

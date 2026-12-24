@@ -213,6 +213,7 @@ import {
   readBackupFilterPreferences,
 } from "./services/project-backup.js";
 import { BackupFilterModal } from "./ui/backup-filter-modal.js";
+import { restoreProjectBackup } from "./services/project-restore.js";
 import { exportBuiltInTemplates } from "./services/export-templates-custom.js";
 import { activePresetConfig, getOutputFolder, compile, projectMetaFor, listCompiledFilePaths } from "./services/compile-export.js";
 import { ensureDayEntry, compileJournal } from "./services/journal.js";
@@ -1571,6 +1572,11 @@ class FeuilletsPlugin extends Plugin {
       id: "backup-project-now",
       name: t("main.cmd.backupProjectNow"),
       callback: () => this.backupProjectNow(),
+    });
+    this.addCommand({
+      id: "restore-project-from-backup",
+      name: t("restore.command"),
+      callback: () => this.chooseBackupToRestore(),
     });
     this.addCommand({
       id: "restore-sheet-filters-from-backup",
@@ -7660,6 +7666,27 @@ class FeuilletsPlugin extends Plugin {
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       new Notice(t("main.notice.backupFailed", { error: message.slice(0, 200) }));
+    }
+  }
+
+  chooseBackupToRestore(): void {
+    new BackupFilterModal(this.app, (file) => this.restoreProjectFromBackup(file)).open();
+  }
+
+  async restoreProjectFromBackup(file: TFile): Promise<void> {
+    new Notice(t("restore.inProgress"));
+    try {
+      const d = new Date();
+      const p = (n: number) => String(n).padStart(2, "0");
+      const label = t("restore.folderLabel", { date: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}h${p(d.getMinutes())}` });
+      const result = await restoreProjectBackup(this.app, this.settings, await this.app.vault.readBinary(file), file.name, label);
+      await this.saveSettings();
+      this.renderAllViews(true);
+      new Notice(t(result.orderRestored ? "restore.done" : "restore.doneWithoutOrder", { path: result.path, count: String(result.files) }), 10000);
+      if (result.skipped) new Notice(t("restore.skipped", { count: String(result.skipped) }), 10000);
+    } catch (e) {
+      console.error("Feuillets : restauration", file.path, e);
+      new Notice(t("restore.failed", { error: (e instanceof Error ? e.message : String(e)).slice(0, 200) }), 10000);
     }
   }
 

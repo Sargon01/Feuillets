@@ -20,6 +20,8 @@ ZIP backups protect project files. An as-is folder is backed up within its own s
 
 New ZIP backups also include active criteria and saved filters, including relative date criteria. After recovering the project files, open that project, make the ZIP available in the vault and run **Restore project filters from a ZIP backup**. Choose the archive and confirm replacement. Older ZIPs can still be used to recover files.
 
+**Restore a backup into a new folder** (command palette or settings) recreates the whole project next to the original, without changing anything existing, with the Binder order and project settings. Older archives give back the files but not the manual folder order. Submission packets are not copied.
+
 ZIP backups also include the Outline column order and sort for the project and its workspaces. To recover it, open the project and run **Restore column order and sorting from a ZIP backup**. Select a ZIP in the vault, then confirm.
 
 To recover sheet Notebooks, extract the project files and open the restored manuscript. Put the ZIP in the vault and choose **Restore sheet notebook associations** from its context menu. If the ZIP is hidden, enable **Show all file types** in Obsidian. Restoration links the available Canvases to sheets whose contents match the archive and preserves existing associations. [Sheet Notebooks](HOW-TO-NOTEBOOK.md#a-sheets-notebook)

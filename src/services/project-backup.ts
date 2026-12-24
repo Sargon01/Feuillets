@@ -14,10 +14,56 @@ import { relativeScopeToFolderPath } from "../carnet/core/folder-carnets.js";
 /** Dossier des sauvegardes .zip automatiques d'un projet — même convention
  * que _Recherche/_Versions/_Snapshots (voisin du dossier manuscrit s'il y
  * en a un, sinon enfant du dossier projet). */
-type BackupSettings = { backupKeepCount?: number; backupKeepHistory?: boolean; projectMeta?: Record<string, ProjectMeta> };
+type BackupSettings = {
+  backupKeepCount?: number;
+  backupKeepHistory?: boolean;
+  projectMeta?: Record<string, ProjectMeta>;
+  orders?: Record<string, string[]>;
+  folderPositions?: Record<string, number>;
+  folderGoals?: Record<string, number>;
+};
 const FILTERS_ENTRY = "feuillets-project-filters.json";
 const OUTLINE_ENTRY = "feuillets-outline-columns.json";
 const SHEET_CARNETS_ENTRY = "feuillets-sheet-carnets.json";
+export const BACKUP_MANIFEST_ENTRY = "feuillets-backup.json";
+export const BACKUP_METADATA_ENTRIES = [FILTERS_ENTRY, OUTLINE_ENTRY, SHEET_CARNETS_ENTRY, BACKUP_MANIFEST_ENTRY];
+
+/** Ce que les fichiers ne disent pas : où était le projet et ses réglages
+ * (ordre manuel compris). Lu par la restauration dans un dossier neuf. */
+export type BackupManifest = {
+  version: 1;
+  basePath: string;
+  manuscriptPath: string;
+  settings: {
+    orders: Record<string, string[]>;
+    folderPositions: Record<string, number>;
+    folderGoals: Record<string, number>;
+    projectMeta: Record<string, ProjectMeta>;
+  };
+};
+
+/** Entrées du projet, en ordre stable pour que deux archives se comparent. */
+function entriesWithin<T>(record: Record<string, T> | undefined, base: string): Record<string, T> {
+  return Object.fromEntries(Object.entries(record ?? {})
+    .filter(([path]) => path === base || path.startsWith(`${base}/`))
+    .sort(([a], [b]) => a.localeCompare(b)));
+}
+
+function backupManifest(settings: BackupSettings, base: TFolder, root: TFolder): BackupManifest {
+  const meta = { ...settings.projectMeta?.[root.path] };
+  delete meta.sheetCarnets; // lié aux dates de création : voir SHEET_CARNETS_ENTRY
+  return {
+    version: 1,
+    basePath: base.path,
+    manuscriptPath: root.path,
+    settings: {
+      orders: entriesWithin(settings.orders, base.path),
+      folderPositions: entriesWithin(settings.folderPositions, base.path),
+      folderGoals: entriesWithin(settings.folderGoals, base.path),
+      projectMeta: { [root.path]: meta },
+    },
+  };
+}
 
 /** Restore associations after extraction. A replacement at the same path
  * only qualifies if its Markdown bytes match the backed-up owner. */
@@ -345,6 +391,7 @@ async function prepareProjectBackup(app: App, root: TFolder, settings: BackupSet
     };
     zip.file(OUTLINE_ENTRY, JSON.stringify({ version: 1, project, workspaces, sort, dateFormat, properties }));
   }
+  zip.file(BACKUP_MANIFEST_ENTRY, JSON.stringify(backupManifest(settings, base, root)));
   return { zip, baseName: base.name, backupsPath };
 }
 
