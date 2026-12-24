@@ -6121,6 +6121,9 @@ class FeuilletsPlugin extends Plugin {
     let changed = 0;
     const failed: string[] = [];
     const renames: ChapterFolderRename[] = [];
+    /* Seuls les éléments « préfixe N » (sous-titre compris) prennent un numéro :
+       Prologue, Interlude ou Épilogue n'en consomment pas. */
+    const numbered = new RegExp(`^${escapeRegExp(prefix)}\\s*\\d+(?![\\p{L}\\p{N}])`, "iu");
     const concernsFile = (f: TFile): boolean => {
       const fm = this.fmOf(f);
       const title = typeof fm.title === "string" ? fm.title.trim() : "";
@@ -6130,8 +6133,10 @@ class FeuilletsPlugin extends Plugin {
     const walk = async (f: TFolder): Promise<void> => {
       if (chapMode === "parPartie" && this.roleOfFolder(f) === "partie") n = 0;
       for (const child of this.getOrderedChildren(f)) {
+        if (this.isFrontMatter(child)) continue;
         if (child instanceof TFolder) {
           if (this.roleOfFolder(child) === "chapitre") {
+            if (!numbered.test(child.name)) continue;
             n++;
             const target = renumberedName(child.name, pattern, n);
             if (target !== null && target !== child.name) {
@@ -6141,7 +6146,8 @@ class FeuilletsPlugin extends Plugin {
             await walk(child);
           }
         } else if (this.roleOfFile(child) === "chapitre") {
-          n++;
+          const title = this.fmOf(child).title;
+          if (numbered.test(typeof title === "string" && title.trim() ? title.trim() : child.basename)) n++;
           if (concernsFile(child)) {
             const current = this.titleFor(child);
             const target = renumberedName(current, pattern, n)

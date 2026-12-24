@@ -114,3 +114,23 @@ test("un nom visé tenu par un élément immobile est laissé en place, sans éc
   await x.plugin.applySiblingOrder(x.root, [x.chapters[0]]);
   assert.equal(x.chapters[0].name, "Chapitre 2");
 });
+
+test("renumérotation : Front, Prologue et Interlude ne prennent pas de numéro", async () => {
+  const f = fixture(["chapitre 2", "Interlude", "chapitre 1", "chapitre 3"], ["Front", "Prologue"]);
+  const [two, interlude, one, three] = f.chapters;
+  const [front, prologue] = ["Front", "Prologue"].map((name) => f.map.get(`${f.root.path}/${name}`));
+  await f.plugin.writeOrder(f.root, [front, prologue, two, interlude, one, three]);
+
+  await f.plugin.renumberTitles(f.root);
+
+  assert.deepEqual(f.order(), ["Front", "Prologue", "chapitre 1", "Interlude", "chapitre 2", "chapitre 3"]);
+});
+
+test("renumérotation : un chapitre sous-titré garde son numéro réservé", async () => {
+  const f = fixture(["Chapitre 5 - La tempête", "Chapitre 1"]);
+  await f.plugin.writeOrder(f.root, f.chapters);
+
+  await f.plugin.renumberTitles(f.root);
+
+  assert.deepEqual(f.order(), ["Chapitre 5 - La tempête", "Chapitre 2"]);
+});

@@ -913,7 +913,7 @@ export class EditionCompositionContent {
     ], value.sceneNumbering, (v) => this.updateBinding({ sceneNumbering: v as OuvrageCompositionConfig["sceneNumbering"] }));
 
     this.toggleRow(parent, t("settings.autoRename.name"), value.autoRename,
-      (v) => this.updateBinding({ autoRename: v }));
+      (v) => this.updateBinding({ autoRename: v })).title = t("settings.autoRename.desc");
     this.textRow(parent, t("settings.renamePrefix.name"), value.renamePrefix,
       (v) => this.updateBinding({ renamePrefix: v.trim() || "chapitre" }));
 
