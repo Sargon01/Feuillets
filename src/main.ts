@@ -206,6 +206,7 @@ import { ensureFolder, snapshotFile, listSnapshotFiles, initProjectStructure, ne
 import {
   applyBackupContinuPreferences,
   applyBackupOutlineColumnOrder,
+  createAutomaticProjectBackup,
   createProjectBackup,
   restoreBackupSheetCarnets,
   readBackupOutlineColumnOrder,
@@ -7626,7 +7627,7 @@ class FeuilletsPlugin extends Plugin {
       if (Date.now() - (this._lastBackupAt ?? 0) < intervalMs) return;
       this._lastBackupAt = Date.now();
       try {
-        await createProjectBackup(this.app, root, this.settings);
+        await createAutomaticProjectBackup(this.app, root, this.settings);
       } catch (e) {
         console.error("Feuillets : sauvegarde automatique", e);
       }

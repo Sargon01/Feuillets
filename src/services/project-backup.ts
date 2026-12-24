@@ -14,7 +14,7 @@ import { relativeScopeToFolderPath } from "../carnet/core/folder-carnets.js";
 /** Dossier des sauvegardes .zip automatiques d'un projet — même convention
  * que _Recherche/_Versions/_Snapshots (voisin du dossier manuscrit s'il y
  * en a un, sinon enfant du dossier projet). */
-type BackupSettings = { backupKeepCount?: number; projectMeta?: Record<string, ProjectMeta> };
+type BackupSettings = { backupKeepCount?: number; backupKeepHistory?: boolean; projectMeta?: Record<string, ProjectMeta> };
 const FILTERS_ENTRY = "feuillets-project-filters.json";
 const OUTLINE_ENTRY = "feuillets-outline-columns.json";
 const SHEET_CARNETS_ENTRY = "feuillets-sheet-carnets.json";
@@ -278,6 +278,22 @@ async function addFolderToZip(app: App, zip: JSZip, folder: TFolder, skipPath: s
  * rotation (settings.backupKeepCount) après écriture. Retourne le chemin
  * du .zip créé. */
 export async function createProjectBackup(app: App, root: TFolder, settings: BackupSettings): Promise<string> {
+  const archive = await prepareProjectBackup(app, root, settings);
+  return writeProjectBackup(app, archive, settings);
+}
+
+/** Variante du minuteur : n'écrit rien (et ne fait donc tourner aucune
+ * archive) si le contenu est identique à celui de la plus récente. */
+export async function createAutomaticProjectBackup(app: App, root: TFolder, settings: BackupSettings): Promise<string | null> {
+  const archive = await prepareProjectBackup(app, root, settings);
+  const latest = listBackups(app, archive.backupsPath)[0];
+  if (latest && await hasSameContent(app, archive.zip, latest)) return null;
+  return writeProjectBackup(app, archive, settings);
+}
+
+type PreparedBackup = { zip: JSZip; baseName: string; backupsPath: string };
+
+async function prepareProjectBackup(app: App, root: TFolder, settings: BackupSettings): Promise<PreparedBackup> {
   const base = getBackupSourceRoot(root);
   const existing = getBackupsRoot(app, root);
   const backupsPath = existing?.path ?? feuilletsAuxiliaryPath(root, "backups");
@@ -329,26 +345,95 @@ export async function createProjectBackup(app: App, root: TFolder, settings: Bac
     };
     zip.file(OUTLINE_ENTRY, JSON.stringify({ version: 1, project, workspaces, sort, dateFormat, properties }));
   }
+  return { zip, baseName: base.name, backupsPath };
+}
+
+async function writeProjectBackup(app: App, { zip, baseName, backupsPath }: PreparedBackup, settings: BackupSettings): Promise<string> {
   const data = await zip.generateAsync({ type: "arraybuffer" });
 
   const d = new Date();
   const p = (n) => String(n).padStart(2, "0");
   const stamp = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}h${p(d.getMinutes())}`;
-  const destPath = normalizePath(`${backupsPath}/${base.name} ${stamp}.zip`);
+  const destPath = normalizePath(`${backupsPath}/${baseName} ${stamp}.zip`);
   await app.vault.createBinary(destPath, data);
 
-  await rotateBackups(app, backupsPath, settings.backupKeepCount);
+  await rotateBackups(app, backupsPath, settings, destPath);
   return destPath;
 }
 
-async function rotateBackups(app: App, backupsPath: string, keepCount: number | undefined): Promise<void> {
+const DAILY_BACKUPS_KEPT = 7;
+const WEEKLY_BACKUPS_KEPT = 4;
+
+/** Date d'une archive : l'horodatage de son nom, car la synchronisation
+ * entre appareils peut réécrire mtime ; mtime pour les autres ZIP. */
+function backupDate(file: TFile): Date {
+  const m = / (\d{4})-(\d{2})-(\d{2}) (\d{2})h(\d{2})\.zip$/.exec(file.path);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) : new Date(new Date(file.stat.mtime).setSeconds(0, 0));
+}
+
+/** Archives du dossier, la plus récente d'abord. */
+function listBackups(app: App, backupsPath: string): TFile[] {
   const folder = app.vault.getAbstractFileByPath(backupsPath);
-  if (!(folder instanceof TFolder)) return;
-  const keep = Math.max(1, keepCount || 1);
-  const zips = folder.children
+  if (!(folder instanceof TFolder)) return [];
+  return folder.children
     .filter((c): c is TFile => c instanceof TFile && c.extension === "zip")
-    .sort((a, b) => b.stat.mtime - a.stat.mtime);
-  for (const old of zips.slice(keep)) {
-    await app.fileManager.trashFile(old);
+    .sort((a, b) => backupDate(b).getTime() - backupDate(a).getTime() || b.stat.mtime - a.stat.mtime);
+}
+
+/** Une archive illisible compte comme différente : on en écrit une neuve. */
+async function hasSameContent(app: App, zip: JSZip, previous: TFile): Promise<boolean> {
+  try {
+    const other = await JSZip.loadAsync(await app.vault.readBinary(previous));
+    const names = (z: JSZip) => Object.keys(z.files).filter((name) => !z.files[name].dir).sort();
+    const current = names(zip);
+    const before = names(other);
+    if (current.length !== before.length || current.some((name, i) => name !== before[i])) return false;
+    for (const name of current) {
+      const a = await zip.files[name].async("uint8array");
+      const b = await other.files[name].async("uint8array");
+      if (a.length !== b.length || a.some((byte, i) => byte !== b[i])) return false;
+    }
+    return true;
+  } catch (e) {
+    console.error("Feuillets : sauvegarde précédente illisible", previous.path, e);
+    return false;
+  }
+}
+
+/** Indices à conserver parmi des dates classées de la plus récente à la plus
+ * ancienne : les keepCount dernières puis, avec l'historique, la dernière de
+ * chacun des 7 derniers jours sauvegardés et celle de chacune des 4 semaines
+ * sauvegardées précédentes. Les jours sans sauvegarde ne comptent pas : une
+ * longue pause ne vide pas l'historique. */
+export function selectBackupsToKeep(dates: Date[], keepCount: number, keepHistory: boolean): Set<number> {
+  const keep = new Set<number>();
+  for (let i = 0; i < Math.min(dates.length, Math.max(1, keepCount)); i++) keep.add(i);
+  if (!keepHistory) return keep;
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const week = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7)).getTime();
+  const days = new Set<number>();
+  const coveredWeeks = new Set<number>();
+  const olderWeeks = new Set<number>();
+  dates.forEach((date, i) => {
+    if (days.has(day(date))) return;
+    if (days.size < DAILY_BACKUPS_KEPT) {
+      days.add(day(date));
+      coveredWeeks.add(week(date));
+      keep.add(i);
+    } else if (!coveredWeeks.has(week(date)) && !olderWeeks.has(week(date)) && olderWeeks.size < WEEKLY_BACKUPS_KEPT) {
+      olderWeeks.add(week(date));
+      keep.add(i);
+    }
+  });
+  return keep;
+}
+
+async function rotateBackups(app: App, backupsPath: string, settings: BackupSettings, written: string): Promise<void> {
+  const zips = listBackups(app, backupsPath);
+  const keep = selectBackupsToKeep(zips.map(backupDate), settings.backupKeepCount || 1, settings.backupKeepHistory !== false);
+  for (const [i, old] of zips.entries()) {
+    /* L'archive qui vient d'être écrite reste, même si un autre appareil
+       en a daté dans le futur. */
+    if (!keep.has(i) && old.path !== written) await app.fileManager.trashFile(old);
   }
 }

@@ -16,7 +16,7 @@ In a Markdown or Continuous editor, use **Show invisible characters** or **Hide 
 
 ## Backups
 
-ZIP backups protect project files. An as-is folder is backed up within its own scope; a structured project around `Manuscrit` may cover the surrounding project folder. The backup destination is excluded from its own archive.
+ZIP backups protect project files. An as-is folder is backed up within its own scope; a structured project around `Manuscrit` may cover the surrounding project folder. The backup destination is excluded from its own archive. The automatic backup writes nothing when the content is unchanged. Rotation keeps the latest archives (configurable count) and, with **Keep a history**, the last one of each of the 7 most recent backed-up days, then one per week for the 4 weeks before.
 
 New ZIP backups also include active criteria and saved filters, including relative date criteria. After recovering the project files, open that project, make the ZIP available in the vault and run **Restore project filters from a ZIP backup**. Choose the archive and confirm replacement. Older ZIPs can still be used to recover files.
 

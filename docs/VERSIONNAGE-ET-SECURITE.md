@@ -16,7 +16,7 @@ Dans Markdown et Continu, utilisez le menu contextuel de l’éditeur pour **Aff
 
 ## Sauvegardes
 
-Les sauvegardes ZIP protègent les fichiers du projet. Un dossier utilisé tel quel est sauvegardé dans son propre périmètre ; un projet structuré autour de `Manuscrit` peut couvrir le dossier projet qui contient ce manuscrit. Le dossier de sauvegarde est exclu de sa propre archive.
+Les sauvegardes ZIP protègent les fichiers du projet. Un dossier utilisé tel quel est sauvegardé dans son propre périmètre ; un projet structuré autour de `Manuscrit` peut couvrir le dossier projet qui contient ce manuscrit. Le dossier de sauvegarde est exclu de sa propre archive. La sauvegarde automatique n’écrit rien si le contenu n’a pas changé. La rotation garde les dernières archives (nombre réglable) et, avec **Garder un historique**, la dernière de chacun des 7 derniers jours sauvegardés puis une par semaine sur les 4 semaines précédentes.
 
 Les sauvegardes ZIP récentes emportent aussi les critères actifs et les filtres enregistrés, y compris les critères temporels relatifs. Après avoir récupéré les fichiers du projet, ouvrez ce projet, rendez le ZIP accessible dans le coffre et lancez **Restaurer les filtres du projet depuis une sauvegarde ZIP**. Choisissez l’archive puis confirmez le remplacement. Les ZIP créés avant cette fonction restent utilisables pour récupérer les fichiers.
 

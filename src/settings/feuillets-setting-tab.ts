@@ -481,6 +481,13 @@ export class FeuilletsSettingTab extends PluginSettingTab {
         S.backupKeepCount = isNaN(parsed) ? 5 : Math.max(1, parsed);
         await this.plugin.saveSettings();
       }));
+    new Setting(container)
+      .setName(t("settings.backupKeepHistory.name"))
+      .setDesc(t("settings.backupKeepHistory.desc"))
+      .addToggle((toggle) => toggle.setValue(S.backupKeepHistory !== false).onChange(async (value) => {
+        S.backupKeepHistory = value;
+        await this.plugin.saveSettings();
+      }));
     new Setting(container).setName(t("settings.backupNow.name")).addButton((button) =>
       button.setButtonText(t("settings.backupNow.btn")).onClick(() => this.plugin.backupProjectNow()));
   }

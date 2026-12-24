@@ -419,7 +419,7 @@ test("homonymous sheets, rapid operations and ZIP rotation retain separate exact
   assert.equal(backups(f).length, 2);
   assert.equal(new Set(backups(f).map(({ path }) => path)).size, 2);
   await f.vault.create("Project/_Feuillets/Backups/old.zip", "older ZIP");
-  await createProjectBackup(f.app, f.project, { backupKeepCount: 1 });
+  await createProjectBackup(f.app, f.project, { backupKeepCount: 1, backupKeepHistory: false });
   assert.equal(f.files.has("Project/_Feuillets/Backups/old.zip"), false);
   assert.equal(backups(f).length, 2);
   assert.equal(await f.service.undoLast(), 2);

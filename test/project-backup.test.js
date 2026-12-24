@@ -29,7 +29,7 @@ test("project backup : un projet classique sauvegarde son parent et applique la 
   const { vault, fileManager } = createFakeVault([project, manuscript, backups, scene, oldBackup]);
   const app = { vault, fileManager };
 
-  const path = await createProjectBackup(app, manuscript, { backupKeepCount: 1 });
+  const path = await createProjectBackup(app, manuscript, { backupKeepCount: 1, backupKeepHistory: false });
 
   assert.equal(getBackupsRoot(app, manuscript), backups);
   assert.ok(path.startsWith("Projet/_Backups/Projet "));

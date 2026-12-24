@@ -233,6 +233,7 @@ export type DefaultSettings = {
   backupEnabled: boolean;
   backupIntervalMinutes: number;
   backupKeepCount: number;
+  backupKeepHistory: boolean;
   [key: string]: unknown;
 };
 
@@ -440,4 +441,5 @@ export const DEFAULT_SETTINGS: DefaultSettings = {
   backupEnabled: true,
   backupIntervalMinutes: 30,
   backupKeepCount: 5,
+  backupKeepHistory: true,
 };
