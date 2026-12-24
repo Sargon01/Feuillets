@@ -4309,6 +4309,33 @@ class FeuilletsPlugin extends Plugin {
 
   compactLineBreaks(text: string): string { return compactLineBreaks(text); }
 
+  /** Appelé par Obsidian quand data.json change sur le disque (synchro, autre
+   * appareil). Sans cela, les réglages restés en mémoire gardent l'ancien
+   * ordre du Classeur et le réécrivent au premier enregistrement. */
+  async onExternalSettingsChange(): Promise<void> {
+    const current = this.settings;
+    try {
+      /* Fichier absent ou à moitié transféré : on garde ce qu'on a plutôt
+         que de repartir des valeurs par défaut. */
+      if (!isSettingsRecord(await this.loadData())) return;
+      await this.loadSettings();
+    } catch (error) {
+      this.settings = current;
+      console.error("Feuillets : réglages synchronisés illisibles", error);
+      return;
+    }
+    /* Même objet qu'avant : vues et opérations en cours le référencent. */
+    const next = this.settings as unknown as Record<string, unknown>;
+    const target = current as unknown as Record<string, unknown>;
+    for (const key of Object.keys(target)) if (!(key in next)) delete target[key];
+    Object.assign(target, next);
+    this.settings = current;
+    setLocale(detectLocale(current as { language?: string }));
+    this.formattingMarks.refresh();
+    this.refreshCitationRendering();
+    this.renderAllViews(true);
+  }
+
   async loadSettings(): Promise<void> {
     /* loadData() est typé `Promise<any>` par l'API Obsidian : la donnée
        chargée est traitée comme `unknown` puis validée avant tout accès,
