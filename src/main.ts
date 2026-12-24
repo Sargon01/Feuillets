@@ -23,11 +23,24 @@ import { runExportWorkflow } from "./services/export-workflow.js";
  * Objectif des chapitres (dossiers) : stocké dans les réglages du plugin.
  */
 
-import { DEFAULT_SETTINGS, type DefaultSettings } from "./default-settings.js";
 import { type CompileScope, compileScopesEqual, createProjectScope, createFolderScope, createFileScope, createSelectionScope } from "./services/compile-scope.js";
 import type { ScriveningsScrollAnchor } from "./utils/cm-scrivenings-scroll.js";
 import { VIEW_SIDEBAR, VIEW_BOARD, VIEW_NOTES, VIEW_PROPERTIES, VIEW_RESEARCH, VIEW_JOURNAL, VIEW_PROJECT, VIEW_DOCX_REVIEW, VIEW_SIDEBAR_FEUILLETS, VIEW_PREVIEW, VIEW_SCRIVENINGS, VIEW_PRESENTATION_PREVIEW, VIEW_EXTERNAL_PDF, HIDEABLE_PANELS } from "./constants.js";
-import { migrateLegacyProjectTypes, migrateLegacyTaxonomyEntries } from "./services/project-settings.js";
+import {
+  SettingsPersistenceCoordinator,
+  applyConflictSnapshotToSettings,
+  buildConflictSnapshotFilename,
+  cloneJsonValue,
+  isSettingsRecord,
+  migrateWritingColorSettings,
+  parseConflictSnapshot,
+  runWithExternalSettingsRefresh,
+  syncRecordInPlace,
+  type SettingsConflictEntry,
+  type SettingsConflictSnapshot,
+  type SettingsSaveAbortReason,
+} from "./services/settings-persistence.js";
+import { refreshReferenceCitationSettings } from "./ui/reference-citation-settings.js";
 import { countWords, escapeRegExp, todayKey, parseStoryDate, compactLineBreaks, isValidHexColor } from "./utils/core.js";
 import { createLiveTypographyExtension } from "./utils/cm-live-typography.js";
 import { applyManualTypography } from "./services/manual-typography-editor.js";
@@ -122,7 +135,6 @@ import { editFrontmatter, fmOf, rawFrontmatterOf, titleFor, shortTitleFor, compi
 import { canonicalLabelValue } from "./services/project-taxonomy.js";
 import { isRelativeSheetDate } from "./services/sheet-date-filter.js";
 import { localCalendarDate } from "./utils/document-date.js";
-import { migrateLegacySheetFilters } from "./services/sheet-filters.js";
 import { getProjectFolder, getProjectRoot, projectDisplayName, depthOf, isFrontMatter, roleOfFolder, roleOfFile, getOrderedChildren, flattenFiles, chapterCount, getChapters, detectProjectStructureLocale } from "./services/folder-structure.js";
 import { resolveEditorialRoot, isOuvrageRoot } from "./services/editorial-roots.js";
 import { resolveReferenceContextRoot, resolveReferenceTarget } from "./services/research-reference-search.js";
@@ -161,7 +173,6 @@ import { registerCarnetNoteStyleMenu } from "./carnet/canvas/note-style.js";
 import { registerCarnetEdgeStyleMenu } from "./carnet/canvas/edge-style.js";
 import { registerCarnetArrangementMenu } from "./carnet/canvas/arrangement-menu.js";
 import { createCarnetLifecycle, type CarnetLifecycle } from "./carnet/core/lifecycle.js";
-import { normalizeCarnetDefaultStyles } from "./carnet/core/default-styles.js";
 import {
   createMindmapBlock,
   applyMindmapLayout,
@@ -483,55 +494,164 @@ type EditorWithCM = Editor & {
   };
 };
 
-function asString(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined;
-}
+export { migrateWritingColorSettings };
 
-function asNumber(value: unknown): number | undefined {
-  return typeof value === "number" ? value : undefined;
-}
+const settingsPersistenceByPlugin = new WeakMap<FeuilletsPlugin, SettingsPersistenceCoordinator>();
+const unloadedPlugins = new WeakSet<FeuilletsPlugin>();
 
-function asBoolean(value: unknown): boolean | undefined {
-  return typeof value === "boolean" ? value : undefined;
-}
-
-/** Objet de réglages brut (par ex. la valeur chargée par loadData()) :
- * distingue un vrai objet-dictionnaire d'un tableau, de `null`, ou d'un
- * scalaire — sans jamais retomber sur `any` comme le ferait
- * `Array.isArray`/un cast direct. */
-function isSettingsRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-type WritingColorSettings = Pick<DefaultSettings,
-  "writingBackgroundColor" | "writingTextColor" |
-  "writingLightBackgroundColor" | "writingLightTextColor" |
-  "writingDarkBackgroundColor" | "writingDarkTextColor"
->;
-
-export function migrateWritingColorSettings(settings: WritingColorSettings, savedSettings: Readonly<Record<string, unknown>>): boolean {
-  const fields: ReadonlyArray<readonly [
-    "writingLightBackgroundColor" | "writingLightTextColor" | "writingDarkBackgroundColor" | "writingDarkTextColor",
-    "writingBackgroundColor" | "writingTextColor"
-  ]> = [
-    ["writingLightBackgroundColor", "writingBackgroundColor"],
-    ["writingLightTextColor", "writingTextColor"],
-    ["writingDarkBackgroundColor", "writingBackgroundColor"],
-    ["writingDarkTextColor", "writingTextColor"],
-  ];
-  let changed = false;
-  for (const [destination, legacy] of fields) {
-    if (Object.prototype.hasOwnProperty.call(savedSettings, destination)) continue;
-    settings[destination] = settings[legacy];
-    changed = true;
+function emitSettingsWarning(plugin: FeuilletsPlugin, message: string): void {
+  if (typeof plugin._notifySettingsWarning === "function") {
+    plugin._notifySettingsWarning(message);
+    return;
   }
-  return changed;
+  if (typeof Notice === "function") {
+    new Notice(message, 10000);
+  }
 }
 
-/** Comme `Array.isArray`, mais garde le type élément en `unknown` plutôt que
- * de retomber sur `any[]` (signature de la lib standard). */
-function isUnknownArray(value: unknown): value is unknown[] {
-  return Array.isArray(value);
+function applyExternalSettingsRefresh(plugin: FeuilletsPlugin, previousLanguage: string, nextLanguage: string): void {
+  if (unloadedPlugins.has(plugin)) return;
+  if (nextLanguage !== previousLanguage) {
+    setLocale(detectLocale(plugin.settings as { language?: string }));
+  }
+  if (!plugin.app) return;
+  runWithExternalSettingsRefresh(plugin, () => {
+    plugin.applyIndentClass?.();
+    plugin.applyLiveTypoClasses?.();
+    plugin.applyLeanInterfaceClasses?.();
+    plugin.applyWritingColors?.();
+    plugin.formattingMarks?.refresh();
+    plugin.carnetLifecycle?.refresh();
+    plugin.refreshRibbonIcons?.();
+    void plugin.updateStatusBar?.();
+    plugin.renderAllViews?.(true);
+    plugin.refreshJournalViews?.();
+    if (plugin.app) notifyCrossReferenceEditors(plugin.app, CROSS_REFERENCE_DEBOUNCE_MS);
+    refreshReferenceCitationSettings(plugin);
+  });
+}
+
+function settingsConflictDir(plugin: FeuilletsPlugin): string | null {
+  const dir = plugin.manifest?.dir;
+  if (typeof dir !== "string" || !dir.trim()) return null;
+  return normalizePath(`${dir}/conflicts`);
+}
+
+export type ConflictRecoveryResult =
+  | { status: "recovered"; applied: number }
+  | { status: "aborted"; applied: number; reason: SettingsSaveAbortReason };
+
+export async function recoverConflictSnapshot(
+  plugin: FeuilletsPlugin,
+  snapshot: Readonly<SettingsConflictSnapshot>,
+  side: "local" | "external" = "local",
+): Promise<ConflictRecoveryResult> {
+  const remaining: SettingsConflictEntry[] = [];
+  let applied = 0;
+
+  for (const entry of snapshot.conflicts) {
+    if (entry.target.kind === "order") {
+      const value = side === "local" ? entry.localValue : entry.externalValue;
+      const parent = plugin.app?.vault?.getAbstractFileByPath(entry.target.parentPath);
+      const savedOrder = isSettingsRecord(value) && Array.isArray(value.order)
+        ? value.order.filter((name): name is string => typeof name === "string")
+        : null;
+      if (parent instanceof TFolder && savedOrder) {
+        // Reuse writeOrder() directly (never applySiblingOrder / renumberTitles)
+        // so YAML `order` frontmatter, settings.orders, and folderPositions stay aligned
+        // without triggering any physical file or folder rename.
+        const ordered = plugin.orderFromSnapshot(parent, savedOrder);
+        await plugin.writeOrder(parent, ordered);
+        const lastSave = getSettingsPersistence(plugin).getLastSaveResult();
+        if (lastSave && lastSave.status === "aborted") {
+          return { status: "aborted", applied, reason: lastSave.reason };
+        }
+        applied += 1;
+        continue;
+      }
+      if (!(parent instanceof TFolder)) {
+        continue;
+      }
+    }
+    remaining.push(entry);
+  }
+
+  if (remaining.length > 0) {
+    const previousSettings = cloneJsonValue(plugin.settings);
+    const nonOrderCount = applyConflictSnapshotToSettings(
+      plugin.settings,
+      { ...snapshot, conflicts: remaining },
+      side,
+    );
+    try {
+      const saveResult = await getSettingsPersistence(plugin).saveSettingsWithStatus();
+      if (saveResult.status === "aborted") {
+        syncRecordInPlace(plugin.settings, previousSettings);
+        return { status: "aborted", applied, reason: saveResult.reason };
+      }
+      applied += nonOrderCount;
+    } catch (error) {
+      syncRecordInPlace(plugin.settings, previousSettings);
+      throw error;
+    }
+  }
+
+  return { status: "recovered", applied };
+}
+
+function getSettingsPersistence(plugin: FeuilletsPlugin): SettingsPersistenceCoordinator {
+  let coordinator = settingsPersistenceByPlugin.get(plugin);
+  if (!coordinator) {
+    coordinator = new SettingsPersistenceCoordinator({
+      getSettings: () => plugin.settings,
+      setSettingsRoot: (next) => { plugin.settings = next; },
+      loadData: typeof plugin.loadData === "function" ? () => plugin.loadData() : undefined,
+      saveData: (data) => plugin.saveData(data),
+      trimStats: () => { plugin.trimStats(); },
+      resolveLabels: () => (plugin.app ? workspaceLabels(plugin.app, plugin.settings, plugin.getProjectFolder()) : plugin.settings.labels),
+      isUnloaded: () => unloadedPlugins.has(plugin),
+      preserveConflictSnapshot: async (snapshot: SettingsConflictSnapshot) => {
+        const adapter = plugin.app?.vault?.adapter;
+        const conflictDir = settingsConflictDir(plugin);
+        if (!adapter || !conflictDir || typeof adapter.write !== "function") return null;
+        if (typeof adapter.mkdir === "function") {
+          const alreadyExists = typeof adapter.exists === "function" ? await adapter.exists(conflictDir) : false;
+          if (!alreadyExists) await adapter.mkdir(conflictDir);
+        }
+        const suffix = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID().slice(0, 8)
+          : Math.random().toString(36).slice(2, 10);
+        const fileName = buildConflictSnapshotFilename(new Date(), suffix);
+        const path = normalizePath(`${conflictDir}/${fileName}`);
+        await adapter.write(path, JSON.stringify(snapshot, null, 2));
+        return path;
+      },
+      onExternalReloadApplied: (previousLanguage, nextLanguage) => {
+        applyExternalSettingsRefresh(plugin, previousLanguage, nextLanguage);
+      },
+      onPostSave: () => {
+        if (plugin.app) notifyCrossReferenceEditors(plugin.app, CROSS_REFERENCE_DEBOUNCE_MS);
+      },
+      notifyConflictPreserved: (path, conflicts) => {
+        console.warn("Feuillets: external settings conflict preserved", {
+          path,
+          units: conflicts.map((entry) => entry.unit),
+        });
+        emitSettingsWarning(plugin, t("main.notice.settingsSyncConflict", { path }));
+      },
+      notifyConflictAborted: (conflicts) => {
+        console.error("Feuillets: external settings conflict save aborted", {
+          units: conflicts.map((entry) => entry.unit),
+        });
+        emitSettingsWarning(plugin, t("main.notice.settingsSyncConflictAborted"));
+      },
+      notifyDiskProtected: () => {
+        emitSettingsWarning(plugin, t("main.notice.settingsDiskProtected"));
+      },
+    });
+    settingsPersistenceByPlugin.set(plugin, coordinator);
+  }
+  return coordinator;
 }
 
 /* CORRECTIF (désengorger main.ts) : la logique « annotations dans un
@@ -736,6 +856,7 @@ class FeuilletsPlugin extends Plugin {
   _lastBackupAt?: number;
   _isSyncingPanels?: boolean;
   _lastFeuilletsActive?: boolean;
+  _notifySettingsWarning?: (message: string) => void;
   _activeCitekeyViews = new WeakSet<CitekeyEditorView>();
   _editorCursorListeners = new Set<EditorCursorListener>();
 
@@ -1726,8 +1847,7 @@ class FeuilletsPlugin extends Plugin {
                 const raw = await this.app.vault.read(f);
                 const parsed: unknown = JSON.parse(raw);
                 if (!isSettingsRecord(parsed)) throw new Error("format");
-                this.settings = Object.assign({}, DEFAULT_SETTINGS, parsed) as unknown as FeuilletsSettings;
-                await this.saveSettings();
+                await getSettingsPersistence(this).replaceAndSave(parsed);
                 this.applyIndentClass();
                 this.applyLiveTypoClasses();
                 this.renderAllViews(true);
@@ -1735,6 +1855,66 @@ class FeuilletsPlugin extends Plugin {
               } catch (e) {
                 console.error("Feuillets : import des réglages", e);
                 new Notice(t("main.notice.settingsFileUnreadable"));
+              }
+            })
+          );
+        }
+        menu.showAtPosition({ x: window.innerWidth / 2, y: 120 });
+      },
+    });
+    this.addCommand({
+      id: "recover-settings-conflict",
+      name: t("main.cmd.recoverSettingsConflict"),
+      callback: async () => {
+        const adapter = this.app.vault.adapter;
+        const conflictDir = settingsConflictDir(this);
+        if (!conflictDir || typeof adapter.list !== "function" || typeof adapter.read !== "function") {
+          new Notice(t("main.notice.noSettingsConflictFound"));
+          return;
+        }
+        let files: string[] = [];
+        try {
+          const listed = await adapter.list(conflictDir);
+          files = listed.files
+            .filter((filePath) => filePath.endsWith(".json"))
+            .sort((a, b) => b.localeCompare(a));
+        } catch {
+          files = [];
+        }
+        if (!files.length) {
+          new Notice(t("main.notice.noSettingsConflictFound"));
+          return;
+        }
+        const menu = new Menu();
+        for (const filePath of files) {
+          const fileName = filePath.split("/").pop() || filePath;
+          menu.addItem((item) =>
+            item.setTitle(fileName).onClick(async () => {
+              let snapshot: SettingsConflictSnapshot | null = null;
+              try {
+                const raw = await adapter.read(filePath);
+                const parsed: unknown = JSON.parse(raw);
+                snapshot = parseConflictSnapshot(parsed);
+              } catch (e) {
+                console.error("Feuillets: recover settings conflict (read)", e);
+                new Notice(t("main.notice.settingsFileUnreadable"));
+                return;
+              }
+              if (!snapshot || snapshot.conflicts.length === 0) {
+                new Notice(t("main.notice.settingsFileUnreadable"));
+                return;
+              }
+              try {
+                const result = await recoverConflictSnapshot(this, snapshot, "local");
+                if (result.status !== "recovered") return;
+                this.applyIndentClass();
+                this.applyLiveTypoClasses();
+                this.applyLeanInterfaceClasses();
+                this.applyWritingColors();
+                this.renderAllViews(true);
+                new Notice(t("main.notice.settingsConflictRecovered", { name: fileName }));
+              } catch (e) {
+                console.error("Feuillets: recover settings conflict (apply)", e);
               }
             })
           );
@@ -3422,6 +3602,7 @@ class FeuilletsPlugin extends Plugin {
   }
 
   onunload() {
+    unloadedPlugins.add(this);
     disposeAllExternalPdfResources();
     this.externalResearch?.dispose();
     disposePdfExports(this.app);
@@ -4309,138 +4490,12 @@ class FeuilletsPlugin extends Plugin {
 
   compactLineBreaks(text: string): string { return compactLineBreaks(text); }
 
-  async loadSettings(): Promise<void> {
-    /* loadData() est typé `Promise<any>` par l'API Obsidian : la donnée
-       chargée est traitée comme `unknown` puis validée avant tout accès,
-       jamais castée en bloc vers FeuilletsSettings. */
-    const raw: unknown = await this.loadData();
-    const data: Record<string, unknown> = isSettingsRecord(raw) ? raw : {};
-    /* DEFAULT_SETTINGS (default-settings.ts) n'a pas wordGoal / povFilter /
-       listPanePreviewField / listPanePreviewLines — écart préexistant avec
-       FeuilletsSettings (types.d.ts) qui les déclare non optionnels, sans
-       rapport avec cette correction (ces 4 champs n'y figurent pas et n'ont
-       jamais eu de valeur par défaut, avant comme après TypeScript). C'est
-       la seule raison du passage par `unknown` ci-dessous : TypeScript
-       refuse un cast direct tant que ces 4 propriétés manquent. Le reste de
-       la fusion (tout le corps de cette méthode) reste entièrement
-       vérifié — ni `any`, ni cast sur `data`. */
-    /* §12A du dernier lot UX avant 2.5 : "autoOpenDocxReview" migre vers
-       l'onglet "relecture" — pas "project" — même correction que
-       activateDocxReview() (voir plus bas) : la Révision DOCX vit désormais
-       dans Relecture, "project" reproduirait la même confusion pour les
-       utilisatrices migrant un ancien réglage. */
-    const legacyAutoOpenPanels: Array<[string, "notes" | "research" | "journal" | "project" | "relecture"]> = [
-      ["autoOpenNotes", "notes"],
-      ["autoOpenResearch", "research"],
-      ["autoOpenJournal", "journal"],
-      ["autoOpenProject", "project"],
-      ["autoOpenDocxReview", "relecture"],
-      ["autoOpenProperties", "notes"],
-    ];
-    const hasOwn = (key: string): boolean => Object.getOwnPropertyDescriptor(data, key) !== undefined;
-    const hasAutoOpenInspector = hasOwn("autoOpenInspector");
-    const hasActiveRightPanelTab = hasOwn("activeRightPanelTab");
-    const directLegacyPanels = legacyAutoOpenPanels
-      .filter(([key]) => hasOwn(key))
-      .map(([key, tab]) => [asBoolean(data[key]) === true, tab] as const);
-    const historicalPanels: Array<[boolean, "notes" | "research" | "journal" | "project" | "relecture"]> = [];
-    if (directLegacyPanels.length === 0) {
-      if (hasOwn("autoOpenHub")) {
-        const hubTab = asString(data.hubActiveTab) || "properties";
-        historicalPanels.push([
-          asBoolean(data.autoOpenHub) === true,
-          hubTab === "research" ? "research" :
-          hubTab === "progression" || hubTab === "journal" ? "journal" :
-          hubTab === "project" || hubTab === "export" ? "project" : "notes",
-        ]);
-      }
-      if (hasOwn("autoOpenProgression")) {
-        historicalPanels.push([asBoolean(data.autoOpenProgression) === true, "journal"]);
-      }
-      if (hasOwn("autoOpenExport")) {
-        historicalPanels.push([asBoolean(data.autoOpenExport) === true, "project"]);
-      }
-    }
-    for (const [key] of legacyAutoOpenPanels) delete data[key];
+  loadSettings(): Promise<void> {
+    return getSettingsPersistence(this).loadInitial();
+  }
 
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, data) as unknown as FeuilletsSettings;
-    this.settings.showFormattingMarks = data.showFormattingMarks === true;
-    this.settings.automaticRewriteHistory = data.automaticRewriteHistory === true;
-    const historyMinutes = data.rewriteHistoryInactivityMinutes;
-    this.settings.rewriteHistoryInactivityMinutes = typeof historyMinutes === "number" && Number.isFinite(historyMinutes)
-      && historyMinutes >= 1 && historyMinutes <= 1440 ? historyMinutes : 10;
-    this.settings.carnetDefaultStyles = normalizeCarnetDefaultStyles(this.settings.carnetDefaultStyles);
-    this.settings.carnetShowFloatingToolbar = this.settings.carnetShowFloatingToolbar !== false;
-    const writingColorsMigrated = migrateWritingColorSettings(this.settings, data);
-    if (!hasAutoOpenInspector) {
-      const migratedPanels = directLegacyPanels.length > 0 ? directLegacyPanels : historicalPanels;
-      if (migratedPanels.length > 0) {
-        this.settings.autoOpenInspector = migratedPanels.some(([enabled]) => enabled);
-        if (!hasActiveRightPanelTab) {
-          const activePanel = migratedPanels.find(([enabled]) => enabled);
-          if (activePanel) this.settings.activeRightPanelTab = activePanel[1];
-        }
-      }
-    }
-    /* Migration : les statuts personnalisés (simples chaînes, ajoutées à une
-       liste de base figée) deviennent des entrées {name, color} au même
-       titre que les 5 statuts par défaut — voir constants.js. */
-    if (isUnknownArray(data.customStatuses) && data.customStatuses.length) {
-      const existingNames = new Set(this.settings.statuses.map((s) => s.name));
-      for (const name of data.customStatuses) {
-        const clean = typeof name === "string" ? name.trim() : "";
-        if (clean && !existingNames.has(clean)) {
-          this.settings.statuses.push({ name: clean, color: "#888888" });
-          existingNames.add(clean);
-        }
-      }
-    }
-    delete this.settings.customStatuses;
-    /* Migration : colonnes du Plan renommées (resume->summary,
-       compiler->compile, voir default-settings.js) — reprend la valeur
-       true/false que l'utilisateur avait choisie sous l'ancien nom. */
-    if (isSettingsRecord(data.outlineCols)) {
-      const cols = data.outlineCols;
-      const resume = asBoolean(cols.resume);
-      if (resume !== undefined && cols.summary === undefined) {
-        this.settings.outlineCols.summary = resume;
-      }
-      const compiler = asBoolean(cols.compiler);
-      if (compiler !== undefined && cols.compile === undefined) {
-        this.settings.outlineCols.compile = compiler;
-      }
-    }
-    if (isSettingsRecord(data.outlineWidths)) {
-      const widths = data.outlineWidths;
-      const resume = asNumber(widths.resume);
-      if (resume !== undefined && widths.summary === undefined) {
-        this.settings.outlineWidths.summary = resume;
-      }
-      const compiler = asNumber(widths.compiler);
-      if (compiler !== undefined && widths.compile === undefined) {
-        this.settings.outlineWidths.compile = compiler;
-      }
-    }
-    // Migration : valeur d'enum "resume" -> "summary" (cardContent,
-    // listPanePreviewField — voir default-settings.js/utils/project-modes.js)
-    if (this.settings.cardContent === "resume") this.settings.cardContent = "summary";
-    if (this.settings.listPanePreviewField === "resume") this.settings.listPanePreviewField = "summary";
-    if (this.settings.projectTypeMigrationVersion < 1) {
-      migrateLegacyProjectTypes(this.settings);
-      this.settings.projectTypeMigrationVersion = 1;
-      await this.saveData(this.settings);
-    }
-    /* Legacy `{ name, color }` built-in statuses/labels (settings.statuses/
-       labels, and any projectMeta[path].statuses/labels override) migrate
-       to their stable `{ id, color }` form — see
-       migrateLegacyTaxonomyEntries, services/project-settings.ts. Saved
-       only when it actually changed something, never on every load. */
-    const taxonomyMigrated = migrateLegacyTaxonomyEntries(this.settings);
-    const filtersMigrated = migrateLegacySheetFilters(this.settings, normalizePath(this.settings.projectFolder ?? ""),
-      () => this.app ? workspaceLabels(this.app, this.settings, this.getProjectFolder()) : this.settings.labels);
-    if (taxonomyMigrated || filtersMigrated || writingColorsMigrated) {
-      await this.saveData(this.settings);
-    }
+  onExternalSettingsChange(): Promise<void> {
+    return getSettingsPersistence(this).reloadExternal();
   }
 
   async setShowFormattingMarks(value: boolean): Promise<void> {
@@ -4449,10 +4504,8 @@ class FeuilletsPlugin extends Plugin {
     await this.saveSettings();
   }
 
-  async saveSettings() {
-    this.trimStats();
-    await this.saveData(this.settings);
-    notifyCrossReferenceEditors(this.app, CROSS_REFERENCE_DEBOUNCE_MS);
+  saveSettings(): Promise<void> {
+    return getSettingsPersistence(this).saveSettings();
   }
 
   /** `statsRetention` s'applique séparément à CHAQUE journalStats de projet
@@ -5916,14 +5969,48 @@ class FeuilletsPlugin extends Plugin {
   }
 
   async writeOrder(parent: TFolder, orderedChildren: ProjectNode[]): Promise<void> {
+    const previousOrder = Array.isArray(this.settings.orders[parent.path])
+      ? [...this.settings.orders[parent.path]]
+      : undefined;
+    const previousFolderPositions = new Map<string, number | undefined>();
+    for (const child of orderedChildren) {
+      if (child instanceof TFolder) {
+        previousFolderPositions.set(child.path, this.settings.folderPositions[child.path]);
+      }
+    }
+    const changedFiles: Array<{ file: TFile; previousOrder: unknown }> = [];
+    const rollbackOrder = async (): Promise<void> => {
+      if (previousOrder === undefined) delete this.settings.orders[parent.path];
+      else this.settings.orders[parent.path] = previousOrder;
+      for (const [childPath, prevPos] of previousFolderPositions) {
+        if (prevPos === undefined) delete this.settings.folderPositions[childPath];
+        else this.settings.folderPositions[childPath] = prevPos;
+      }
+      for (const { file, previousOrder: prevYamlOrder } of changedFiles) {
+        try {
+          await editFrontmatter(this.app, file, (fm) => {
+            if (prevYamlOrder === undefined) delete fm.order;
+            else fm.order = prevYamlOrder;
+          });
+        } catch (rollbackError) {
+          console.error("Feuillets: failed to roll back YAML order after failed save", file.path, rollbackError);
+        }
+      }
+    };
+
     for (let i = 0; i < orderedChildren.length; i++) {
       const child = orderedChildren[i];
-      if (child instanceof TFile && parseInt(String(this.fmOf(child).order), 10) !== i + 1) {
-        try {
-          await editFrontmatter(this.app, child, (fm) => { fm.order = i + 1; });
-        } catch (error) {
-          new Notice(`${t("notes.properties.saveFailed", { key: "order" })}\n${child.path}`);
-          throw error;
+      if (child instanceof TFile) {
+        const currentOrder = this.fmOf(child).order;
+        if (parseInt(String(currentOrder), 10) !== i + 1) {
+          try {
+            await editFrontmatter(this.app, child, (fm) => { fm.order = i + 1; });
+            changedFiles.push({ file: child, previousOrder: currentOrder });
+          } catch (error) {
+            await rollbackOrder();
+            new Notice(`${t("notes.properties.saveFailed", { key: "order" })}\n${child.path}`);
+            throw error;
+          }
         }
       }
     }
@@ -5931,7 +6018,21 @@ class FeuilletsPlugin extends Plugin {
     orderedChildren.forEach((child, index) => {
       if (child instanceof TFolder) this.settings.folderPositions[child.path] = index + 1;
     });
-    await this.saveSettings();
+
+    const usesDefaultSave = this.saveSettings === FeuilletsPlugin.prototype.saveSettings;
+    let saveResult: { status: "saved" } | { status: "aborted" };
+    try {
+      saveResult = usesDefaultSave
+        ? await getSettingsPersistence(this).saveSettingsWithStatus()
+        : (await this.saveSettings(), { status: "saved" } as const);
+    } catch (error) {
+      await rollbackOrder();
+      throw error;
+    }
+
+    if (saveResult.status === "aborted") {
+      await rollbackOrder();
+    }
   }
 
   async applySiblingOrder(parent: TFolder, orderedChildren: ProjectNode[], recordHistory = true): Promise<void> {
@@ -5943,6 +6044,12 @@ class FeuilletsPlugin extends Plugin {
       });
     }
     await this.writeOrder(parent, orderedChildren);
+    if (
+      this.saveSettings === FeuilletsPlugin.prototype.saveSettings &&
+      getSettingsPersistence(this).getLastSaveResult()?.status === "aborted"
+    ) {
+      return;
+    }
     /* LOT 5B — confinement à l'ouvrage : voir moveNode() plus bas. */
     {
       const editorialRoot = this.editorialRootFor(parent);

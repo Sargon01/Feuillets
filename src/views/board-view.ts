@@ -61,6 +61,7 @@ import { renderBoardOutline, type OutlineRenderContext } from "./board-outline.j
 import { OUTLINE_DEFAULT_WIDTH, OUTLINE_MIN_WIDTH, isPropertyColumn, normalizeOutlineSort, readOutlineProperties, resolveOutlineColumnOrder, type OutlineProperties, type OutlineSort, type PropertyColumnKey } from "../utils/outline-columns.js";
 import { createFolderScope, createProjectScope } from "../services/compile-scope.js";
 import { openScopeInContinu } from "./scrivenings-view.js";
+import { isRefreshingExternalSettings } from "../services/settings-persistence.js";
 
 type ProjectNode = TFile | TFolder;
 export type BoardModeKey = "board" | "outline" | "arcs" | "timeline";
@@ -470,9 +471,10 @@ export class BoardView extends BaseFeuilletsView {
     const workflowFolder = focusedFolder || manuscriptRoot;
     const localWorkspaceActive = focusedFolder !== null;
 
+    const refreshingExternal = isRefreshingExternalSettings(this.plugin);
     if (!S.projectMeta) S.projectMeta = {};
-    if (!S.projectMeta[scope.manuscriptRoot.path]) S.projectMeta[scope.manuscriptRoot.path] = {};
-    const meta = S.projectMeta[scope.manuscriptRoot.path];
+    const meta = S.projectMeta[scope.manuscriptRoot.path]
+      ?? (refreshingExternal ? {} : (S.projectMeta[scope.manuscriptRoot.path] = {}));
     const projectType = resolveType(meta.type);
     const planningField = workspacePlanningField(this.app, S, workflowFolder);
     this.runtimePlanningField = planningField;
@@ -498,7 +500,7 @@ export class BoardView extends BaseFeuilletsView {
       )
         ? [...S.hiddenBoardModes]
         : [...modeConfig.boardDefaults.hiddenBoardModes];
-    if (!Array.isArray(meta.hiddenBoardModes)) {
+    if (!refreshingExternal && !Array.isArray(meta.hiddenBoardModes)) {
       meta.hiddenBoardModes = hiddenModes;
       initializedProjectPrefs = true;
     }
@@ -507,7 +509,7 @@ export class BoardView extends BaseFeuilletsView {
       : differsFromDefaults(S.outlineCols, DEFAULT_SETTINGS.outlineCols)
         ? { ...S.outlineCols }
         : { ...modeConfig.boardDefaults.outlineCols };
-    if (!meta.outlineCols) {
+    if (!refreshingExternal && !meta.outlineCols) {
       meta.outlineCols = outlineColumns;
       initializedProjectPrefs = true;
     }
