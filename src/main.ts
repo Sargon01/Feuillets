@@ -134,6 +134,7 @@ import { chronologyFolderPath, getChronoFolder, getResearchRoot, researchFolderP
 import { parseChronologyImport } from "./services/chronology-import.js";
 import { buildNumbering } from "./services/numbering.js";
 import { orderFromSnapshot } from "./utils/sibling-order.js";
+import { renameChapterFolders, renumberedName, type ChapterFolderRename } from "./services/chapter-folder-renumbering.js";
 import { handleFilChanged } from "./services/narrative-threads.js";
 import { applyFeuilProjectImportSettings } from "./services/feuil-project-import-settings.js";
 import type { FeuilProjectImportResult } from "./services/feuil-project-import.js";
@@ -418,6 +419,35 @@ type MoveHistoryEntry =
       destOrder: string[];
     };
 
+/** Les instantanés d'annulation désignent les éléments par leur nom : après un
+ * renommage automatique, ils doivent suivre pour viser le même contenu. */
+function remapMoveHistory(stack: MoveHistoryEntry[], paths: [string, string][], names: Map<string, Map<string, string>>): void {
+  if (!paths.length) return;
+  const byPath = new Map(paths);
+  const path = (value: string): string => {
+    for (const [from, to] of byPath) {
+      if (value === from) return to;
+      if (value.startsWith(`${from}/`)) return `${to}${value.slice(from.length)}`;
+    }
+    return value;
+  };
+  const list = (parent: string, values: string[]): string[] => values.map((name) => names.get(parent)?.get(name) ?? name);
+  for (const entry of stack) {
+    if (entry.type === "move") {
+      const renamed = names.get(entry.destFolderPath)?.get(entry.nodeName);
+      entry.srcOrder = list(entry.srcParentPath, entry.srcOrder)
+        .map((name) => renamed && name === entry.nodeName ? renamed : name);
+      entry.destOrder = list(entry.destFolderPath, entry.destOrder);
+      entry.nodeName = renamed ?? entry.nodeName;
+      entry.srcParentPath = path(entry.srcParentPath);
+      entry.destFolderPath = path(entry.destFolderPath);
+    } else {
+      entry.order = list(entry.parentPath, entry.order);
+      entry.parentPath = path(entry.parentPath);
+    }
+  }
+}
+
 /** Contrat minimal du panneau droit Édition utilisé par les commandes
  * historiques pour ouvrir directement une sous-page sans dépendre de son
  * implémentation concrète. */
@@ -658,6 +688,10 @@ class FeuilletsPlugin extends Plugin {
   workspaceFolderPath?: string;
 
   moveStack?: MoveHistoryEntry[];
+  /** File d'attente de la maintenance des chemins après renommage : les
+   * stockages JSON (annotations, notes, citations, mise en page…) sont lus
+   * puis réécrits en entier, deux maintenances simultanées se perdraient. */
+  _renameMaintenance?: Promise<unknown>;
   _ribbonDefs?: Array<{ key: string; icon: string; labelKey: string; action: () => void; hideable?: boolean }>;
   _ribbonEls?: Record<string, HTMLElement>;
 
@@ -2070,36 +2104,49 @@ class FeuilletsPlugin extends Plugin {
           this.refreshCitationRendering();
         }
         if (settingsChanged) void this.saveSettings();
-        void remapAnnotationsAfterRename(this.app, this.settings, oldPath, file.path).catch(() => undefined);
-        void remapWorkNotesAfterRename(this.app, this.settings, oldPath, file.path).catch(() => undefined);
-        void remapCitationRegistryAfterRename(this.app, this.settings, oldPath, file.path).catch((error: unknown) => {
-          console.error("Feuillets citation registry rename maintenance", oldPath, file.path, error);
-        });
-        for (const settings of knownProjectContexts()) {
-          void remapCrossReferencesAfterRename(this.app, settings, oldPath, file.path).catch((error: unknown) => {
-            console.error("Feuillets cross-reference store rename maintenance", oldPath, file.path, error);
-          });
-          void remapLayoutAfterRename(this.app, settings, oldPath, file.path).catch((error: unknown) => {
-            if (error instanceof LayoutFileCorruptedError) console.warn("Feuillets layout.json rename maintenance", oldPath, file.path, error);
-          });
-        }
-        /* Content-folder rename/move: keep the mirrored Images resources
-           folder (if any) in sync — across ALL known projects, not only the
-           active one, and at most one owning manuscript root per event (see
-           resolveImageResourceFolderRename, services/image-resources.ts). A
-           failure here must never abort the rest of this Vault rename
-           maintenance. */
-        void syncImageResourceFolderAfterRename(this.app, knownProjectContexts(), oldPath, file.path).catch((error: unknown) => {
-          console.error("Feuillets image resource mirror rename maintenance", oldPath, file.path, error);
-        });
-        /* Single Markdown sheet moved to a different parent folder: its
-           OWN referenced pasted images (if any are eligible — see
-           resolveImageResourceFileMove, services/image-resources.ts) follow
-           it too. A same-directory filename-only rename is already a no-op
-           inside that resolver, so no extra guard is needed here. */
-        void syncImageResourceFileAfterMove(this.app, knownProjectContexts(), oldPath, file.path).catch((error: unknown) => {
-          console.error("Feuillets image resource file move maintenance", oldPath, file.path, error);
-        });
+        const newPath = file.path;
+        const maintain = (): Promise<unknown> => {
+          const jobs: Promise<unknown>[] = [];
+          jobs.push(remapAnnotationsAfterRename(this.app, this.settings, oldPath, newPath).catch(() => undefined));
+          jobs.push(remapWorkNotesAfterRename(this.app, this.settings, oldPath, newPath).catch(() => undefined));
+          jobs.push(remapCitationRegistryAfterRename(this.app, this.settings, oldPath, newPath).catch((error: unknown) => {
+            console.error("Feuillets citation registry rename maintenance", oldPath, newPath, error);
+          }));
+          for (const settings of knownProjectContexts()) {
+            jobs.push(remapCrossReferencesAfterRename(this.app, settings, oldPath, newPath).catch((error: unknown) => {
+              console.error("Feuillets cross-reference store rename maintenance", oldPath, newPath, error);
+            }));
+            jobs.push(remapLayoutAfterRename(this.app, settings, oldPath, newPath).catch((error: unknown) => {
+              if (error instanceof LayoutFileCorruptedError) console.warn("Feuillets layout.json rename maintenance", oldPath, newPath, error);
+            }));
+          }
+          /* Content-folder rename/move: keep the mirrored Images resources
+             folder (if any) in sync — across ALL known projects, not only the
+             active one, and at most one owning manuscript root per event (see
+             resolveImageResourceFolderRename, services/image-resources.ts). A
+             failure here must never abort the rest of this Vault rename
+             maintenance. */
+          jobs.push(syncImageResourceFolderAfterRename(this.app, knownProjectContexts(), oldPath, newPath).catch((error: unknown) => {
+            console.error("Feuillets image resource mirror rename maintenance", oldPath, newPath, error);
+          }));
+          /* Single Markdown sheet moved to a different parent folder: its
+             OWN referenced pasted images (if any are eligible — see
+             resolveImageResourceFileMove, services/image-resources.ts) follow
+             it too. A same-directory filename-only rename is already a no-op
+             inside that resolver, so no extra guard is needed here. */
+          jobs.push(syncImageResourceFileAfterMove(this.app, knownProjectContexts(), oldPath, newPath).catch((error: unknown) => {
+            console.error("Feuillets image resource file move maintenance", oldPath, newPath, error);
+          }));
+          return Promise.all(jobs);
+        };
+        /* Sans attente en cours, la maintenance démarre immédiatement ; sinon
+           elle passe après la précédente. */
+        const pending: Promise<unknown> = (this._renameMaintenance ? this._renameMaintenance.then(maintain) : maintain())
+          .catch((error: unknown) => {
+            console.error("Feuillets rename maintenance", oldPath, newPath, error);
+          })
+          .finally(() => { if (this._renameMaintenance === pending) this._renameMaintenance = undefined; });
+        this._renameMaintenance = pending;
         /* §17/§18 : un dossier renommé/déplacé peut être le propriétaire
            canonique d'un Carnet (nouveau scope, nouveau titre) ou un dossier
            Recherche lié (linkedResearchFolderPath change) — jamais un nouveau
@@ -6073,6 +6120,7 @@ class FeuilletsPlugin extends Plugin {
     let n = 0;
     let changed = 0;
     const failed: string[] = [];
+    const renames: ChapterFolderRename[] = [];
     const concernsFile = (f: TFile): boolean => {
       const fm = this.fmOf(f);
       const title = typeof fm.title === "string" ? fm.title.trim() : "";
@@ -6085,26 +6133,9 @@ class FeuilletsPlugin extends Plugin {
         if (child instanceof TFolder) {
           if (this.roleOfFolder(child) === "chapitre") {
             n++;
-            if (pattern.test(child.name)) {
-              const target = `${prefix} ${n}`;
-              if (child.name !== target) {
-                const destPath = normalizePath(`${f.path}/${target}`);
-                if (!this.app.vault.getAbstractFileByPath(destPath)) {
-                  const oldPath = child.path;
-                  const oldName = child.name;
-                  await this.app.fileManager.renameFile(child, destPath);
-                  if (this.settings.folderPositions[oldPath] !== undefined) {
-                    this.settings.folderPositions[destPath] = this.settings.folderPositions[oldPath];
-                    delete this.settings.folderPositions[oldPath];
-                  }
-                  const savedOrder = this.settings.orders[f.path];
-                  if (savedOrder) {
-                    const idx = savedOrder.indexOf(oldName);
-                    if (idx !== -1) savedOrder[idx] = target;
-                  }
-                  changed++;
-                }
-              }
+            const target = renumberedName(child.name, pattern, n);
+            if (target !== null && target !== child.name) {
+              renames.push({ folder: child, parent: f, from: child.name, to: target });
             }
           } else {
             await walk(child);
@@ -6112,8 +6143,11 @@ class FeuilletsPlugin extends Plugin {
         } else if (this.roleOfFile(child) === "chapitre") {
           n++;
           if (concernsFile(child)) {
-            const target = `${prefix} ${n}`;
-            if (this.titleFor(child) !== target) {
+            const current = this.titleFor(child);
+            const target = renumberedName(current, pattern, n)
+              ?? renumberedName(child.basename, pattern, n)
+              ?? `${prefix} ${n}`;
+            if (current !== target) {
               try {
                 await editFrontmatter(this.app, child, (fm) => { fm.title = target; });
                 changed++;
@@ -6127,9 +6161,55 @@ class FeuilletsPlugin extends Plugin {
       }
     };
     await walk(root);
+    changed += await this.applyChapterFolderRenames(renames);
     if (changed > 0) await this.saveSettings();
     if (failed.length) new Notice([t("notes.properties.saveFailed", { key: "title" }), ...failed].join("\n"));
     return changed;
+  }
+
+  /** Renomme les dossiers-chapitres puis reporte les nouveaux noms dans l'ordre
+   * enregistré, les positions et l'historique d'annulation. */
+  async applyChapterFolderRenames(renames: ChapterFolderRename[]): Promise<number> {
+    if (!renames.length) return 0;
+    /* Instantanés pris AVANT tout renommage : les valeurs finales sont écrites
+       d'un bloc, sans dépendre de ce que la maintenance a déjà remappé. */
+    const before = renames.map((r) => {
+      const oldPath = r.folder.path;
+      return { oldPath, position: this.settings.folderPositions[oldPath] };
+    });
+    const parents = new Map(renames.map((r) => [r.parent, this.settings.orders[r.parent.path]?.slice()]));
+    let done: ChapterFolderRename[];
+    let blocked: ChapterFolderRename[];
+    try {
+      ({ done, blocked } = await renameChapterFolders(this.app, renames, async () => this._renameMaintenance));
+    } catch (error) {
+      console.error("Feuillets: renumbering", error);
+      new Notice(t("main.notice.renumberFailed"));
+      return 0;
+    }
+    const names = new Map<string, Map<string, string>>();
+    const paths: [string, string][] = [];
+    for (const rename of done) {
+      const previous = before[renames.indexOf(rename)];
+      const byName = names.get(rename.parent.path) ?? new Map<string, string>();
+      byName.set(rename.from, rename.to);
+      names.set(rename.parent.path, byName);
+      paths.push([previous.oldPath, rename.folder.path]);
+    }
+    for (const [parent, order] of parents) {
+      const byName = names.get(parent.path);
+      if (order && byName) this.settings.orders[parent.path] = order.map((name) => byName.get(name) ?? name);
+    }
+    for (const [oldPath] of paths) delete this.settings.folderPositions[oldPath];
+    for (const rename of done) {
+      const { position } = before[renames.indexOf(rename)];
+      if (position !== undefined) this.settings.folderPositions[rename.folder.path] = position;
+    }
+    remapMoveHistory(this.moveStack ?? [], paths, names);
+    if (blocked.length) {
+      new Notice([t("main.notice.renumberBlocked"), ...blocked.map((r) => `${r.from} → ${r.to}`)].join("\n"), 10000);
+    }
+    return done.length;
   }
 
   async ensureFolder(path: string): Promise<TAbstractFile> { return ensureFolder(this.app, path); }
