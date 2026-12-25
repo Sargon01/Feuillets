@@ -18,14 +18,29 @@ export type FeuilProjectExportPlan = {
   directories: string[];
 };
 
-type ExternalResearchSource = {
+export type ExternalResearchSource = {
   id: string;
   sourcePath: string;
+};
+
+export type ExternalResearchReference = {
+  binderPath: string;
+  targetPath: string;
+  name: string;
 };
 
 type LinkedResearchResolution = {
   linkedResearch: FeuilProjectLinkedResearch[];
   externalSources: ExternalResearchSource[];
+  externalLinks: ExternalResearchReference[];
+};
+
+export type FeuilProjectManifestSnapshot = {
+  manifest: FeuilProjectManifest;
+  manuscriptRoot: TFolder;
+  projectRoot: TFolder;
+  externalSources: ExternalResearchSource[];
+  externalLinks: ExternalResearchReference[];
 };
 
 export class FeuilProjectExportError extends Error {
@@ -177,6 +192,7 @@ function linkedResearch(
   const externalIds = new Map(Object.values(links).filter((path) => !isInside(path, projectRoot.path)).sort(compare).filter((path, index, paths) => index === 0 || path !== paths[index - 1]).map((path, index) => [path, `research-${String(index + 1).padStart(3, "0")}`]));
   candidates.sort(([leftBinder, leftTarget], [rightBinder, rightTarget]) => compare(leftTarget, rightTarget) || compare(leftBinder, rightBinder));
   const result: FeuilProjectLinkedResearch[] = [];
+  const externalLinks: ExternalResearchReference[] = [];
   for (const [binderPath, researchPath] of candidates) {
     const binderRelative = relativePath(binderPath, manuscriptRoot.path);
     if (isInside(researchPath, projectRoot.path)) {
@@ -185,6 +201,7 @@ function linkedResearch(
       const segments = researchPath.split("/").filter(Boolean);
       const name = segments[segments.length - 1] || "Recherche";
       result.push({ binderPath: binderRelative, target: { kind: "external", id: externalIds.get(researchPath) || fail("ID Research externe introuvable."), name } });
+      externalLinks.push({ binderPath: binderRelative, targetPath: normalizePath(researchPath), name });
     }
   }
   return {
@@ -192,6 +209,7 @@ function linkedResearch(
     externalSources: [...externalIds.entries()]
       .map(([sourcePath, id]) => ({ id, sourcePath }))
       .sort((left, right) => compare(left.id, right.id)),
+    externalLinks,
   };
 }
 
@@ -213,18 +231,20 @@ async function collectProjectTree(
   }
 }
 
-async function archiveCovers(
+export async function archiveCovers(
   app: App,
   meta: ProjectMeta,
   manuscript: TFolder,
   root: TFolder,
   files: Record<string, Uint8Array>,
   directories: string[],
+  entryPrefix = "project",
 ): Promise<void> {
   const copied = new Map<string, string | undefined>();
   const occupied = new Set([...Object.keys(files), ...directories].map(path => path.toLowerCase()));
-  const resources = `project/${relativePath(resourcesFolderPath(app, manuscript), root.path)}`;
-  const destination = Object.prototype.hasOwnProperty.call(files, resources) ? "project" : resources;
+  const resources = `${entryPrefix}/${relativePath(resourcesFolderPath(app, manuscript), root.path)}`;
+  const destination = Object.prototype.hasOwnProperty.call(files, resources) ? entryPrefix : resources;
+  const prefixWithSlash = `${entryPrefix}/`;
   let index = 0;
   for (const owner of coverSettingsOwners(meta)) {
     const cover = owner.fullPageCover;
@@ -247,7 +267,7 @@ async function archiveCovers(
         occupied.add(entry.toLowerCase());
         files[entry] = new Uint8Array(data);
       }
-      copied.set(cover.path, entry?.slice("project/".length));
+      copied.set(cover.path, entry?.slice(prefixWithSlash.length));
     }
     const path = copied.get(cover.path);
     if (path) owner.fullPageCover = { ...cover, path };
@@ -288,13 +308,14 @@ function exportEditorialSettings(settings: FeuilletsSettings, root: string): Feu
   return packets.length || Object.keys(documents).length ? { documents, packets } : undefined;
 }
 
-export async function buildFeuilProjectExportPlan(
+/** Pure in-memory manifest builder shared by `.feuil` exports and ZIP backups (zero binary reads). */
+export function buildFeuilProjectManifestSnapshot(
   app: App,
   settings: FeuilletsSettings,
   createdByVersion: string,
   packageId: string,
   createdAt: string,
-): Promise<FeuilProjectExportPlan> {
+): FeuilProjectManifestSnapshot {
   const manuscriptRoot = getManuscriptRoot(app, settings);
   const projectRoot = getProjectRoot(app, settings);
   if (!manuscriptRoot || !projectRoot) fail("Projet actif introuvable.");
@@ -333,6 +354,25 @@ export async function buildFeuilProjectExportPlan(
       linkedResearch: research.linkedResearch,
     },
   };
+  return {
+    manifest,
+    manuscriptRoot,
+    projectRoot,
+    externalSources: research.externalSources,
+    externalLinks: research.externalLinks,
+  };
+}
+
+export async function buildFeuilProjectExportPlan(
+  app: App,
+  settings: FeuilletsSettings,
+  createdByVersion: string,
+  packageId: string,
+  createdAt: string,
+): Promise<FeuilProjectExportPlan> {
+  const snapshot = buildFeuilProjectManifestSnapshot(app, settings, createdByVersion, packageId, createdAt);
+  const { manifest, manuscriptRoot, projectRoot, externalSources } = snapshot;
+  const meta = settings.projectMeta?.[manuscriptRoot.path];
   const files: Record<string, Uint8Array> = {};
   const directories: string[] = [];
   await collectProjectTree(app, projectRoot, projectRoot, getBackupsRoot(app, manuscriptRoot), files, directories);
@@ -340,7 +380,7 @@ export async function buildFeuilProjectExportPlan(
     await archiveCovers(app, manifest.project.meta, manuscriptRoot, projectRoot, files, directories);
   }
   validateFeuilProjectManifest(manifest);
-  for (const external of research.externalSources) {
+  for (const external of externalSources) {
     const source = app.vault.getAbstractFileByPath(external.sourcePath);
     if (!source || !(source instanceof TFolder) || source.path === "" || source.path === "/") fail(`Research externe introuvable : ${external.sourcePath}`);
     await collectExternalResearchTree(app, source, source, external.id, files, directories);

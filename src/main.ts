@@ -224,11 +224,18 @@ import {
   ProjectBackupCoordinator,
   applyBackupContinuPreferences,
   applyBackupOutlineColumnOrder,
+  getBackupsRoot,
   restoreBackupSheetCarnets,
   readBackupOutlineColumnOrder,
   readBackupFilterPreferences,
 } from "./services/project-backup.js";
+import {
+  BackupRestoreError,
+  restoreProjectFromBackup,
+  type BackupRestoreResult,
+} from "./services/backup-restore.js";
 import { BackupFilterModal } from "./ui/backup-filter-modal.js";
+import { BackupRestoreModal } from "./ui/backup-restore-modal.js";
 import { exportBuiltInTemplates } from "./services/export-templates-custom.js";
 import { activePresetConfig, getOutputFolder, compile, projectMetaFor, listCompiledFilePaths } from "./services/compile-export.js";
 import { ensureDayEntry, compileJournal } from "./services/journal.js";
@@ -527,6 +534,7 @@ function getBackupCoordinator(plugin: FeuilletsPlugin): ProjectBackupCoordinator
     coordinator = new ProjectBackupCoordinator({
       app: plugin.app,
       stateFilePath,
+      createdByVersion: plugin.manifest?.version,
       onStateDegraded: () => {
         emitSettingsWarning(plugin, t("main.notice.backupStateDegraded"));
       },
@@ -1756,6 +1764,11 @@ class FeuilletsPlugin extends Plugin {
       callback: () => this.backupProjectNow(),
     });
     this.addCommand({
+      id: "restore-project-from-backup",
+      name: t("main.cmd.restoreProjectFromBackup"),
+      callback: () => this.openBackupRestoreModal(),
+    });
+    this.addCommand({
       id: "restore-sheet-filters-from-backup",
       name: t("sheetFilters.restoreCommand"),
       checkCallback: (checking) => {
@@ -2229,6 +2242,10 @@ class FeuilletsPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
       if (!(file instanceof TFile)) return;
       this.addSheetCarnetMenuItem(menu, file);
+      if (file.extension.toLowerCase() === "zip") {
+        menu.addItem((item) => item.setTitle(t("backup.restore.menuItem")).setIcon("archive-restore")
+          .onClick(() => { this.openBackupRestoreModal(file); }));
+      }
       const manuscript = file.extension === "zip" && this.getProjectFolder();
       if (manuscript) menu.addItem((item) => item.setTitle(t("carnet.backup.restore")).setIcon("notebook-tabs")
         .onClick(() => { if (this.getProjectFolder() === manuscript) void this.restoreSheetCarnetsFromBackup(file, manuscript); }));
@@ -7945,6 +7962,55 @@ class FeuilletsPlugin extends Plugin {
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       new Notice(t("main.notice.backupFailed", { error: message.slice(0, 200) }));
+    }
+  }
+
+  getActiveBackupFolderPath(): string | null {
+    return getBackupsRoot(this.app, this.getProjectFolder())?.path ?? null;
+  }
+
+  openBackupRestoreModal(initialFile: TFile | null = null): void {
+    new BackupRestoreModal(this.app, this, initialFile).open();
+  }
+
+  async restoreProjectFromBackupFile(file: TFile, destinationRootPath: string): Promise<BackupRestoreResult | null> {
+    try {
+      const data = await this.app.vault.readBinary(file);
+      const usesDefaultSave = this.saveSettings === FeuilletsPlugin.prototype.saveSettings;
+      const result = await restoreProjectFromBackup(this.app, this.settings, data, destinationRootPath, {
+        persistSettings: async () => (
+          usesDefaultSave
+            ? getSettingsPersistence(this).saveSettingsWithStatus()
+            : (await this.saveSettings(), { status: "saved" } as const)
+        ),
+      });
+      await this.switchProject(result.manuscriptRootPath);
+      if (result.warnings.length > 0) {
+        new Notice(
+          t("backup.restore.successPartial", {
+            path: result.projectRootPath,
+            details: result.warnings.join(" • "),
+          }),
+          12000,
+        );
+      } else {
+        new Notice(t("backup.restore.success", { path: result.projectRootPath }), 8000);
+      }
+      return result;
+    } catch (error) {
+      if (error instanceof BackupRestoreError) {
+        if (error.code === "archive-too-large") {
+          new Notice(t("backup.restore.archiveTooLarge"), 10000);
+        } else if (error.code === "destination-exists") {
+          new Notice(t("backup.restore.destinationExists"), 8000);
+        } else {
+          new Notice(t("backup.restore.failed", { message: error.message.slice(0, 220) }), 10000);
+        }
+      } else {
+        const message = error instanceof Error ? error.message : String(error);
+        new Notice(t("backup.restore.failed", { message: message.slice(0, 220) }), 10000);
+      }
+      return null;
     }
   }
 

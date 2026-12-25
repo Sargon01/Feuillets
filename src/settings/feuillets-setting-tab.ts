@@ -79,6 +79,7 @@ type FeuilletsSettingTabPlugin = Omit<Plugin, "settings"> & {
   getVaultConfig(key: string): unknown;
   setVaultConfig(key: string, value: unknown): void;
   backupProjectNow(): Promise<void>;
+  openBackupRestoreModal?(): void;
   hidePanel(key: string): Promise<void>;
 
 };
@@ -466,23 +467,31 @@ export class FeuilletsSettingTab extends PluginSettingTab {
         await this.plugin.saveSettings();
         this.update();
       }));
-    if (!S.backupEnabled) return;
-    new Setting(container).setName(t("settings.backupInterval.name")).addText((input) =>
-      input.setValue(String(S.backupIntervalMinutes)).onChange(async (value) => {
-        const parsed = parseInt(value, 10);
-        S.backupIntervalMinutes = isNaN(parsed) ? 30 : Math.max(1, parsed);
-        await this.plugin.saveSettings();
-      }));
-    new Setting(container)
-      .setName(t("settings.backupKeepCount.name"))
-      .setDesc(t("settings.backupKeepCount.desc"))
-      .addText((input) => input.setValue(String(S.backupKeepCount)).onChange(async (value) => {
-        const parsed = parseInt(value, 10);
-        S.backupKeepCount = isNaN(parsed) ? 5 : Math.max(1, parsed);
-        await this.plugin.saveSettings();
-      }));
-    new Setting(container).setName(t("settings.backupNow.name")).addButton((button) =>
-      button.setButtonText(t("settings.backupNow.btn")).onClick(() => this.plugin.backupProjectNow()));
+    if (S.backupEnabled) {
+      new Setting(container).setName(t("settings.backupInterval.name")).addText((input) =>
+        input.setValue(String(S.backupIntervalMinutes)).onChange(async (value) => {
+          const parsed = parseInt(value, 10);
+          S.backupIntervalMinutes = isNaN(parsed) ? 30 : Math.max(1, parsed);
+          await this.plugin.saveSettings();
+        }));
+      new Setting(container)
+        .setName(t("settings.backupKeepCount.name"))
+        .setDesc(t("settings.backupKeepCount.desc"))
+        .addText((input) => input.setValue(String(S.backupKeepCount)).onChange(async (value) => {
+          const parsed = parseInt(value, 10);
+          S.backupKeepCount = isNaN(parsed) ? 5 : Math.max(1, parsed);
+          await this.plugin.saveSettings();
+        }));
+      new Setting(container).setName(t("settings.backupNow.name")).addButton((button) =>
+        button.setButtonText(t("settings.backupNow.btn")).onClick(() => this.plugin.backupProjectNow()));
+    }
+    if (typeof this.plugin.openBackupRestoreModal === "function") {
+      new Setting(container)
+        .setName(t("settings.backupRestore.name"))
+        .setDesc(t("settings.backupRestore.desc"))
+        .addButton((button) =>
+          button.setButtonText(t("settings.backupRestore.btn")).onClick(() => this.plugin.openBackupRestoreModal?.()));
+    }
   }
   private renderInterfaceCategory(container: HTMLElement): void {
     const S = this.plugin.settings;

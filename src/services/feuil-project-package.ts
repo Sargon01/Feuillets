@@ -100,20 +100,20 @@ function hasControlCharacter(value: string): boolean {
   return false;
 }
 
-function hasOnlySafeKeys(value: unknown): boolean {
+export function hasOnlySafeKeys(value: unknown): boolean {
   if (Array.isArray(value)) return value.every(hasOnlySafeKeys);
   if (!isPlainObject(value)) return true;
   return Object.keys(value).every((key) => !DANGEROUS_MANIFEST_KEYS.has(key) && hasOnlySafeKeys(value[key]));
 }
 
-function isPortableSegment(value: string): boolean {
+export function isPortableSegment(value: string): boolean {
   if (value.length === 0 || value === "." || value === ".." || value.includes("/") || value.includes("\\")) return false;
   if (hasControlCharacter(value) || /[<>:"|?*]/.test(value) || value.endsWith(".") || value.endsWith(" ")) return false;
   const baseName = value.split(".", 1)[0].toUpperCase();
   return !/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(baseName);
 }
 
-function validateRelativePath(value: unknown, allowRoot = false): value is string {
+export function validateRelativePath(value: unknown, allowRoot = false): value is string {
   if (allowRoot && value === ".") return true;
   if (typeof value !== "string" || value.length === 0 || hasControlCharacter(value)) return false;
   if (value.startsWith("/") || value.startsWith("\\") || value.includes("\\")) return false;
@@ -252,13 +252,13 @@ function assertFileData(data: unknown): asserts data is FeuilProjectPackageFile 
   fail("Donnée d’entrée .feuil invalide.");
 }
 
-function archiveSize(entry: JSZip.JSZipObject): number | undefined {
+export function archiveSize(entry: JSZip.JSZipObject): number | undefined {
   const data = (entry as unknown as { _data?: { uncompressedSize?: unknown } })._data;
   const size = data?.uncompressedSize;
   return typeof size === "number" && Number.isSafeInteger(size) && size >= 0 ? size : undefined;
 }
 
-function validateEntryTopology(filePaths: readonly string[], directoryPaths: readonly string[]): void {
+export function validateEntryTopology(filePaths: readonly string[], directoryPaths: readonly string[]): void {
   const files = new Set(filePaths);
   const directories = new Set(directoryPaths);
   for (const path of files) {

@@ -10,11 +10,14 @@ import { normalizeContinuOrder } from "./scrivenings-view-state.js";
 import { isFolderWorkspaceConfigEmpty, workspaceScopeToFolderPath } from "./folder-workspaces.js";
 import { bindPortableSheetCarnets, getSheetCarnetRegistration, portableSheetCarnets, readPortableSheetCarnets, sheetCarnetOwner, type SheetCarnetRegistry } from "../carnet/core/sheet-carnets.js";
 import { relativeScopeToFolderPath } from "../carnet/core/folder-carnets.js";
+import { archiveCovers, buildFeuilProjectManifestSnapshot, type ExternalResearchReference } from "./feuil-project-export.js";
+import { validateFeuilProjectManifest, type FeuilProjectManifest } from "./feuil-project-package.js";
+import { coverImageFile, coverSettingsOwners, isFullPageCover } from "./full-page-cover.js";
 
 /** Dossier des sauvegardes .zip automatiques d'un projet — même convention
  * que _Recherche/_Versions/_Snapshots (voisin du dossier manuscrit s'il y
  * en a un, sinon enfant du dossier projet). */
-type BackupSettings = {
+type BackupSettings = Partial<FeuilletsSettings> & {
   backupEnabled?: boolean;
   backupIntervalMinutes?: number;
   backupKeepCount?: number;
@@ -25,6 +28,23 @@ const BACKUP_READ_CONCURRENCY = 4;
 const FILTERS_ENTRY = "feuillets-project-filters.json";
 const OUTLINE_ENTRY = "feuillets-outline-columns.json";
 const SHEET_CARNETS_ENTRY = "feuillets-sheet-carnets.json";
+export const BACKUP_MANIFEST_ENTRY = "feuillets-backup-manifest.json";
+export const BACKUP_SIDECAR_ENTRIES: ReadonlySet<string> = new Set([
+  BACKUP_MANIFEST_ENTRY,
+  FILTERS_ENTRY,
+  OUTLINE_ENTRY,
+  SHEET_CARNETS_ENTRY,
+]);
+
+export type BackupManifestMetadata = {
+  version: 1;
+  sourceProjectRoot: string;
+  externalResearchReferences: ExternalResearchReference[];
+};
+
+export type BackupManifestEnvelope = FeuilProjectManifest & {
+  backup: BackupManifestMetadata;
+};
 
 export type BackupMode = "auto" | "manual";
 
@@ -50,6 +70,7 @@ export type CreateProjectBackupOptions = {
   now?: Date;
   reservedPaths?: ReadonlySet<string>;
   skipRotation?: boolean;
+  createdByVersion?: string;
 };
 
 const SHA256_K = new Uint32Array([
@@ -351,15 +372,167 @@ export function getBackupsRoot(app: App, root: TFolder | null | undefined): TFol
   return f instanceof TFolder ? f : null;
 }
 
-function collectBackupFiles(folder: TFolder, skipPath: string, out: TFile[]): void {
+function isBackupOnlyFolder(folder: TFolder, skipPath: string): boolean {
+  if (folder.path === skipPath) return true;
+  if (!skipPath.startsWith(`${folder.path}/`)) return false;
+  return folder.children.every((child) => (
+    child instanceof TFolder && isBackupOnlyFolder(child, skipPath)
+  ));
+}
+
+function collectBackupEntries(
+  folder: TFolder,
+  skipPath: string,
+  files: TFile[],
+  directories: TFolder[],
+): void {
   for (const child of folder.children) {
     if (child.path === skipPath) continue;
     if (child instanceof TFolder) {
-      collectBackupFiles(child, skipPath, out);
+      if (isBackupOnlyFolder(child, skipPath)) continue;
+      directories.push(child);
+      collectBackupEntries(child, skipPath, files, directories);
     } else if (child instanceof TFile) {
-      out.push(child);
+      files.push(child);
     }
   }
+}
+
+function emptyBackupDirectories(directories: readonly TFolder[], files: readonly TFile[]): TFolder[] {
+  const occupied = new Set<string>();
+  for (const file of files) {
+    let slash = file.path.lastIndexOf("/");
+    while (slash > 0) {
+      occupied.add(file.path.slice(0, slash));
+      slash = file.path.lastIndexOf("/", slash - 1);
+    }
+  }
+  return directories
+    .filter((dir) => !occupied.has(dir.path))
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+function hasFullBackupManifestSettings(settings: BackupSettings): boolean {
+  return Boolean(
+    settings.projectMeta
+    && (settings.orders !== undefined || settings.level1Role !== undefined || settings.chapterNumbering !== undefined),
+  );
+}
+
+function scopedManifestSettings(root: TFolder, settings: BackupSettings): FeuilletsSettings {
+  const meta = settings.projectMeta?.[root.path];
+  const level1Role = meta?.level1Role === "parties" || meta?.level1Role === "chapitres"
+    ? meta.level1Role
+    : settings.level1Role === "parties" || settings.level1Role === "chapitres"
+      ? settings.level1Role
+      : "chapitres";
+  return {
+    ...settings,
+    projectFolder: root.path,
+    level1Role,
+    orders: settings.orders ?? {},
+    folderPositions: settings.folderPositions ?? {},
+    folderGoals: settings.folderGoals ?? {},
+    projectMeta: settings.projectMeta ?? {},
+  } as FeuilletsSettings;
+}
+
+function newBackupPackageId(): string {
+  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `backup-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+async function buildBackupManifestPayload(
+  app: App,
+  root: TFolder,
+  base: TFolder,
+  settings: BackupSettings,
+  files: readonly TFile[],
+  directories: readonly TFolder[],
+  options: {
+    now: Date;
+    createdByVersion?: string;
+    includeExternalCoverBinaries: boolean;
+  },
+): Promise<{
+  envelope: BackupManifestEnvelope;
+  deterministicContent: string;
+  extraCoverFiles: Record<string, Uint8Array>;
+} | null> {
+  if (!hasFullBackupManifestSettings(settings)) return null;
+  if (base.path === "" || base.path === "/") return null;
+
+  const scoped = scopedManifestSettings(root, settings);
+  const snapshot = buildFeuilProjectManifestSnapshot(
+    app,
+    scoped,
+    options.createdByVersion?.trim() || "4.6.2",
+    options.includeExternalCoverBinaries ? newBackupPackageId() : "fingerprint",
+    options.includeExternalCoverBinaries ? options.now.toISOString() : "1970-01-01T00:00:00.000Z",
+  );
+  const { manifest, externalLinks } = snapshot;
+
+  // Never silently copy external documentary folders into backup ZIPs:
+  // keep internal project links in manifest.project.linkedResearch and record
+  // external documentary associations explicitly as references.
+  manifest.project.linkedResearch = manifest.project.linkedResearch.filter((item) => item.target.kind === "project");
+
+  const registry = settings.projectMeta?.[root.path]?.sheetCarnets;
+  if (registry && Object.keys(registry).length > 0) {
+    manifest.project.meta.sheetCarnets = {
+      version: 1,
+      sourceRoot: base.path,
+      entries: portableSheetCarnets(app.vault, root, registry),
+    };
+  }
+
+  const extraCoverFiles: Record<string, Uint8Array> = {};
+  const externalCoverStats: string[] = [];
+  if (coverSettingsOwners(manifest.project.meta).some((owner) => owner.fullPageCover !== undefined)) {
+    if (options.includeExternalCoverBinaries) {
+      const existingFiles: Record<string, Uint8Array> = {};
+      for (const file of files) existingFiles[file.path] = new Uint8Array(0);
+      const dirPaths = directories.map((dir) => dir.path);
+      await archiveCovers(app, manifest.project.meta, root, base, existingFiles, dirPaths, base.path);
+      for (const [entryPath, data] of Object.entries(existingFiles)) {
+        if (data.byteLength > 0) extraCoverFiles[entryPath] = data;
+      }
+    } else {
+      for (const owner of coverSettingsOwners(manifest.project.meta)) {
+        const cover = owner.fullPageCover;
+        if (!isFullPageCover(cover)) {
+          delete owner.fullPageCover;
+          continue;
+        }
+        if (cover.path.startsWith(`${base.path}/`)) {
+          owner.fullPageCover = { ...cover, path: cover.path.slice(base.path.length + 1) };
+        } else {
+          const coverFile = coverImageFile(app, cover.path);
+          const size = typeof coverFile?.stat?.size === "number" ? coverFile.stat.size : -1;
+          const mtime = typeof coverFile?.stat?.mtime === "number" ? coverFile.stat.mtime : -1;
+          externalCoverStats.push(`${cover.path}\0${size}\0${mtime}`);
+        }
+      }
+    }
+  }
+
+  if (options.includeExternalCoverBinaries) {
+    validateFeuilProjectManifest(manifest);
+  }
+
+  const backup: BackupManifestMetadata = {
+    version: 1,
+    sourceProjectRoot: base.path,
+    externalResearchReferences: externalLinks,
+  };
+  const envelope: BackupManifestEnvelope = { ...manifest, backup };
+  const deterministicContent = JSON.stringify({
+    project: manifest.project,
+    backup,
+    externalCoverStats,
+  });
+  return { envelope, deterministicContent, extraCoverFiles };
 }
 
 async function addFilesToZipBounded(app: App, zip: JSZip, files: readonly TFile[]): Promise<void> {
@@ -461,10 +634,15 @@ export function computeProjectBackupFingerprint(
   const base = getBackupSourceRoot(root);
   const backupsPath = backupsPathOverride ?? getBackupsRoot(app, root)?.path ?? feuilletsAuxiliaryPath(root, "backups");
   const files: TFile[] = [];
-  collectBackupFiles(base, backupsPath, files);
+  const directories: TFolder[] = [];
+  collectBackupEntries(base, backupsPath, files, directories);
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  directories.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 
   const parts: string[] = [`root:${root.path}\nbase:${base.path}\n`];
+  for (const dir of directories) {
+    parts.push(`D\0${dir.path}\n`);
+  }
   for (const file of files) {
     const size = typeof file.stat?.size === "number" ? file.stat.size : -1;
     const mtime = typeof file.stat?.mtime === "number" ? file.stat.mtime : -1;
@@ -472,6 +650,45 @@ export function computeProjectBackupFingerprint(
   }
   for (const entry of buildBackupMetadataPayloads(app, root, settings)) {
     parts.push(`M\0${entry.name}\0${entry.content}\n`);
+  }
+  if (hasFullBackupManifestSettings(settings) && base.path !== "" && base.path !== "/") {
+    try {
+      const scoped = scopedManifestSettings(root, settings);
+      const snapshot = buildFeuilProjectManifestSnapshot(app, scoped, "fingerprint", "fingerprint", "1970-01-01T00:00:00.000Z");
+      snapshot.manifest.project.linkedResearch = snapshot.manifest.project.linkedResearch.filter((item) => item.target.kind === "project");
+      const registry = settings.projectMeta?.[root.path]?.sheetCarnets;
+      if (registry && Object.keys(registry).length > 0) {
+        snapshot.manifest.project.meta.sheetCarnets = {
+          version: 1,
+          sourceRoot: base.path,
+          entries: portableSheetCarnets(app.vault, root, registry),
+        };
+      }
+      const externalCoverStats: string[] = [];
+      for (const owner of coverSettingsOwners(snapshot.manifest.project.meta)) {
+        const cover = owner.fullPageCover;
+        if (!isFullPageCover(cover)) {
+          delete owner.fullPageCover;
+          continue;
+        }
+        if (cover.path.startsWith(`${base.path}/`)) {
+          owner.fullPageCover = { ...cover, path: cover.path.slice(base.path.length + 1) };
+        } else {
+          const coverFile = coverImageFile(app, cover.path);
+          const size = typeof coverFile?.stat?.size === "number" ? coverFile.stat.size : -1;
+          const mtime = typeof coverFile?.stat?.mtime === "number" ? coverFile.stat.mtime : -1;
+          externalCoverStats.push(`${cover.path}\0${size}\0${mtime}`);
+        }
+      }
+      parts.push(`B\0${JSON.stringify({
+        project: snapshot.manifest.project,
+        sourceProjectRoot: base.path,
+        externalResearchReferences: snapshot.externalLinks,
+        externalCoverStats,
+      })}\n`);
+    } catch {
+      // Fall back to file + legacy metadata payloads if manifest snapshot cannot be built.
+    }
   }
   return sha256Hex(parts.join(""));
 }
@@ -552,17 +769,32 @@ export async function createProjectBackup(
 
   const zip = new JSZip();
   const files: TFile[] = [];
-  collectBackupFiles(base, backupsPath, files);
+  const directories: TFolder[] = [];
+  collectBackupEntries(base, backupsPath, files, directories);
   await addFilesToZipBounded(app, zip, files);
+  for (const emptyDir of emptyBackupDirectories(directories, files)) {
+    zip.file(`${emptyDir.path}/`, "", { createFolders: false, dir: true });
+  }
   for (const entry of buildBackupMetadataPayloads(app, root, settings)) {
     zip.file(entry.name, entry.content);
+  }
+  const nowDate = options.now ?? new Date();
+  const manifestPayload = await buildBackupManifestPayload(app, root, base, settings, files, directories, {
+    now: nowDate,
+    createdByVersion: options.createdByVersion,
+    includeExternalCoverBinaries: true,
+  });
+  if (manifestPayload) {
+    for (const [coverPath, coverData] of Object.entries(manifestPayload.extraCoverFiles)) {
+      zip.file(coverPath, coverData);
+    }
+    zip.file(BACKUP_MANIFEST_ENTRY, JSON.stringify(manifestPayload.envelope));
   }
   const data = await zip.generateAsync({ type: "arraybuffer" });
   if (!isValidZipBuffer(data)) {
     throw new Error("Generated backup archive is empty or invalid");
   }
 
-  const nowDate = options.now ?? new Date();
   const destPath = allocateUniqueBackupPath(app, backupsPath, base.name, nowDate, options.reservedPaths);
   const created = await app.vault.createBinary(destPath, data);
 
@@ -613,6 +845,7 @@ export type ProjectBackupCoordinatorOptions = {
   stateFilePath: string | null;
   now?: () => number;
   onStateDegraded?: (error: unknown) => void;
+  createdByVersion?: string;
 };
 
 /**
@@ -629,6 +862,7 @@ export class ProjectBackupCoordinator {
   private readonly stateFilePath: string | null;
   private readonly now: () => number;
   private readonly onStateDegraded?: (error: unknown) => void;
+  private readonly createdByVersion?: string;
   private readonly inFlightByProject = new Map<string, Promise<BackupRunResult>>();
   private readonly memoryStateByProject = new Map<string, ProjectBackupStateEntry>();
   private readonly dirtyTokenByBasePath = new Map<string, number>();
@@ -642,6 +876,7 @@ export class ProjectBackupCoordinator {
     this.stateFilePath = options.stateFilePath ? normalizePath(options.stateFilePath) : null;
     this.now = options.now ?? (() => Date.now());
     this.onStateDegraded = options.onStateDegraded;
+    this.createdByVersion = options.createdByVersion;
   }
 
   /** Marks a project as dirty when a non-backup file changes under its base path. */
@@ -815,6 +1050,7 @@ export class ProjectBackupCoordinator {
       now: new Date(nowMs),
       reservedPaths: this.reservedPaths,
       skipRotation: true,
+      createdByVersion: this.createdByVersion,
     });
     this.reservedPaths.add(archivePath);
     try {
