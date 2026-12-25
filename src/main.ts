@@ -1434,7 +1434,7 @@ class FeuilletsPlugin extends Plugin {
     this.addCommand({
       id: "open-progression",
       name: t("main.cmd.openStatsPanel"),
-      callback: () => { void this.activateJournal(); },
+      callback: () => { void this.activateStats(); },
     });
     this.addCommand({
       id: "open-journal",
@@ -7654,10 +7654,14 @@ class FeuilletsPlugin extends Plugin {
   }
 
   async activateSidebarView(tabId = "project"): Promise<void> {
+    const resolvedTab = tabId === "analyse" ? "stats" : tabId;
+    const hidden = resolvedTab === "stats"
+      ? this.isPanelHidden("stats") || this.isPanelHidden("analyse")
+      : this.isPanelHidden(resolvedTab);
     if (
-      (tabId === "notes" || tabId === "research" || tabId === "journal" ||
-        tabId === "project" || tabId === "analyse" || tabId === "relecture" || tabId === "carnets") &&
-      this.isPanelHidden(tabId)
+      (resolvedTab === "notes" || resolvedTab === "research" || resolvedTab === "journal" ||
+        resolvedTab === "project" || resolvedTab === "stats" || resolvedTab === "relecture" || resolvedTab === "carnets") &&
+      hidden
     ) {
       new Notice(t("sidebar.notice.tabHidden"));
       return;
@@ -7673,9 +7677,10 @@ class FeuilletsPlugin extends Plugin {
     }
     if (leaf) {
       void workspace.revealLeaf(leaf);
+      if (leaf.isDeferred) await leaf.loadIfDeferred();
       const view = leaf.view as View & { activeTab?: string; render?: () => Promise<void> };
-      if (view && tabId) {
-        view.activeTab = tabId;
+      if (view && resolvedTab) {
+        view.activeTab = resolvedTab;
         if (typeof view.render === "function") {
           await view.render();
         }
@@ -7790,6 +7795,7 @@ class FeuilletsPlugin extends Plugin {
    * fusion ultérieure qui a reséparé les deux onglets. */
   async activateDocxReview() { return this.activateSidebarView("relecture"); }
   async activateJournal() { return this.activateSidebarView("journal"); }
+  async activateStats() { return this.activateSidebarView("stats"); }
   async activateProject() { return this.activateSidebarView("project"); }
   /** Ouvre une page précise d'Édition dans le panneau droit unifié.
    * `activateSidebarView("project")` reste l'unique chemin de création/
