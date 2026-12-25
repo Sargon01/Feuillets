@@ -1,7 +1,8 @@
 import { parser } from "@lezer/markdown";
 import { frenchTypography } from "./core.js";
 
-export type LiveTypographySettings = Pick<FeuilletsSettings, "liveApostrophe" | "liveEllipsis">;
+export type LiveTypographySettings = Pick<FeuilletsSettings, "liveApostrophe" | "liveEllipsis"> &
+  Partial<Pick<FeuilletsSettings, "liveGuillemets" | "liveDashes">>;
 export interface TypographyChange { from: number; to: number; insert: string }
 
 /** Markdown is parsed only to identify exclusions. The existing typography
@@ -27,7 +28,7 @@ function protectedRanges(text: string): { from: number; to: number }[] {
     /\b(?:[a-z][a-z\d+.-]*:\/\/|mailto:|www\.)[^\s<>]+/gi,
     /\b[\w.-]+\s*=\s*(?:'[^'\n]*(?:'|$)|"[^"\n]*(?:"|$))/gm,
     /\$\$[\s\S]*?(?:\$\$|$)|\$[^$\n]+\$/g,
-    /\\['.]/g,
+    /\\['."-]/g,
     /^[ \t\u00a0]+\r?$/gm,
   ]) {
     for (const match of text.matchAll(expression)) ranges.push({ from: match.index, to: match.index + match[0].length });
@@ -65,6 +66,7 @@ export function liveTypographyChanges(
   settings: LiveTypographySettings,
   paste: boolean,
   plain?: string,
+  autoPairedQuote = false,
 ): TypographyChange[] {
   const protectedText = protectedRanges(text);
   const allowed = (from: number, to: number) => !protectedText.some((range) => from < range.to && to > range.from);
@@ -72,6 +74,28 @@ export function liveTypographyChanges(
   const changes: TypographyChange[] = [];
   for (const range of inserted) {
     const pastedText = text.slice(range.from, range.to);
+    if (!paste && settings.liveGuillemets && (pastedText === '"' || (autoPairedQuote && pastedText === '""'))) {
+      if (allowed(range.from, range.to)) {
+        const before = range.from > 0 ? text[range.from - 1] : "";
+        const opening = before === "" || /[\s([«—–-]/.test(before);
+        changes.push({ from: range.from, to: range.to, insert: opening ? "\u00AB\u00A0" : "\u00A0\u00BB" });
+      }
+      continue;
+    }
+    if (!paste && settings.liveDashes && pastedText === " ") {
+      if (range.from >= 3 && text.slice(range.from - 3, range.from) === "---" && text[range.from - 4] !== "-") {
+        if (allowed(range.from - 3, range.to)) {
+          changes.push({ from: range.from - 3, to: range.to, insert: "\u2014\u00A0" });
+        }
+        continue;
+      }
+      if (range.from >= 2 && text.slice(range.from - 2, range.from) === "--" && text[range.from - 3] !== "-") {
+        if (allowed(range.from - 2, range.to)) {
+          changes.push({ from: range.from - 2, to: range.to, insert: "\u2013\u00A0" });
+        }
+        continue;
+      }
+    }
     const alignedPlain = paste && plain !== undefined &&
       pastedText.replace(/\u00a0/g, " ") === plain.replace(/\u00a0/g, " ") ? plain : undefined;
     const wordSpaces = [...pastedText.matchAll(/[ \u00a0]/g)].filter((match) => spaceKey(pastedText, match.index, match.index + 1));

@@ -14,6 +14,7 @@ import { resolveExportTemplateV2 } from "./export-templates-custom.js";
 import { shouldGenerateGenericTitlePage } from "./export-template-v2.js";
 import { templateV2ToEpubCss } from "./export-template-v2-css.js";
 import { escapeXml } from "../utils/xml.js";
+import { getLocale } from "../i18n/index.js";
 import type { ContentVariant } from "./content-variants.js";
 
 type ExportSegment = {
@@ -111,7 +112,7 @@ export async function exportEpub(app: App, settings: FeuilletsSettings, { markdo
   }
   const bodyXhtml = serializeXhtmlBody(containerEl);
   const css = templateV2ToEpubCss(template) + FRONT_PAGE_CSS + DOCUMENT_LAYOUT_EXPORT_CSS + "\n" + CITATION_RENDER_CSS;
-  const lang = settings.epubLanguage || "fr";
+  const lang = settings.epubLanguage || getLocale();
   /* Pas de page de titre générique si l'autrice a déjà composé sa propre
      page Front de type "titre" — voir même choix dans export-docx.js. */
   const hasAuthoredTitlePage = !!(segments && segments.some((s) => s.frontType === "titre"));

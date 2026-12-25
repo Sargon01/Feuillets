@@ -10,6 +10,7 @@ export interface TypographyState {
 interface TypographyTransaction {
   startState: TypographyState;
   newDoc: TypographyState["doc"];
+  newSelection: { main: { from: number; to: number } };
   docChanged: boolean;
   isUserEvent(event: string): boolean;
   changes: {
@@ -60,23 +61,45 @@ export function createLiveTypographyExtension(
       const snapshot = paste ? clipboard.get(tr.startState) : undefined;
       if (snapshot?.skip || snapshot?.event.defaultPrevented) return tr;
       const corrections: TypographyChange[] = [];
+      let autoPairSelectionTarget: number | null = null;
       tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
         const input = inserted.toString();
         const options = settings();
+        const autoPairedQuote = !paste
+          && input === '""'
+          && tr.newSelection.main.from === tr.newSelection.main.to
+          && tr.newSelection.main.from === fromB + 1;
         if (!(options.liveApostrophe && input.includes("'")) &&
           !(options.liveEllipsis && tr.newDoc.sliceString(Math.max(0, fromB - 2), toB).includes("...")) &&
+          !(!paste && options.liveGuillemets && (input === '"' || autoPairedQuote)) &&
+          !(!paste && options.liveDashes && input === " " && tr.newDoc.sliceString(Math.max(0, fromB - 2), fromB) === "--") &&
           !(paste && snapshot?.plain !== undefined && input.includes("\u00a0"))) return;
         const segment = context(tr.startState, fromA, toA);
         if (!segment) return;
         const from = tr.changes.mapPos(segment.from, -1);
         const to = tr.changes.mapPos(segment.to, 1);
         const text = tr.newDoc.sliceString(from, to);
-        for (const change of liveTypographyChanges(text, [{ from: fromB - from, to: toB - from }], options, paste, snapshot?.plain)) {
-          corrections.push({ ...change, from: change.from + from, to: change.to + from });
+        for (const change of liveTypographyChanges(
+          text,
+          [{ from: fromB - from, to: toB - from }],
+          options,
+          paste,
+          snapshot?.plain,
+          autoPairedQuote,
+        )) {
+          const absFrom = change.from + from;
+          const absTo = change.to + from;
+          corrections.push({ ...change, from: absFrom, to: absTo });
+          if (autoPairedQuote && absFrom === fromB && absTo === toB) {
+            autoPairSelectionTarget = absFrom + change.insert.length;
+          }
         }
       });
       if (!corrections.length) return tr;
       corrections.sort((a, b) => a.from - b.from);
+      if (autoPairSelectionTarget !== null && corrections.length === 1) {
+        return [tr, { changes: corrections, selection: { anchor: autoPairSelectionTarget }, sequential: true }];
+      }
       return [tr, { changes: corrections, sequential: true }];
     }),
   ];

@@ -2525,16 +2525,10 @@ class FeuilletsPlugin extends Plugin {
       (event) => {
         const k = event.key;
         if (k !== "Enter") this._pendingParagraphBreak = undefined;
-        if (k !== '"' && k !== "Enter" && k !== " ") return;
+        if (k !== "Enter") return;
         if (event.defaultPrevented || event.isComposing) return;
         const S = this.settings;
-        if (
-          !S.liveGuillemets &&
-          !S.liveDashes &&
-          !S.liveTwoEnters &&
-          !S.liveDoubleEnter
-        )
-          return;
+        if (!S.liveTwoEnters && !S.liveDoubleEnter) return;
         if (event.ctrlKey || event.metaKey || event.altKey) return;
         const target = event.target as HTMLElement | null;
         if (!target || !target.closest || !target.closest(".cm-editor")) return;
@@ -2550,7 +2544,7 @@ class FeuilletsPlugin extends Plugin {
         const editor = mdView.editor;
         const cursor = editor.getCursor();
 
-        if (event.key === "Enter" && this._pendingParagraphBreak) {
+        if (this._pendingParagraphBreak) {
           const pending = this._pendingParagraphBreak;
           this._pendingParagraphBreak = undefined;
           if (
@@ -2568,23 +2562,7 @@ class FeuilletsPlugin extends Plugin {
           }
         }
 
-        if (event.key === '"' && S.liveGuillemets) {
-          event.preventDefault();
-          const before = cursor.ch > 0
-            ? editor.getRange({ line: cursor.line, ch: cursor.ch - 1 }, cursor)
-            : "";
-          const opening = before === "" || /[\s([«—–-]/.test(before);
-          if (opening) {
-            editor.replaceRange("\u00AB\u00A0", cursor);
-          } else {
-            editor.replaceRange("\u00A0\u00BB", cursor);
-          }
-          editor.setCursor({ line: cursor.line, ch: cursor.ch + 2 });
-        } else if (
-          event.key === "Enter" &&
-          (S.liveTwoEnters || S.liveDoubleEnter) &&
-          !editor.somethingSelected()
-        ) {
+        if ((S.liveTwoEnters || S.liveDoubleEnter) && !editor.somethingSelected()) {
           if (event.shiftKey) {
             event.preventDefault();
             event.stopPropagation();
@@ -2602,20 +2580,6 @@ class FeuilletsPlugin extends Plugin {
               editor.setCursor(nextCursor);
               if (S.liveDoubleEnter) this._pendingParagraphBreak = { editor, cursor: nextCursor };
             }
-          }
-        } else if (event.key === " " && S.liveDashes) {
-          const back3 = cursor.ch >= 3
-            ? editor.getRange({ line: cursor.line, ch: cursor.ch - 3 }, cursor)
-            : "";
-          const back2 = cursor.ch >= 2
-            ? editor.getRange({ line: cursor.line, ch: cursor.ch - 2 }, cursor)
-            : "";
-          if (back3 === "---") {
-            event.preventDefault();
-            editor.replaceRange("\u2014\u00A0", { line: cursor.line, ch: cursor.ch - 3 }, cursor);
-          } else if (back2 === "--") {
-            event.preventDefault();
-            editor.replaceRange("\u2013\u00A0", { line: cursor.line, ch: cursor.ch - 2 }, cursor);
           }
         }
       },

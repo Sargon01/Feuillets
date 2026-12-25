@@ -35,7 +35,10 @@ export function resolveEditorialDocument(app: App, settings: FeuilletsSettings, 
 
 export function editorialComposition(settings: FeuilletsSettings, file: TFile) {
   const value = settings.editorialDocuments?.[file.path];
-  return { automaticTitle: value?.automaticTitle === true, frenchTypography: value?.frenchTypography !== false };
+  return {
+    automaticTitle: value?.automaticTitle === true,
+    frenchTypography: value?.frenchTypography ?? Boolean(settings.exportFrenchTypography),
+  };
 }
 
 export function editorialTemplate(settings: FeuilletsSettings, file: TFile): ExportTemplateV2 {

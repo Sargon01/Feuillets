@@ -10,7 +10,7 @@ import { exportDocx } from "./export-docx.js";
 import { resolveExportTemplateV2 } from "./export-templates-custom.js";
 import { exportFileName } from "./export-destination.js";
 import type { CslCitationHost } from "./csl-citation-host.js";
-import { t } from "../i18n/index.js";
+import { getLocale, t } from "../i18n/index.js";
 
 export interface EditorialPacket {
   name: string;
@@ -227,7 +227,7 @@ export function preparePacketOutputs(
           oversizedPages.push(...part.oversizedPages.map((page) => page + pageOffset));
         }
         pageOffset += part.totalPages;
-        parts.push({ html: part.pagesHtml, css: part.css, lang: scopedSettings.epubLanguage || "fr",
+        parts.push({ html: part.pagesHtml, css: part.css, lang: scopedSettings.epubLanguage || getLocale(),
           size: part.geometry.size, orientation: part.geometry.orientation });
       }
       if (oversizedPages.length > 0) {

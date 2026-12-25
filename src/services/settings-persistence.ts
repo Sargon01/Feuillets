@@ -1,6 +1,7 @@
 import { normalizePath } from "obsidian";
 import { normalizeCarnetDefaultStyles } from "../carnet/core/default-styles.js";
 import { DEFAULT_SETTINGS, type DefaultSettings } from "../default-settings.js";
+import { detectLocale, type Locale } from "../i18n/index.js";
 import { migrateLegacyProjectTypes, migrateLegacyTaxonomyEntries } from "./project-settings.js";
 import { migrateLegacySheetFilters } from "./sheet-filters.js";
 import type { TaxonomyEntry } from "./project-taxonomy.js";
@@ -104,8 +105,14 @@ export function cloneJsonValue<T>(value: T): T {
   return out as T;
 }
 
-export function createFreshDefaultSettings(): FeuilletsSettings {
-  return cloneJsonValue(DEFAULT_SETTINGS) as unknown as FeuilletsSettings;
+export function createFreshDefaultSettings(locale?: Locale): FeuilletsSettings {
+  const resolved = locale ?? detectLocale();
+  const fresh = cloneJsonValue(DEFAULT_SETTINGS) as unknown as FeuilletsSettings;
+  const isFrench = resolved === "fr";
+  fresh.liveGuillemets = isFrench;
+  fresh.exportFrenchTypography = isFrench;
+  fresh.epubLanguage = resolved;
+  return fresh;
 }
 
 function createBaselineDefaultSettings(): FeuilletsSettings {
@@ -212,7 +219,8 @@ export function normalizeLoadedSettings(
   }
   for (const [key] of legacyAutoOpenPanels) delete data[key];
 
-  const settings: FeuilletsSettings = Object.assign(createFreshDefaultSettings(), data);
+  const locale = detectLocale(typeof data.language === "string" ? { language: data.language } : undefined);
+  const settings: FeuilletsSettings = Object.assign(createFreshDefaultSettings(locale), data);
   // Preserve legacy pre-4.6.2 data.json files that omitted `autoRename` (whose
   // historical default was `true`), while fresh installs keep `DEFAULT_SETTINGS.autoRename = false`.
   if (Object.keys(data).length > 0 && !hasOwn("autoRename")) {

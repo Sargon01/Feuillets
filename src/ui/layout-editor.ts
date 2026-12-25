@@ -1049,7 +1049,7 @@ export class LayoutEditor {
        settings.exportFrenchTypography, JAMAIS le gabarit ExportTemplateV2 :
        ce réglage reste global au plugin, pas une propriété par gabarit. */
     new Setting(insp).setName(t("settings.exportFrenchTypography.name")).addToggle((c) =>
-      c.setValue(this.plugin.settings.exportFrenchTypography !== false).onChange(async (v) => {
+      c.setValue(Boolean(this.plugin.settings.exportFrenchTypography)).onChange(async (v) => {
         this.plugin.settings.exportFrenchTypography = v;
         await this.plugin.saveSettings();
         this.notifyChange();
