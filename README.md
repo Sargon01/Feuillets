@@ -8,7 +8,7 @@ Feuillets brings writing, structure, research, revision, and editorial productio
 
 Go to [installation](#installation), [try Candide](docs/DISCOVER.md#discover-feuillets-in-five-minutes-with-candide), or browse the [guides](docs/README.md).
 
-**Feuillets 4.6.1** shows cumulative word counts for folders and subfolders in **Outline** and lets you edit folder metadata directly (synopsis or summary according to the project planning field, status, label, tags, and custom properties), synced with **Board** and creating a missing folder note only on explicit input. [Release notes](CHANGELOG.md#461) · [Binder and Outline](docs/BINDER-AND-NAVIGATION.md#binder-outline-and-continuous) · [Compatibility and limits](docs/COMPATIBILITY-AND-LIMITS.md)
+**Feuillets 4.6.2** strengthens day-to-day reliability: safeguarded concurrent settings persistence, collision-safe chapter renumbering, deduplicated automatic ZIP backups with complete non-destructive restoration into a new folder, locale-aware typography unified across Sheet and Continuous, and corrected Stats command routing. [Release notes](CHANGELOG.md#462) · [Binder and Outline](docs/BINDER-AND-NAVIGATION.md#binder-outline-and-continuous) · [Compatibility and limits](docs/COMPATIBILITY-AND-LIMITS.md)
 
 ## Choose a workflow
 
@@ -64,7 +64,7 @@ See [installation and integrations](docs/COMPANIONS-AND-INTEGRATIONS.md). You ca
 
 ## Installation
 
-Feuillets 4.6.1 requires **Obsidian 1.13.0 or later**.
+Feuillets 4.6.2 requires **Obsidian 1.13.0 or later**.
 
 ### Community plugins
 
@@ -72,7 +72,7 @@ Open **Settings → Community plugins → Browse**, search for **Feuillets**, th
 
 ### Manual installation
 
-Download `main.js`, `manifest.json`, and `styles.css` from the [4.6.1 release](https://github.com/Sargon01/Feuillets/releases/tag/4.6.1). Place the three files in `.obsidian/plugins/feuillets/` in your vault, reload Obsidian, and enable Feuillets under Community plugins.
+Download `main.js`, `manifest.json`, and `styles.css` from the [4.6.2 release](https://github.com/Sargon01/Feuillets/releases/tag/4.6.2). Place the three files in `.obsidian/plugins/feuillets/` in your vault, reload Obsidian, and enable Feuillets under Community plugins.
 
 ## Documentation
 

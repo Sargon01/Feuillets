@@ -1,10 +1,10 @@
 # Compatibilité et limites
 
-[English](COMPATIBILITY-AND-LIMITS.md) · [Documentation](README.md) · Feuillets 4.6.1
+[English](COMPATIBILITY-AND-LIMITS.md) · [Documentation](README.md) · Feuillets 4.6.2
 
 ## Plateformes
 
-Feuillets 4.6.1 requiert Obsidian 1.13.0 ou ultérieur. Les fonctions marquées « accessibles » sur mobile sont déduites des manifestes et des chemins du code. Leur disponibilité ne constitue pas un résultat de recette sur appareil. Les rapports de [validation](README.md#archives-et-notes-de-version--archives-and-release-notes) nomment les environnements et scénarios effectivement observés.
+Feuillets 4.6.2 requiert Obsidian 1.13.0 ou ultérieur. Les fonctions marquées « accessibles » sur mobile sont déduites des manifestes et des chemins du code. Leur disponibilité ne constitue pas un résultat de recette sur appareil. Les rapports de [validation](README.md#archives-et-notes-de-version--archives-and-release-notes) nomment les environnements et scénarios effectivement observés.
 
 | Plateforme | Flux et contraintes |
 |---|---|

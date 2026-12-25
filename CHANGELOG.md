@@ -2,6 +2,26 @@
 
 Toutes les évolutions notables du plugin sont consignées ici.
 
+## 4.6.2
+
+### Français
+
+- **Persistance concurrente des réglages**. Prise en charge d’`onExternalSettingsChange()`, sérialisation des lectures et écritures de `data.json`, réconciliation des modifications indépendantes par unités sémantiques cohérentes, protection contre les fichiers absents ou illisibles, et préservation durable d’un instantané en cas de conflit structurel sans écrasement silencieux.
+- **Renumérotation des chapitres fiabilisée**. Prévalidation des collisions (y compris sur les systèmes de fichiers insensibles à la casse), préservation de la casse et des espacements choisis, exclusion cohérente des pages liminaires (`Front`), maintien synchronisé des références internes et récupération explicite en cas d’échec ; l’option est désactivée par défaut pour les nouvelles installations tout en préservant les préférences existantes.
+- **Sauvegardes automatiques ZIP fiabilisées**. Déclenchement uniquement lorsque le contenu ou les métadonnées structurelles ont réellement changé, noms d’archives uniques, validation complète avant rotation et protection de la rétention même en mode dégradé.
+- **Restauration complète d’une sauvegarde ZIP**. Nouvelle opération de restauration d’une archive ZIP dans un nouveau dossier sans écraser l’original, avec contrôle d’intégrité CRC32, remappage des références internes, préservation de l’ordre, des carnets, des ressources et de la composition, et avertissement explicite pour les archives historiques sans manifeste.
+- **Cohérence typographique par locale**. Valeurs par défaut des guillemets français, de la typographie française à l’export (y compris pour les documents éditoriaux) et de la langue d’export adaptées à la locale sans écraser les préférences explicites ; unification de la saisie des guillemets et tirets entre **Feuillet** et **Continu** via l’extension CodeMirror commune, sans altération au collage ni dans les zones protégées.
+- **Routage des commandes du panneau latéral**. La commande **Ouvrir le panneau Statistiques** (`feuillets:open-progression`) ouvre désormais l’onglet **Statistiques** (`stats`), respecte le masquage des onglets, gère l’ancien identifiant `analyse` et hydrate les vues différées ; les identifiants et raccourcis existants sont préservés.
+
+### English
+
+- **Concurrent settings persistence safeguards**. Implemented `onExternalSettingsChange()`, serialized `data.json` reads and writes, reconciled non-overlapping edits across coherent semantic units, guarded against missing or unreadable files, and persisted durable conflict snapshots instead of silently overwriting external changes.
+- **Hardened chapter renumbering**. Prevalidates collisions (including on case-insensitive filesystems), preserves user casing and spacing, consistently excludes front matter (`Front`), coordinates reference maintenance, and reports rollback issues explicitly; disabled by default on fresh installs while preserving existing user preferences.
+- **Reliable automatic ZIP backups**. Creates automatic archives only when content or structural metadata actually changed, ensures unique archive filenames, validates new archives before rotation, and protects historical archives even under degraded state persistence.
+- **Complete ZIP backup restoration**. Adds non-destructive restoration of a backup ZIP into a new folder with CRC32 integrity verification, internal reference remapping, preserved order, notebooks, assets, and composition, plus explicit warnings for legacy archives without a manifest.
+- **Locale-aware typography consistency**. Adapts default French guillemets, export French typography (including editorial documents), and export language to the active locale while strictly preserving explicit preferences; unifies live guillemets and dashes across **Sheet** and **Continuous** through the shared CodeMirror extension without altering pasted text or protected ranges.
+- **Sidebar command routing**. **Open the stats panel** (`feuillets:open-progression`) now opens the **Stats** tab (`stats`), honors hidden tab settings, retains compatibility with the legacy `analyse` identifier, and hydrates deferred leaves while preserving all historical command IDs and hotkeys.
+
 ## 4.6.1
 
 ### Français

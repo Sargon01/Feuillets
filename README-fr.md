@@ -8,7 +8,7 @@ Feuillets réunit l’écriture, la structuration, la documentation, la révisio
 
 Accédez à l’[installation](#installation), au [démarrage avec Candide](docs/DECOUVRIR.md#découvrir-feuillets-en-cinq-minutes-avec-candide) ou aux [guides](docs/README.md).
 
-**Feuillets 4.6.1** affiche dans le **Plan** le nombre de mots cumulé des dossiers et sous-dossiers et permet d’éditer directement leurs métadonnées (synopsis ou résumé selon le projet, statut, étiquette, tags et propriétés personnalisées), synchronisées avec **Cartes** et créant la note de dossier uniquement lors d’un renseignement explicite. [Notes de version](CHANGELOG.md#461) · [Classeur et Plan](docs/CLASSEUR-ET-NAVIGATION.md#classeur-plan-et-continu) · [Compatibilité et limites](docs/COMPATIBILITE-ET-LIMITES.md)
+**Feuillets 4.6.2** renforce la fiabilité au quotidien : persistance concurrente sécurisée des réglages, renumérotation sûre des chapitres, sauvegardes automatiques ZIP sans doublons avec restauration complète dans un nouveau dossier, cohérence typographique adaptée à la langue dans Feuillet et Continu, et correction du routage vers le panneau Statistiques. [Notes de version](CHANGELOG.md#462) · [Classeur et Plan](docs/CLASSEUR-ET-NAVIGATION.md#classeur-plan-et-continu) · [Compatibilité et limites](docs/COMPATIBILITE-ET-LIMITES.md)
 
 ## Choisir un parcours
 
@@ -64,7 +64,7 @@ Consultez les [conditions d’installation et intégrations](docs/COMPAGNONS-ET-
 
 ## Installation
 
-Feuillets 4.6.1 requiert **Obsidian 1.13.0 ou ultérieur**.
+Feuillets 4.6.2 requiert **Obsidian 1.13.0 ou ultérieur**.
 
 ### Modules complémentaires
 
@@ -72,7 +72,7 @@ Ouvrez **Réglages → Modules complémentaires → Parcourir**, cherchez **Feui
 
 ### Installation manuelle
 
-Téléchargez `main.js`, `manifest.json` et `styles.css` depuis la [release 4.6.1](https://github.com/Sargon01/Feuillets/releases/tag/4.6.1). Placez les trois fichiers dans `.obsidian/plugins/feuillets/` dans le coffre, rechargez Obsidian et activez Feuillets dans les modules complémentaires.
+Téléchargez `main.js`, `manifest.json` et `styles.css` depuis la [release 4.6.2](https://github.com/Sargon01/Feuillets/releases/tag/4.6.2). Placez les trois fichiers dans `.obsidian/plugins/feuillets/` dans le coffre, rechargez Obsidian et activez Feuillets dans les modules complémentaires.
 
 ## Documentation
 
