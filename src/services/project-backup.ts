@@ -14,10 +14,104 @@ import { relativeScopeToFolderPath } from "../carnet/core/folder-carnets.js";
 /** Dossier des sauvegardes .zip automatiques d'un projet — même convention
  * que _Recherche/_Versions/_Snapshots (voisin du dossier manuscrit s'il y
  * en a un, sinon enfant du dossier projet). */
-type BackupSettings = { backupKeepCount?: number; projectMeta?: Record<string, ProjectMeta> };
+type BackupSettings = {
+  backupEnabled?: boolean;
+  backupIntervalMinutes?: number;
+  backupKeepCount?: number;
+  projectMeta?: Record<string, ProjectMeta>;
+};
+const DEFAULT_BACKUP_KEEP_COUNT = 5;
+const BACKUP_READ_CONCURRENCY = 4;
 const FILTERS_ENTRY = "feuillets-project-filters.json";
 const OUTLINE_ENTRY = "feuillets-outline-columns.json";
 const SHEET_CARNETS_ENTRY = "feuillets-sheet-carnets.json";
+
+export type BackupMode = "auto" | "manual";
+
+export type BackupRunResult =
+  | { status: "created"; path: string; fingerprint: string; mutatedDuringBackup: boolean; degraded: boolean }
+  | { status: "skipped-disabled" }
+  | { status: "skipped-interval" }
+  | { status: "skipped-unchanged" }
+  | { status: "skipped-busy" };
+
+export type ProjectBackupStateEntry = {
+  fingerprint: string | null;
+  lastBackupAt: number;
+  lastArchivePath: string;
+};
+
+type BackupStateStore = {
+  version: 1;
+  projects: Record<string, ProjectBackupStateEntry>;
+};
+
+export type CreateProjectBackupOptions = {
+  now?: Date;
+  reservedPaths?: ReadonlySet<string>;
+  skipRotation?: boolean;
+};
+
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+/** Synchronous, zero-dependency SHA-256 hex digest (desktop + mobile safe). */
+function sha256Hex(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  const bitLen = bytes.length * 8;
+  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(bytes);
+  padded[bytes.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+
+  const w = new Uint32Array(64);
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i += 1) w[i] = view.getUint32(offset + i * 4, false);
+    for (let i = 16; i < 64; i += 1) {
+      const s0 = ((w[i - 15] >>> 7) | (w[i - 15] << 25)) ^ ((w[i - 15] >>> 18) | (w[i - 15] << 14)) ^ (w[i - 15] >>> 3);
+      const s1 = ((w[i - 2] >>> 17) | (w[i - 2] << 15)) ^ ((w[i - 2] >>> 19) | (w[i - 2] << 13)) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = h0; let b = h1; let c = h2; let d = h3;
+    let e = h4; let f = h5; let g = h6; let h = h7;
+    for (let i = 0; i < 64; i += 1) {
+      const s1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + s1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const s0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (s0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + temp1) >>> 0;
+      d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+  }
+
+  return [h0, h1, h2, h3, h4, h5, h6, h7]
+    .map((word) => word.toString(16).padStart(8, "0"))
+    .join("");
+}
 
 /** Restore associations after extraction. A replacement at the same path
  * only qualifies if its Markdown bytes match the backed-up owner. */
@@ -257,17 +351,185 @@ export function getBackupsRoot(app: App, root: TFolder | null | undefined): TFol
   return f instanceof TFolder ? f : null;
 }
 
-async function addFolderToZip(app: App, zip: JSZip, folder: TFolder, skipPath: string): Promise<void> {
-  const jobs: Array<Promise<void>> = [];
+function collectBackupFiles(folder: TFolder, skipPath: string, out: TFile[]): void {
   for (const child of folder.children) {
     if (child.path === skipPath) continue;
     if (child instanceof TFolder) {
-      jobs.push(addFolderToZip(app, zip, child, skipPath));
+      collectBackupFiles(child, skipPath, out);
     } else if (child instanceof TFile) {
-      jobs.push(app.vault.readBinary(child).then((buf) => { zip.file(child.path, buf); }));
+      out.push(child);
     }
   }
-  await Promise.all(jobs);
+}
+
+async function addFilesToZipBounded(app: App, zip: JSZip, files: readonly TFile[]): Promise<void> {
+  let cursor = 0;
+  const workerCount = Math.min(BACKUP_READ_CONCURRENCY, files.length);
+  const workers: Array<Promise<void>> = [];
+  for (let i = 0; i < workerCount; i += 1) {
+    workers.push((async () => {
+      while (cursor < files.length) {
+        const index = cursor;
+        cursor += 1;
+        const file = files[index];
+        const buf = await app.vault.readBinary(file);
+        zip.file(file.path, buf);
+      }
+    })());
+  }
+  await Promise.all(workers);
+}
+
+/**
+ * Builds the exact JSON metadata entries written into the ZIP archive.
+ * Reused identically by `computeProjectBackupFingerprint()` so every structural
+ * metadata field influencing change detection is guaranteed to be archived.
+ */
+function buildBackupMetadataPayloads(
+  app: App,
+  root: TFolder,
+  settings: BackupSettings,
+): Array<{ name: string; content: string }> {
+  if (!settings.projectMeta) return [];
+  const entries: Array<{ name: string; content: string }> = [];
+  const meta = settings.projectMeta[root.path];
+  if (meta?.sheetCarnets && Object.keys(meta.sheetCarnets).length) {
+    entries.push({
+      name: SHEET_CARNETS_ENTRY,
+      content: JSON.stringify({
+        version: 1,
+        manuscriptPath: root.path,
+        entries: portableSheetCarnets(app.vault, root, meta.sheetCarnets),
+      }),
+    });
+  }
+  const filters = meta?.sheetFilters ?? {};
+  const continuWorkspaces = Object.fromEntries(Object.entries(meta?.folderWorkspaces ?? {}).flatMap(([scope, config]) => {
+    if (!config) return [];
+    const entry: { order?: ContinuOrder; filter?: SheetFilterCriteria } = {};
+    if (config.continuOrder !== undefined) entry.order = normalizeContinuOrder(config.continuOrder);
+    if (config.continuFilter !== undefined) {
+      entry.filter = normalizeSheetFilters("continu", config.continuFilter);
+    }
+    return entry.order !== undefined || entry.filter !== undefined ? [[scope, entry]] : [];
+  }));
+  const continu: BackupContinuPreferences = {
+    order: normalizeContinuOrder(meta?.continuOrder),
+    workspaces: continuWorkspaces,
+  };
+  entries.push({
+    name: FILTERS_ENTRY,
+    content: JSON.stringify({ version: 1, filters, continu }),
+  });
+
+  const workspaces = Object.fromEntries(Object.entries(meta?.folderWorkspaces ?? {}).flatMap(([scope, config]) =>
+    isColumnOrder(config?.outlineColumnOrder) ? [[scope, config.outlineColumnOrder]] : []));
+  const project = isColumnOrder(meta?.outlineColumnOrder) ? meta.outlineColumnOrder : [];
+  const sort = {
+    project: normalizeOutlineSort(meta?.outlineSort),
+    workspaces: Object.fromEntries(Object.entries(meta?.folderWorkspaces ?? {}).flatMap(([scope, config]) =>
+      config?.outlineSort === undefined ? [] : [[scope, normalizeOutlineSort(config.outlineSort)]])),
+  };
+  const dateFormat = {
+    project: normalizeDateDisplayFormat(meta?.dateDisplayFormat),
+    workspaces: Object.fromEntries(Object.entries(meta?.folderWorkspaces ?? {}).flatMap(([scope, config]) =>
+      config?.dateDisplayFormat === undefined ? [] : [[scope, normalizeDateDisplayFormat(config.dateDisplayFormat)]])),
+  };
+  const properties = {
+    project: readOutlineProperties(meta?.outlineProperties),
+    workspaces: Object.fromEntries(Object.entries(meta?.folderWorkspaces ?? {}).flatMap(([scope, config]) =>
+      config?.outlineProperties === undefined ? [] : [[scope, readOutlineProperties(config.outlineProperties)]])),
+  };
+  entries.push({
+    name: OUTLINE_ENTRY,
+    content: JSON.stringify({ version: 1, project, workspaces, sort, dateFormat, properties }),
+  });
+  return entries;
+}
+
+/**
+ * Lightweight, O(N files) change fingerprint using only in-memory `TFile.stat`
+ * metadata (`path`, `size`, `mtime`) plus the exact serialized metadata payloads
+ * archived into the ZIP. Performs ZERO binary reads and ZERO ZIP decompression.
+ */
+export function computeProjectBackupFingerprint(
+  app: App,
+  root: TFolder,
+  settings: BackupSettings,
+  backupsPathOverride?: string,
+): string {
+  const base = getBackupSourceRoot(root);
+  const backupsPath = backupsPathOverride ?? getBackupsRoot(app, root)?.path ?? feuilletsAuxiliaryPath(root, "backups");
+  const files: TFile[] = [];
+  collectBackupFiles(base, backupsPath, files);
+  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+
+  const parts: string[] = [`root:${root.path}\nbase:${base.path}\n`];
+  for (const file of files) {
+    const size = typeof file.stat?.size === "number" ? file.stat.size : -1;
+    const mtime = typeof file.stat?.mtime === "number" ? file.stat.mtime : -1;
+    parts.push(`F\0${file.path}\0${size}\0${mtime}\n`);
+  }
+  for (const entry of buildBackupMetadataPayloads(app, root, settings)) {
+    parts.push(`M\0${entry.name}\0${entry.content}\n`);
+  }
+  return sha256Hex(parts.join(""));
+}
+
+function isValidZipBuffer(data: ArrayBuffer): boolean {
+  if (data.byteLength < 4) return false;
+  const header = new Uint8Array(data, 0, 4);
+  if (header[0] !== 0x50 || header[1] !== 0x4b) return false;
+  return (header[2] === 0x03 && header[3] === 0x04) || (header[2] === 0x05 && header[3] === 0x06);
+}
+
+function allocateUniqueBackupPath(
+  app: App,
+  backupsPath: string,
+  baseName: string,
+  date: Date,
+  reservedPaths?: ReadonlySet<string>,
+): string {
+  const existingLower = new Set<string>();
+  const folder = app.vault.getAbstractFileByPath(backupsPath);
+  if (folder instanceof TFolder) {
+    for (const child of folder.children) existingLower.add(child.path.toLowerCase());
+  }
+  if (reservedPaths) {
+    for (const p of reservedPaths) existingLower.add(normalizePath(p).toLowerCase());
+  }
+
+  const isOccupied = (candidate: string): boolean =>
+    existingLower.has(candidate.toLowerCase()) || Boolean(app.vault.getAbstractFileByPath(candidate));
+
+  const p = (n: number): string => String(n).padStart(2, "0");
+  const minuteStamp = `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}h${p(date.getMinutes())}`;
+  const minuteCandidate = normalizePath(`${backupsPath}/${baseName} ${minuteStamp}.zip`);
+  if (!isOccupied(minuteCandidate)) return minuteCandidate;
+
+  const secondStamp = `${minuteStamp}m${p(date.getSeconds())}s`;
+  const secondCandidate = normalizePath(`${backupsPath}/${baseName} ${secondStamp}.zip`);
+  if (!isOccupied(secondCandidate)) return secondCandidate;
+
+  let suffix = 2;
+  while (true) {
+    const candidate = normalizePath(`${backupsPath}/${baseName} ${secondStamp}-${suffix}.zip`);
+    if (!isOccupied(candidate)) return candidate;
+    suffix += 1;
+  }
+}
+
+function latestBackupMtime(app: App, backupsPath: string): number {
+  const folder = app.vault.getAbstractFileByPath(backupsPath);
+  if (!(folder instanceof TFolder)) return 0;
+  let latest = 0;
+  for (const child of folder.children) {
+    if (child instanceof TFile && child.extension === "zip") {
+      const mtime = typeof child.stat?.mtime === "number" ? child.stat.mtime : 0;
+      if (mtime > latest) latest = mtime;
+    }
+  }
+  return latest;
 }
 
 /** Copie .zip de tout le projet actif (manuscrit + recherche + versions +
@@ -275,80 +537,325 @@ async function addFolderToZip(app: App, zip: JSZip, folder: TFolder, skipPath: s
  * complément des _Versions manuelles : un filet de sécurité automatique
  * si l'auteur oublie de dupliquer avant une grosse réécriture, comme la
  * sauvegarde de projet de Scrivener à la fermeture. Fait tourner la
- * rotation (settings.backupKeepCount) après écriture. Retourne le chemin
+ * rotation (settings.backupKeepCount) après écriture validée. Retourne le chemin
  * du .zip créé. */
-export async function createProjectBackup(app: App, root: TFolder, settings: BackupSettings): Promise<string> {
+export async function createProjectBackup(
+  app: App,
+  root: TFolder,
+  settings: BackupSettings,
+  options: CreateProjectBackupOptions = {},
+): Promise<string> {
   const base = getBackupSourceRoot(root);
   const existing = getBackupsRoot(app, root);
   const backupsPath = existing?.path ?? feuilletsAuxiliaryPath(root, "backups");
   await ensureFolder(app, backupsPath);
 
   const zip = new JSZip();
-  await addFolderToZip(app, zip, base, backupsPath);
-  if (settings.projectMeta) {
-    const meta = settings.projectMeta[root.path];
-    if (meta?.sheetCarnets && Object.keys(meta.sheetCarnets).length) {
-      zip.file(SHEET_CARNETS_ENTRY, JSON.stringify({
-        version: 1,
-        manuscriptPath: root.path,
-        entries: portableSheetCarnets(app.vault, root, meta.sheetCarnets),
-      }));
-    }
-    const filters = meta?.sheetFilters ?? {};
-    const continuWorkspaces = Object.fromEntries(Object.entries(meta?.folderWorkspaces ?? {}).flatMap(([scope, config]) => {
-      if (!config) return [];
-      const entry: { order?: ContinuOrder; filter?: SheetFilterCriteria } = {};
-      if (config.continuOrder !== undefined) entry.order = normalizeContinuOrder(config.continuOrder);
-      if (config.continuFilter !== undefined) {
-        entry.filter = normalizeSheetFilters("continu", config.continuFilter);
-      }
-      return entry.order !== undefined || entry.filter !== undefined ? [[scope, entry]] : [];
-    }));
-    const continu: BackupContinuPreferences = {
-      order: normalizeContinuOrder(meta?.continuOrder),
-      workspaces: continuWorkspaces,
-    };
-    zip.file(FILTERS_ENTRY, JSON.stringify({ version: 1, filters, continu }));
-    const workspaces = Object.fromEntries(Object.entries(meta?.folderWorkspaces ?? {}).flatMap(([scope, config]) =>
-      isColumnOrder(config?.outlineColumnOrder) ? [[scope, config.outlineColumnOrder]] : []));
-    const project = isColumnOrder(meta?.outlineColumnOrder) ? meta.outlineColumnOrder : [];
-    const sort = {
-      project: normalizeOutlineSort(meta?.outlineSort),
-      workspaces: Object.fromEntries(Object.entries(meta?.folderWorkspaces ?? {}).flatMap(([scope, config]) =>
-        config?.outlineSort === undefined ? [] : [[scope, normalizeOutlineSort(config.outlineSort)]])),
-    };
-    const dateFormat = {
-      project: normalizeDateDisplayFormat(meta?.dateDisplayFormat),
-      workspaces: Object.fromEntries(Object.entries(meta?.folderWorkspaces ?? {}).flatMap(([scope, config]) =>
-        config?.dateDisplayFormat === undefined ? [] : [[scope, normalizeDateDisplayFormat(config.dateDisplayFormat)]])),
-    };
-    const properties = {
-      project: readOutlineProperties(meta?.outlineProperties),
-      workspaces: Object.fromEntries(Object.entries(meta?.folderWorkspaces ?? {}).flatMap(([scope, config]) =>
-        config?.outlineProperties === undefined ? [] : [[scope, readOutlineProperties(config.outlineProperties)]])),
-    };
-    zip.file(OUTLINE_ENTRY, JSON.stringify({ version: 1, project, workspaces, sort, dateFormat, properties }));
+  const files: TFile[] = [];
+  collectBackupFiles(base, backupsPath, files);
+  await addFilesToZipBounded(app, zip, files);
+  for (const entry of buildBackupMetadataPayloads(app, root, settings)) {
+    zip.file(entry.name, entry.content);
   }
   const data = await zip.generateAsync({ type: "arraybuffer" });
+  if (!isValidZipBuffer(data)) {
+    throw new Error("Generated backup archive is empty or invalid");
+  }
 
-  const d = new Date();
-  const p = (n) => String(n).padStart(2, "0");
-  const stamp = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}h${p(d.getMinutes())}`;
-  const destPath = normalizePath(`${backupsPath}/${base.name} ${stamp}.zip`);
-  await app.vault.createBinary(destPath, data);
+  const nowDate = options.now ?? new Date();
+  const destPath = allocateUniqueBackupPath(app, backupsPath, base.name, nowDate, options.reservedPaths);
+  const created = await app.vault.createBinary(destPath, data);
 
-  await rotateBackups(app, backupsPath, settings.backupKeepCount);
+  // Validate the written archive BEFORE rotating or deleting any existing backup.
+  const written = created instanceof TFile ? created : app.vault.getAbstractFileByPath(destPath);
+  if (!(written instanceof TFile)) {
+    throw new Error(`Backup archive could not be verified after write: ${destPath}`);
+  }
+  if (typeof written.stat?.size === "number" && written.stat.size !== data.byteLength) {
+    if (app.fileManager && typeof app.fileManager.trashFile === "function") {
+      await app.fileManager.trashFile(written).catch(() => undefined);
+    }
+    throw new Error(`Backup archive size mismatch after write (${written.stat.size} !== ${data.byteLength})`);
+  }
+
+  if (!options.skipRotation) {
+    await rotateBackups(app, backupsPath, settings.backupKeepCount, destPath);
+  }
   return destPath;
 }
 
-async function rotateBackups(app: App, backupsPath: string, keepCount: number | undefined): Promise<void> {
+async function rotateBackups(
+  app: App,
+  backupsPath: string,
+  keepCount: number | undefined,
+  protectedPath?: string,
+): Promise<void> {
   const folder = app.vault.getAbstractFileByPath(backupsPath);
   if (!(folder instanceof TFolder)) return;
-  const keep = Math.max(1, keepCount || 1);
+  const parsed = Number(keepCount);
+  const keep = Number.isFinite(parsed) && parsed >= 1 ? Math.floor(parsed) : DEFAULT_BACKUP_KEEP_COUNT;
+  const protectedNorm = protectedPath ? normalizePath(protectedPath) : null;
   const zips = folder.children
     .filter((c): c is TFile => c instanceof TFile && c.extension === "zip")
-    .sort((a, b) => b.stat.mtime - a.stat.mtime);
+    .sort((a, b) => {
+      if (protectedNorm && a.path === protectedNorm && b.path !== protectedNorm) return -1;
+      if (protectedNorm && b.path === protectedNorm && a.path !== protectedNorm) return 1;
+      const diff = (b.stat?.mtime ?? 0) - (a.stat?.mtime ?? 0);
+      return diff !== 0 ? diff : b.name.localeCompare(a.name);
+    });
   for (const old of zips.slice(keep)) {
     await app.fileManager.trashFile(old);
+  }
+}
+
+export type ProjectBackupCoordinatorOptions = {
+  app: App;
+  stateFilePath: string | null;
+  now?: () => number;
+  onStateDegraded?: (error: unknown) => void;
+};
+
+/**
+ * Coordinates automatic and manual ZIP backups per project:
+ * - Skips unchanged automatic cycles (Option R1) without reading project binaries.
+ * - Persists per-project backup state outside the project folder (`backup-state.json`).
+ * - Falls back to in-memory state and suspends archive rotation if state persistence fails.
+ * - Prevents concurrent overlapping backups per project.
+ * - Detects in-flight mutations during ZIP creation so newer edits are never marked backed up.
+ * - Keeps manual backups strictly unconditional.
+ */
+export class ProjectBackupCoordinator {
+  private readonly app: App;
+  private readonly stateFilePath: string | null;
+  private readonly now: () => number;
+  private readonly onStateDegraded?: (error: unknown) => void;
+  private readonly inFlightByProject = new Map<string, Promise<BackupRunResult>>();
+  private readonly memoryStateByProject = new Map<string, ProjectBackupStateEntry>();
+  private readonly dirtyTokenByBasePath = new Map<string, number>();
+  private readonly dirtyFlagByBasePath = new Set<string>();
+  private readonly reservedPaths = new Set<string>();
+  private stateWriteTail: Promise<void> = Promise.resolve();
+  private degradedNotified = false;
+
+  constructor(options: ProjectBackupCoordinatorOptions) {
+    this.app = options.app;
+    this.stateFilePath = options.stateFilePath ? normalizePath(options.stateFilePath) : null;
+    this.now = options.now ?? (() => Date.now());
+    this.onStateDegraded = options.onStateDegraded;
+  }
+
+  /** Marks a project as dirty when a non-backup file changes under its base path. */
+  markProjectDirty(rootOrBase: TFolder | string): void {
+    const basePath = typeof rootOrBase === "string"
+      ? normalizePath(rootOrBase)
+      : getBackupSourceRoot(rootOrBase).path;
+    const next = (this.dirtyTokenByBasePath.get(basePath) ?? 0) + 1;
+    this.dirtyTokenByBasePath.set(basePath, next);
+    this.dirtyFlagByBasePath.add(basePath);
+  }
+
+  /** Marks dirty if `changedPath` lives under `root`'s backup base and outside its backup folder. */
+  markPathChangedIfRelevant(root: TFolder | null | undefined, changedPath: string): void {
+    if (!root || !changedPath) return;
+    const norm = normalizePath(changedPath);
+    const base = getBackupSourceRoot(root);
+    if (norm !== base.path && !norm.startsWith(`${base.path}/`)) return;
+    const backupsPath = getBackupsRoot(this.app, root)?.path ?? feuilletsAuxiliaryPath(root, "backups");
+    if (norm === backupsPath || norm.startsWith(`${backupsPath}/`)) return;
+    this.markProjectDirty(base.path);
+  }
+
+  private async readStateStore(): Promise<BackupStateStore> {
+    const empty: BackupStateStore = { version: 1, projects: {} };
+    const adapter = this.app.vault?.adapter;
+    if (!this.stateFilePath || !adapter || typeof adapter.read !== "function") return empty;
+    try {
+      if (typeof adapter.exists === "function" && !(await adapter.exists(this.stateFilePath))) {
+        return empty;
+      }
+      const raw = await adapter.read(this.stateFilePath);
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return empty;
+      const rec = parsed as { version?: unknown; projects?: unknown };
+      if (rec.version !== 1 || !rec.projects || typeof rec.projects !== "object" || Array.isArray(rec.projects)) {
+        return empty;
+      }
+      const projects: Record<string, ProjectBackupStateEntry> = {};
+      for (const [key, val] of Object.entries(rec.projects as Record<string, unknown>)) {
+        if (!val || typeof val !== "object" || Array.isArray(val)) continue;
+        const entry = val as { fingerprint?: unknown; lastBackupAt?: unknown; lastArchivePath?: unknown };
+        if (
+          (entry.fingerprint === null || typeof entry.fingerprint === "string") &&
+          typeof entry.lastBackupAt === "number" &&
+          Number.isFinite(entry.lastBackupAt) &&
+          typeof entry.lastArchivePath === "string"
+        ) {
+          projects[key] = {
+            fingerprint: entry.fingerprint,
+            lastBackupAt: entry.lastBackupAt,
+            lastArchivePath: entry.lastArchivePath,
+          };
+        }
+      }
+      return { version: 1, projects };
+    } catch {
+      return empty;
+    }
+  }
+
+  private writeStateEntry(
+    projectKey: string,
+    entry: ProjectBackupStateEntry,
+  ): Promise<{ ok: true } | { ok: false; error: unknown }> {
+    if (!this.stateFilePath) {
+      return Promise.resolve({ ok: true });
+    }
+    const adapter = this.app.vault?.adapter;
+    if (!adapter || typeof adapter.write !== "function") {
+      const error = new Error("Vault adapter does not support writing backup state");
+      console.warn("Feuillets: failed to persist backup state", error);
+      return Promise.resolve({ ok: false, error });
+    }
+    const statePath = this.stateFilePath;
+    const task = async (): Promise<{ ok: true } | { ok: false; error: unknown }> => {
+      try {
+        const store = await this.readStateStore();
+        store.projects[projectKey] = entry;
+        const slash = statePath.lastIndexOf("/");
+        if (slash > 0 && typeof adapter.mkdir === "function") {
+          const dir = statePath.slice(0, slash);
+          const exists = typeof adapter.exists === "function" ? await adapter.exists(dir) : false;
+          if (!exists) await adapter.mkdir(dir);
+        }
+        await adapter.write(statePath, JSON.stringify(store, null, 2));
+        return { ok: true };
+      } catch (error) {
+        console.warn("Feuillets: failed to persist backup state", error);
+        return { ok: false, error };
+      }
+    };
+    const next = this.stateWriteTail.then(task, task);
+    this.stateWriteTail = next.then(() => undefined, () => undefined);
+    return next;
+  }
+
+  async runBackup(
+    root: TFolder,
+    settings: BackupSettings,
+    options: { mode: BackupMode },
+  ): Promise<BackupRunResult> {
+    const projectKey = root.path;
+    const existingInFlight = this.inFlightByProject.get(projectKey);
+    if (existingInFlight) {
+      if (options.mode === "auto") {
+        return { status: "skipped-busy" };
+      }
+      await existingInFlight.catch(() => undefined);
+      // Re-check if another manual backup queued ahead of us.
+      while (this.inFlightByProject.has(projectKey)) {
+        await this.inFlightByProject.get(projectKey)?.catch(() => undefined);
+      }
+    }
+
+    const promise = this.executeBackup(root, settings, options.mode);
+    this.inFlightByProject.set(projectKey, promise);
+    try {
+      return await promise;
+    } finally {
+      if (this.inFlightByProject.get(projectKey) === promise) {
+        this.inFlightByProject.delete(projectKey);
+      }
+    }
+  }
+
+  private async executeBackup(
+    root: TFolder,
+    settings: BackupSettings,
+    mode: BackupMode,
+  ): Promise<BackupRunResult> {
+    if (mode === "auto" && settings.backupEnabled === false) {
+      return { status: "skipped-disabled" };
+    }
+
+    const projectKey = root.path;
+    const base = getBackupSourceRoot(root);
+    const backupsPath = getBackupsRoot(this.app, root)?.path ?? feuilletsAuxiliaryPath(root, "backups");
+    const nowMs = this.now();
+
+    const store = await this.readStateStore();
+    const diskEntry = store.projects[projectKey];
+    const memEntry = this.memoryStateByProject.get(projectKey);
+    const prevEntry = diskEntry && memEntry
+      ? (memEntry.lastBackupAt >= diskEntry.lastBackupAt ? memEntry : diskEntry)
+      : (memEntry ?? diskEntry);
+
+    if (mode === "auto") {
+      const intervalMs = Math.max(1, Number(settings.backupIntervalMinutes) || 30) * 60 * 1000;
+      const latestDisk = latestBackupMtime(this.app, backupsPath);
+      const effectiveLastAt = Math.max(prevEntry?.lastBackupAt ?? 0, latestDisk);
+      if (effectiveLastAt > 0 && nowMs - effectiveLastAt < intervalMs) {
+        return { status: "skipped-interval" };
+      }
+    }
+
+    const dirtyTokenAtStart = this.dirtyTokenByBasePath.get(base.path) ?? 0;
+    const wasDirty = this.dirtyFlagByBasePath.has(base.path);
+    const snapshotFingerprint = computeProjectBackupFingerprint(this.app, root, settings, backupsPath);
+
+    if (mode === "auto") {
+      const lastArchiveExists = Boolean(
+        prevEntry?.lastArchivePath && this.app.vault.getAbstractFileByPath(prevEntry.lastArchivePath) instanceof TFile,
+      );
+      if (prevEntry?.fingerprint && lastArchiveExists && prevEntry.fingerprint === snapshotFingerprint && !wasDirty) {
+        return { status: "skipped-unchanged" };
+      }
+    }
+
+    const archivePath = await createProjectBackup(this.app, root, settings, {
+      now: new Date(nowMs),
+      reservedPaths: this.reservedPaths,
+      skipRotation: true,
+    });
+    this.reservedPaths.add(archivePath);
+    try {
+      // Detect any mutation that happened WHILE the ZIP was being built:
+      // never mark in-flight changes as already backed up.
+      const postFingerprint = computeProjectBackupFingerprint(this.app, root, settings, backupsPath);
+      const currentDirtyToken = this.dirtyTokenByBasePath.get(base.path) ?? 0;
+      const mutatedDuringBackup = postFingerprint !== snapshotFingerprint || currentDirtyToken !== dirtyTokenAtStart;
+
+      const completedAt = this.now();
+      const nextEntry: ProjectBackupStateEntry = {
+        fingerprint: mutatedDuringBackup ? null : snapshotFingerprint,
+        lastBackupAt: completedAt,
+        lastArchivePath: archivePath,
+      };
+      // Retain the latest successful backup state in memory even if disk persistence fails.
+      this.memoryStateByProject.set(projectKey, nextEntry);
+
+      if (!mutatedDuringBackup && (this.dirtyTokenByBasePath.get(base.path) ?? 0) === dirtyTokenAtStart) {
+        this.dirtyFlagByBasePath.delete(base.path);
+      }
+
+      const stateWrite = await this.writeStateEntry(projectKey, nextEntry);
+      if (stateWrite.ok) {
+        this.degradedNotified = false;
+        await rotateBackups(this.app, backupsPath, settings.backupKeepCount, archivePath);
+      } else if (!this.degradedNotified) {
+        // State could not be persisted: suspend destructive rotation to protect older archives.
+        this.degradedNotified = true;
+        this.onStateDegraded?.(stateWrite.error);
+      }
+
+      return {
+        status: "created",
+        path: archivePath,
+        fingerprint: snapshotFingerprint,
+        mutatedDuringBackup,
+        degraded: !stateWrite.ok,
+      };
+    } finally {
+      this.reservedPaths.delete(archivePath);
+    }
   }
 }

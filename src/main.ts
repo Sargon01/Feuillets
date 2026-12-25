@@ -221,9 +221,9 @@ import type { BridgeMode } from "./services/canvas-bridge.js";
 import { registerAdvancedCanvasIntegration, runMindmapBranchAction } from "./integrations/advanced-canvas.js";
 import { ensureFolder, snapshotFile, listSnapshotFiles, initProjectStructure, newFolder, newSheet, createSheetFile, duplicateProjectFolder, getVersionsRoot, sheetFrontmatter, type NewSheetOptions } from "./services/project-files.js";
 import {
+  ProjectBackupCoordinator,
   applyBackupContinuPreferences,
   applyBackupOutlineColumnOrder,
-  createProjectBackup,
   restoreBackupSheetCarnets,
   readBackupOutlineColumnOrder,
   readBackupFilterPreferences,
@@ -515,6 +515,32 @@ export type RenumberOutcome = {
 };
 
 const lastRenumberOutcomeByPlugin = new WeakMap<FeuilletsPlugin, RenumberOutcome>();
+const backupCoordinatorByPlugin = new WeakMap<FeuilletsPlugin, ProjectBackupCoordinator>();
+
+function getBackupCoordinator(plugin: FeuilletsPlugin): ProjectBackupCoordinator {
+  let coordinator = backupCoordinatorByPlugin.get(plugin);
+  if (!coordinator) {
+    const dir = plugin.manifest?.dir;
+    const stateFilePath = typeof dir === "string" && dir.trim()
+      ? normalizePath(`${dir}/backup-state.json`)
+      : null;
+    coordinator = new ProjectBackupCoordinator({
+      app: plugin.app,
+      stateFilePath,
+      onStateDegraded: () => {
+        emitSettingsWarning(plugin, t("main.notice.backupStateDegraded"));
+      },
+    });
+    backupCoordinatorByPlugin.set(plugin, coordinator);
+  }
+  return coordinator;
+}
+
+function markBackupDirtyIfActiveProject(plugin: FeuilletsPlugin, path: string): void {
+  const root = typeof plugin.getProjectFolder === "function" ? plugin.getProjectFolder() : null;
+  if (!root) return;
+  getBackupCoordinator(plugin).markPathChangedIfRelevant(root, path);
+}
 
 export function getLastRenumberOutcome(plugin: FeuilletsPlugin): RenumberOutcome | null {
   return lastRenumberOutcomeByPlugin.get(plugin) ?? null;
@@ -2215,11 +2241,13 @@ class FeuilletsPlugin extends Plugin {
         refresh();
         this.scheduleJournalStatsUpdate();
       }
+      markBackupDirtyIfActiveProject(this, file.path);
       void this.maybeAutoInitializeResearchFile(file);
     }));
 
     this.registerEvent(this.app.vault.on("delete", (file) => {
       if (isRewriteHistoryPath(file.path)) return;
+      markBackupDirtyIfActiveProject(this, file.path);
       notifyCrossReferenceEditors(this.app, CROSS_REFERENCE_DEBOUNCE_MS, [file.path]);
       let referencesChanged = removeExternalOwners(this.settings, file.path);
       const documents = this.settings.editorialDocuments;
@@ -2277,6 +2305,8 @@ class FeuilletsPlugin extends Plugin {
          suivre le dossier déplacé, sans toucher aux chemins voisins. */
       const capturedOldPath = oldPath;
       const capturedNewPath = file.path;
+      markBackupDirtyIfActiveProject(this, capturedOldPath);
+      markBackupDirtyIfActiveProject(this, capturedNewPath);
       if (capturedOldPath && capturedNewPath && capturedOldPath !== capturedNewPath) {
         let settingsChanged = false;
         /* Le statut d'ouvrage vit désormais dans folderWorkspaces[relatif]
@@ -2364,6 +2394,7 @@ class FeuilletsPlugin extends Plugin {
     }));
     this.registerEvent(this.app.vault.on("modify", (file) => {
       if (isRewriteHistoryPath(file.path)) return;
+      markBackupDirtyIfActiveProject(this, file.path);
       if (file instanceof TFile && (file.extension === "md" || file.name === "cross-references.json")) notifyCrossReferenceEditors(this.app, CROSS_REFERENCE_DEBOUNCE_MS, [file.path]);
       if (file instanceof TFile) this.projectDraftAutoRenamer?.schedule(file);
       this.refreshView(2500);
@@ -7871,16 +7902,15 @@ class FeuilletsPlugin extends Plugin {
    * l'I/O asynchrone) : un simple minuteur pendant que le coffre est
    * ouvert, comme la sauvegarde périodique de Scrivener. */
   registerAutoBackup() {
-    this._lastBackupAt = 0;
     const runTick = async () => {
       if (!this.settings.backupEnabled) return;
       const root = this.getProjectFolder();
       if (!root) return;
-      const intervalMs = Math.max(1, Number(this.settings.backupIntervalMinutes) || 30) * 60 * 1000;
-      if (Date.now() - (this._lastBackupAt ?? 0) < intervalMs) return;
-      this._lastBackupAt = Date.now();
       try {
-        await createProjectBackup(this.app, root, this.settings);
+        const result = await getBackupCoordinator(this).runBackup(root, this.settings, { mode: "auto" });
+        if (result.status === "created") {
+          this._lastBackupAt = Date.now();
+        }
       } catch (e) {
         console.error("Feuillets : sauvegarde automatique", e);
       }
@@ -7895,7 +7925,7 @@ class FeuilletsPlugin extends Plugin {
        faisait échouer toute la revue « Source code » du tableau de bord. */
     const tick = () => { void runTick(); };
     // Vérifié toutes les minutes ; la vraie cadence des sauvegardes est
-    // imposée par backupIntervalMinutes (comparaison de date dans runTick()).
+    // imposée par backupIntervalMinutes (comparaison de date persistée dans ProjectBackupCoordinator).
     this.registerInterval(window.setInterval(tick, 60 * 1000));
   }
 
@@ -7907,9 +7937,11 @@ class FeuilletsPlugin extends Plugin {
     }
     new Notice(t("main.notice.backupInProgress"));
     try {
-      const path = await createProjectBackup(this.app, root, this.settings);
-      this._lastBackupAt = Date.now();
-      new Notice(t("main.notice.backupCreated", { path }), 8000);
+      const result = await getBackupCoordinator(this).runBackup(root, this.settings, { mode: "manual" });
+      if (result.status === "created") {
+        this._lastBackupAt = Date.now();
+        new Notice(t("main.notice.backupCreated", { path: result.path }), 8000);
+      }
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       new Notice(t("main.notice.backupFailed", { error: message.slice(0, 200) }));

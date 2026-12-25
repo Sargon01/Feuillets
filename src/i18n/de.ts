@@ -2186,6 +2186,7 @@ export const de = {
   "main.notice.backupInProgress": "Sicherung läuft…",
   "main.notice.backupCreated": "Sicherung erstellt: {path}",
   "main.notice.backupFailed": "Sicherung fehlgeschlagen: {error}",
+  "main.notice.backupStateDegraded": "Eingeschränkter Modus: Der Sicherungsstatus konnte nicht gespeichert werden. Das automatische Löschen älterer Archive ist ausgesetzt, um den Verlauf zu schützen.",
   "modal.save": "Speichern",
   "modal.citation.searchSourcePlaceholder": "Quelle suchen (Titel, Autor)…",
   "modal.citation.citeTitle": "„{title}“ zitieren",

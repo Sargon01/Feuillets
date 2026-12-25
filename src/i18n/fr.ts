@@ -2320,6 +2320,7 @@ export const fr = {
   "main.notice.backupInProgress": "Sauvegarde en cours…",
   "main.notice.backupCreated": "Sauvegarde créée : {path}",
   "main.notice.backupFailed": "Échec de la sauvegarde : {error}",
+  "main.notice.backupStateDegraded": "Mode dégradé : impossible d'enregistrer l'état des sauvegardes. La suppression automatique des anciennes archives est suspendue pour préserver votre historique.",
 
   // ---------- Modales partagées (src/ui/) ----------
   "modal.save": "Enregistrer",

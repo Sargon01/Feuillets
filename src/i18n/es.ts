@@ -2187,6 +2187,7 @@ export const es = {
   "main.notice.backupInProgress": "Copia de seguridad en curso…",
   "main.notice.backupCreated": "Copia creada: {path}",
   "main.notice.backupFailed": "Error al crear copia: {error}",
+  "main.notice.backupStateDegraded": "Modo degradado: no se pudo guardar el estado de las copias. La eliminación automática de archivos anteriores queda suspendida para proteger tu historial.",
   "modal.save": "Guardar",
   "modal.citation.searchSourcePlaceholder": "Buscar una fuente (título, autor)…",
   "modal.citation.citeTitle": "Citar «{title}»",

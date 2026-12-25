@@ -2186,6 +2186,7 @@ export const ptBR = {
   "main.notice.backupInProgress": "Backup em andamento…",
   "main.notice.backupCreated": "Backup criado: {path}",
   "main.notice.backupFailed": "Falha no backup: {error}",
+  "main.notice.backupStateDegraded": "Modo degradado: não foi possível salvar o estado dos backups. A exclusão automática de arquivos antigos foi suspensa para proteger seu histórico.",
   "modal.save": "Salvar",
   "modal.citation.searchSourcePlaceholder": "Buscar fonte (título, autor)…",
   "modal.citation.citeTitle": "Citar “{title}”",

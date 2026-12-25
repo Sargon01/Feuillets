@@ -2320,6 +2320,7 @@ export const en = {
   "main.notice.backupInProgress": "Backup in progress…",
   "main.notice.backupCreated": "Backup created: {path}",
   "main.notice.backupFailed": "Backup failed: {error}",
+  "main.notice.backupStateDegraded": "Degraded mode: unable to save backup state. Automatic deletion of older archives is suspended to protect your history.",
 
   // ---------- Shared modals (src/ui/) ----------
   "modal.save": "Save",

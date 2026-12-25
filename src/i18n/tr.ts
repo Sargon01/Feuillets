@@ -2186,6 +2186,7 @@ export const tr = {
   "main.notice.backupInProgress": "Yedekleme sürüyor…",
   "main.notice.backupCreated": "Yedek oluşturuldu: {path}",
   "main.notice.backupFailed": "Yedekleme başarısız: {error}",
+  "main.notice.backupStateDegraded": "Kısıtlı mod: yedekleme durumu kaydedilemedi. Geçmişinizi korumak için eski arşivlerin otomatik silinmesi durduruldu.",
   "modal.save": "Kaydet",
   "modal.citation.searchSourcePlaceholder": "Kaynak ara (başlık, yazar)…",
   "modal.citation.citeTitle": "“{title}” için atıf yap",
