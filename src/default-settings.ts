@@ -258,7 +258,7 @@ export const DEFAULT_SETTINGS: DefaultSettings = {
      on load, so no existing project's statuses are ever touched. */
   statuses: builtinStatusDefaults(),
   tagFilter: "",
-  autoRename: true,
+  autoRename: false,
   renamePrefix: "chapitre",
   level1Role: "parties",
   tileSize: 240,

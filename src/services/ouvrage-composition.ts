@@ -204,7 +204,7 @@ export function effectiveComposition(
       level1Role: globalLevel1Role,
       chapterNumbering: toEnumSetting(settings.chapterNumbering, ["continu", "parPartie", "aucune"] as const, "continu"),
       sceneNumbering: toEnumSetting(settings.sceneNumbering, ["hier", "continue", "aucune"] as const, "hier"),
-      autoRename: settings.autoRename !== false,
+      autoRename: settings.autoRename === true,
       renamePrefix: toValue(settings.renamePrefix) || "chapitre",
     };
   }

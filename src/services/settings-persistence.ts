@@ -213,6 +213,11 @@ export function normalizeLoadedSettings(
   for (const [key] of legacyAutoOpenPanels) delete data[key];
 
   const settings: FeuilletsSettings = Object.assign(createFreshDefaultSettings(), data);
+  // Preserve legacy pre-4.6.2 data.json files that omitted `autoRename` (whose
+  // historical default was `true`), while fresh installs keep `DEFAULT_SETTINGS.autoRename = false`.
+  if (Object.keys(data).length > 0 && !hasOwn("autoRename")) {
+    settings.autoRename = true;
+  }
   settings.showFormattingMarks = data.showFormattingMarks === true;
   settings.automaticRewriteHistory = data.automaticRewriteHistory === true;
   const historyMinutes = data.rewriteHistoryInactivityMinutes;
